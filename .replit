@@ -41,4 +41,4 @@ waitForPort = 5000
 [userenv]
 
 [userenv.shared]
-N8N_WEBHOOK_URL = "https://robbracken.app.n8n.cloud/webhook-test/run-used-car-scraper"
+N8N_WEBHOOK_URL = "https://robbracken.app.n8n.cloud/webhook/run-used-car-scraper"
