@@ -96,10 +96,33 @@ export default {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        "radar-pulse": {
+          "0%": { transform: "scale(0.3)", opacity: "0.8" },
+          "70%": { transform: "scale(1)", opacity: "0" },
+          "100%": { transform: "scale(1)", opacity: "0" },
+        },
+        "radar-sweep": {
+          "0%": { transform: "rotate(0deg)" },
+          "100%": { transform: "rotate(360deg)" },
+        },
+        "fade-in-up": {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        "pulse-glow": {
+          "0%, 100%": { boxShadow: "0 0 8px 2px hsl(var(--primary) / 0.2)" },
+          "50%": { boxShadow: "0 0 20px 6px hsl(var(--primary) / 0.4)" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "radar-pulse": "radar-pulse 2s cubic-bezier(0, 0, 0.2, 1) infinite",
+        "radar-pulse-delay": "radar-pulse 2s cubic-bezier(0, 0, 0.2, 1) infinite 0.6s",
+        "radar-pulse-delay-2": "radar-pulse 2s cubic-bezier(0, 0, 0.2, 1) infinite 1.2s",
+        "radar-sweep": "radar-sweep 3s linear infinite",
+        "fade-in-up": "fade-in-up 0.3s ease-out forwards",
+        "pulse-glow": "pulse-glow 2s ease-in-out infinite",
       },
     },
   },

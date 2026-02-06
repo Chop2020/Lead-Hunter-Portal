@@ -1,0 +1,241 @@
+import { useState, useCallback, useRef, useEffect } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { RadarAnimation } from "@/components/radar-animation";
+import { StatusLog, type LogEntry } from "@/components/status-log";
+import { ScrapeHistoryTable } from "@/components/scrape-history-table";
+import { Crosshair, Loader2, MapPin, Radius } from "lucide-react";
+import type { Scrape } from "@shared/schema";
+
+export default function LeadHunter() {
+  const [targetArea, setTargetArea] = useState("");
+  const [searchRadius, setSearchRadius] = useState("25");
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [isHunting, setIsHunting] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const activeScrapeIdRef = useRef<number | null>(null);
+  const { toast } = useToast();
+
+  const { data: scrapes = [], isLoading: scrapesLoading } = useQuery<Scrape[]>({
+    queryKey: ["/api/scrapes"],
+  });
+
+  const addLog = useCallback((message: string, type: LogEntry["type"] = "info") => {
+    const now = new Date();
+    const timestamp = now.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    setLogs((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        message,
+        timestamp,
+        type,
+      },
+    ]);
+  }, []);
+
+  useEffect(() => {
+    let reconnectTimeout: ReturnType<typeof setTimeout>;
+    let isMounted = true;
+
+    function connect() {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === "scrape_update" && data.scrapeId === activeScrapeIdRef.current) {
+            addLog(data.message, data.logType || "info");
+
+            if (data.status === "completed" || data.status === "failed") {
+              setIsHunting(false);
+              activeScrapeIdRef.current = null;
+              queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+
+              if (data.status === "completed") {
+                addLog(`Scrape complete! Found ${data.hotLeads || 0} HOT leads.`, "success");
+              } else {
+                addLog("Scrape failed. Check webhook configuration.", "warning");
+              }
+            }
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+
+      ws.onclose = () => {
+        if (isMounted) {
+          reconnectTimeout = setTimeout(connect, 2000);
+        }
+      };
+    }
+
+    connect();
+
+    return () => {
+      isMounted = false;
+      clearTimeout(reconnectTimeout);
+      wsRef.current?.close();
+    };
+  }, [addLog]);
+
+  const launchMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/scrapes/launch", {
+        targetArea,
+        searchRadius: parseInt(searchRadius),
+      });
+      return res.json();
+    },
+    onSuccess: (data: { scrapeId: number }) => {
+      activeScrapeIdRef.current = data.scrapeId;
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+    },
+    onError: (error: Error) => {
+      setIsHunting(false);
+      toast({
+        title: "Launch Failed",
+        description: error.message,
+        variant: "destructive",
+      });
+      addLog(`Error: ${error.message}`, "warning");
+    },
+  });
+
+  const handleLaunch = () => {
+    if (!targetArea.trim()) {
+      toast({
+        title: "Target Area Required",
+        description: "Enter a city or area to search.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setLogs([]);
+    setIsHunting(true);
+    addLog(`Initializing scraper for ${targetArea}...`, "searching");
+    addLog(`Search radius: ${searchRadius} miles`, "info");
+    launchMutation.mutate();
+  };
+
+  return (
+    <div className="min-h-screen bg-background">
+      <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+        <div className="space-y-1">
+          <h1 data-testid="text-page-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+            <Crosshair className="w-6 h-6 text-primary" />
+            Lead Hunter
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            AI-powered motivated seller detection across your target market
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-1 space-y-6">
+            <Card className="overflow-visible">
+              <div className="p-6 space-y-5">
+                <div className="py-4">
+                  <RadarAnimation active={isHunting} />
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Target Area
+                    </label>
+                    <div className="relative">
+                      <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        data-testid="input-target-area"
+                        placeholder="e.g. Lakeland, FL"
+                        value={targetArea}
+                        onChange={(e) => setTargetArea(e.target.value)}
+                        className="pl-9"
+                        disabled={isHunting}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Search Radius
+                    </label>
+                    <div className="relative">
+                      <Radius className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
+                      <Select
+                        value={searchRadius}
+                        onValueChange={setSearchRadius}
+                        disabled={isHunting}
+                      >
+                        <SelectTrigger data-testid="select-search-radius" className="pl-9">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="10" data-testid="select-radius-10">10 miles</SelectItem>
+                          <SelectItem value="25" data-testid="select-radius-25">25 miles</SelectItem>
+                          <SelectItem value="50" data-testid="select-radius-50">50 miles</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
+
+                <Button
+                  data-testid="button-launch-scraper"
+                  onClick={handleLaunch}
+                  disabled={isHunting}
+                  className={`w-full ${isHunting ? "animate-pulse-glow" : ""}`}
+                >
+                  {isHunting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>AI is hunting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Crosshair className="w-4 h-4" />
+                      <span>Launch Scraper</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </Card>
+
+            <Card>
+              <div className="px-4 py-3 border-b">
+                <h2 className="text-sm font-medium">Scrape History</h2>
+              </div>
+              <ScrapeHistoryTable scrapes={scrapes} isLoading={scrapesLoading} />
+            </Card>
+          </div>
+
+          <div className="lg:col-span-2">
+            <Card className="h-[600px] flex flex-col">
+              <StatusLog logs={logs} isActive={isHunting} />
+            </Card>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

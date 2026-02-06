@@ -1,0 +1,72 @@
+# Overview
+
+This is a **Lead Hunter** application — a real estate lead scraping tool that allows users to specify a target area and search radius, then simulates scanning for motivated seller leads. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, maintains a status log, and stores scrape history in a PostgreSQL database.
+
+# User Preferences
+
+Preferred communication style: Simple, everyday language.
+
+# System Architecture
+
+## Frontend (React + Vite)
+
+- **Framework**: React with TypeScript, bundled by Vite
+- **Routing**: Uses `wouter` for lightweight client-side routing
+- **State Management**: TanStack React Query for server state; local React state for UI concerns like logs and hunting status
+- **UI Components**: shadcn/ui component library (new-york style) built on Radix UI primitives with Tailwind CSS
+- **Styling**: Tailwind CSS with CSS variables for theming; dark mode is forced on by default via `document.documentElement.classList.add("dark")`
+- **Real-time Updates**: Native WebSocket connection from the client to receive scrape progress updates
+- **Path Aliases**: `@/` maps to `client/src/`, `@shared/` maps to `shared/`
+
+**Key frontend files:**
+- `client/src/App.tsx` — App shell with routing and providers
+- `client/src/pages/lead-hunter.tsx` — Main page with scrape form, radar animation, status log, and history table
+- `client/src/components/radar-animation.tsx` — Animated radar UI during active scrapes
+- `client/src/components/status-log.tsx` — Real-time log display component
+- `client/src/components/scrape-history-table.tsx` — Table showing past scrapes
+- `client/src/lib/queryClient.ts` — Centralized API request helper and React Query configuration
+
+## Backend (Express + Node.js)
+
+- **Framework**: Express 5 running on Node.js with TypeScript (executed via `tsx`)
+- **HTTP Server**: Node's `http.createServer` wrapping Express, enabling WebSocket upgrades on the same port
+- **WebSocket**: `ws` library for real-time scrape progress broadcasting to connected clients
+- **API Pattern**: REST endpoints under `/api/` prefix; JSON request/response
+- **Scrape Simulation**: The scrape process is simulated server-side with timed delays and progress messages broadcast over WebSocket — no actual web scraping occurs
+- **Build**: Production build uses esbuild for the server and Vite for the client; outputs to `dist/`
+
+**Key backend files:**
+- `server/index.ts` — Express app setup, middleware, logging
+- `server/routes.ts` — API route registration, WebSocket server setup, scrape simulation logic
+- `server/storage.ts` — Database access layer using Drizzle ORM
+- `server/vite.ts` — Vite dev server middleware integration for development
+- `server/static.ts` — Static file serving for production builds
+
+## Data Layer
+
+- **Database**: PostgreSQL (required via `DATABASE_URL` environment variable)
+- **ORM**: Drizzle ORM with `drizzle-zod` for schema-to-validation integration
+- **Schema location**: `shared/schema.ts` — shared between client and server
+- **Schema push**: Use `npm run db:push` (runs `drizzle-kit push`) to sync schema to database
+- **Tables**:
+  - `users` — id (UUID, auto-generated), username (unique), password
+  - `scrapes` — id (serial), target_area, search_radius, performed_by, hot_leads_found, total_listings, status, created_at
+
+## Storage Interface
+
+The `IStorage` interface in `server/storage.ts` defines the data access contract. `DatabaseStorage` implements it using Drizzle ORM queries against PostgreSQL. The exported `storage` instance is used throughout the server routes.
+
+## Development vs Production
+
+- **Development**: `npm run dev` starts the server with Vite middleware for HMR; uses `tsx` for TypeScript execution
+- **Production**: `npm run build` compiles both client (Vite) and server (esbuild) to `dist/`; `npm start` runs the compiled output
+
+# External Dependencies
+
+- **PostgreSQL** — Primary database, connected via `DATABASE_URL` environment variable, using `pg` (node-postgres) driver
+- **WebSocket (ws)** — Real-time communication for scrape progress updates
+- **Drizzle ORM + Drizzle Kit** — Database ORM and migration/push tooling
+- **Radix UI** — Headless UI primitives for accessible components (used via shadcn/ui)
+- **TanStack React Query** — Server state management and data fetching
+- **Vite** — Frontend build tool and dev server
+- **Replit Plugins** — `@replit/vite-plugin-runtime-error-modal`, `@replit/vite-plugin-cartographer`, `@replit/vite-plugin-dev-banner` for Replit-specific development experience
