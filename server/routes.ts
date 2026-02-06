@@ -9,11 +9,11 @@ const connectedClients = new Set<WebSocket>();
 
 function broadcastToClients(data: unknown) {
   const message = JSON.stringify(data);
-  for (const client of connectedClients) {
+  connectedClients.forEach((client) => {
     if (client.readyState === WebSocket.OPEN) {
       client.send(message);
     }
-  }
+  });
 }
 
 async function simulateScrapeProgress(scrapeId: number, targetArea: string, searchRadius: number) {
