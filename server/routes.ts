@@ -368,6 +368,20 @@ export async function registerRoutes(
     }
   });
 
+  app.delete("/api/scrapes/:id", async (req, res) => {
+    try {
+      const scrapeId = parseInt(req.params.id);
+      if (isNaN(scrapeId)) {
+        res.status(400).json({ message: "Invalid scrape ID" });
+        return;
+      }
+      await storage.deleteScrape(scrapeId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/scrapes/launch", async (req, res) => {
     try {
       const parsed = insertScrapeSchema.pick({ targetArea: true, searchRadius: true }).parse(req.body);

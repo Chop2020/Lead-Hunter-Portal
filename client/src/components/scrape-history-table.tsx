@@ -1,12 +1,14 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Scrape } from "@shared/schema";
-import { MapPin, Clock, Flame, BarChart3, ChevronRight } from "lucide-react";
+import { MapPin, Clock, Flame, BarChart3, ChevronRight, X } from "lucide-react";
 
 interface ScrapeHistoryTableProps {
   scrapes: Scrape[];
   isLoading: boolean;
   onScrapeClick?: (scrape: Scrape) => void;
+  onScrapeDelete?: (scrapeId: number) => void;
   selectedScrapeId?: number | null;
 }
 
@@ -33,7 +35,7 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge variant="secondary">{status}</Badge>;
 }
 
-export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, selectedScrapeId }: ScrapeHistoryTableProps) {
+export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrapeDelete, selectedScrapeId }: ScrapeHistoryTableProps) {
   if (isLoading) {
     return (
       <div className="space-y-3 p-4">
@@ -63,7 +65,7 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, selected
         return (
           <div
             key={scrape.id}
-            className={`flex items-center gap-4 px-4 py-3 ${
+            className={`group/row flex items-center gap-4 px-4 py-3 ${
               isClickable ? "cursor-pointer hover-elevate" : ""
             } ${isSelected ? "bg-primary/5 border-l-2 border-l-primary" : ""}`}
             onClick={() => isClickable && onScrapeClick?.(scrape)}
@@ -86,7 +88,7 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, selected
               </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {scrape.hotLeadsFound > 0 && (
                 <div className="flex items-center gap-1 text-amber-400">
                   <Flame className="w-4 h-4" />
@@ -96,6 +98,20 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, selected
               <StatusBadge status={scrape.status} />
               {isClickable && (
                 <ChevronRight className="w-4 h-4 text-muted-foreground" />
+              )}
+              {scrape.status !== "running" && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  data-testid={`button-delete-scrape-${scrape.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onScrapeDelete?.(scrape.id);
+                  }}
+                  className="opacity-0 group-hover/row:opacity-100 transition-opacity"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </Button>
               )}
             </div>
           </div>

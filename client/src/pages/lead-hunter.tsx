@@ -140,11 +140,27 @@ export default function LeadHunter() {
     launchMutation.mutate();
   };
 
+  const deleteMutation = useMutation({
+    mutationFn: async (scrapeId: number) => {
+      await apiRequest("DELETE", `/api/scrapes/${scrapeId}`);
+    },
+    onSuccess: (_data, scrapeId) => {
+      if (selectedScrapeId === scrapeId) {
+        setSelectedScrapeId(null);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+    },
+  });
+
   const handleScrapeClick = (scrape: Scrape) => {
     if (scrape.status === "completed" && scrape.totalListings > 0) {
       setSelectedScrapeId(scrape.id);
       setSelectedScrapeArea(scrape.targetArea);
     }
+  };
+
+  const handleScrapeDelete = (scrapeId: number) => {
+    deleteMutation.mutate(scrapeId);
   };
 
   const showLeadsPanel = selectedScrapeId !== null;
@@ -241,6 +257,7 @@ export default function LeadHunter() {
                 scrapes={scrapes}
                 isLoading={scrapesLoading}
                 onScrapeClick={handleScrapeClick}
+                onScrapeDelete={handleScrapeDelete}
                 selectedScrapeId={selectedScrapeId}
               />
             </Card>

@@ -20,6 +20,7 @@ export interface IStorage {
   createLead(lead: InsertLead): Promise<Lead>;
   createLeads(leadsList: InsertLead[]): Promise<Lead[]>;
   getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
+  deleteScrape(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -70,6 +71,11 @@ export class DatabaseStorage implements IStorage {
 
   async getLeadsByScrapeId(scrapeId: number): Promise<Lead[]> {
     return db.select().from(leads).where(eq(leads.scrapeId, scrapeId)).orderBy(desc(leads.createdAt));
+  }
+
+  async deleteScrape(id: number): Promise<void> {
+    await db.delete(leads).where(eq(leads.scrapeId, id));
+    await db.delete(scrapes).where(eq(scrapes.id, id));
   }
 }
 
