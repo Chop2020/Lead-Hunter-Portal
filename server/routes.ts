@@ -4,7 +4,6 @@ import { storage } from "./storage";
 import { insertScrapeSchema } from "@shared/schema";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
-import { ApifyClient } from "apify-client";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -17,72 +16,14 @@ function broadcastToClients(data: unknown) {
   });
 }
 
-const AREA_TO_CRAIGSLIST: Record<string, string> = {
-  "lakeland": "lakeland",
-  "tampa": "tampa",
-  "orlando": "orlando",
-  "miami": "miami",
-  "jacksonville": "jacksonville",
-  "sarasota": "sarasota",
-  "fort myers": "fortmyers",
-  "ft myers": "fortmyers",
-  "gainesville": "gainesville",
-  "daytona": "daytona",
-  "ocala": "ocala",
-  "tallahassee": "tallahassee",
-  "pensacola": "pensacola",
-  "naples": "naples",
-  "atlanta": "atlanta",
-  "charlotte": "charlotte",
-  "houston": "houston",
-  "dallas": "dallas",
-  "austin": "austin",
-  "san antonio": "sanantonio",
-  "phoenix": "phoenix",
-  "los angeles": "losangeles",
-  "san diego": "sandiego",
-  "san francisco": "sfbay",
-  "seattle": "seattle",
-  "portland": "portland",
-  "denver": "denver",
-  "chicago": "chicago",
-  "detroit": "detroit",
-  "new york": "newyork",
-  "boston": "boston",
-  "philadelphia": "philadelphia",
-  "washington": "washingtondc",
-  "dc": "washingtondc",
-  "nashville": "nashville",
-  "memphis": "memphis",
-  "new orleans": "neworleans",
-  "st louis": "stlouis",
-  "kansas city": "kansascity",
-  "minneapolis": "minneapolis",
-  "indianapolis": "indianapolis",
-  "columbus": "columbus",
-  "cleveland": "cleveland",
-  "pittsburgh": "pittsburgh",
-  "las vegas": "lasvegas",
-  "salt lake city": "saltlakecity",
-  "raleigh": "raleigh",
-  "richmond": "richmond",
-  "baltimore": "baltimore",
-};
-
-function getCraigslistSubdomain(targetArea: string): string {
-  const normalized = targetArea.toLowerCase().replace(/,\s*[a-z]{2}$/i, "").trim();
-  for (const [key, subdomain] of Object.entries(AREA_TO_CRAIGSLIST)) {
-    if (normalized.includes(key)) {
-      return subdomain;
-    }
+function classifyHotLead(title: string, price: number | null): boolean {
+  const lower = title.toLowerCase();
+  const hotKeywords = ["must sell", "obo", "or best offer", "price reduced", "below market", "motivated", "moving", "need gone", "urgent", "quick sale", "low miles", "one owner", "clean title", "runs great", "no issues", "well maintained", "priced to sell", "make offer", "sacrifice", "cheap", "deal", "bargain", "desperate"];
+  for (const kw of hotKeywords) {
+    if (lower.includes(kw)) return true;
   }
-  return normalized.replace(/[^a-z]/g, "");
-}
-
-function parsePrice(priceStr: string): number | null {
-  if (!priceStr) return null;
-  const cleaned = priceStr.replace(/[^0-9]/g, "");
-  return cleaned ? parseInt(cleaned) : null;
+  if (price && price < 5000 && price > 500) return true;
+  return false;
 }
 
 function parseTitleForVehicleInfo(title: string): { year: number | null; make: string | null; model: string | null } {
@@ -114,222 +55,11 @@ function parseTitleForVehicleInfo(title: string): { year: number | null; make: s
   return { year, make, model };
 }
 
-function classifyHotLead(title: string, price: number | null): boolean {
-  const lower = title.toLowerCase();
-  const hotKeywords = ["must sell", "obo", "or best offer", "price reduced", "below market", "motivated", "moving", "need gone", "urgent", "quick sale", "low miles", "one owner", "clean title", "runs great", "no issues", "well maintained", "priced to sell", "make offer", "sacrifice", "cheap", "deal", "bargain", "desperate"];
-  for (const kw of hotKeywords) {
-    if (lower.includes(kw)) return true;
-  }
-  if (price && price < 5000 && price > 500) return true;
-  return false;
-}
-
-async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius: number) {
-  const apifyToken = process.env.APIFY_API_TOKEN;
-
-  if (!apifyToken) {
-    log("APIFY_API_TOKEN not configured, using simulated scrape", "scraper");
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: "Apify API token not configured. Running simulated scrape...",
-      logType: "warning",
-      status: "running",
-    });
-    await simulateScrapeProgress(scrapeId, targetArea, searchRadius);
-    return;
-  }
-
-  const client = new ApifyClient({ token: apifyToken });
-  const subdomain = getCraigslistSubdomain(targetArea);
-  const craigslistUrl = `https://${subdomain}.craigslist.org/search/cta?purveyor=owner&search_distance=${searchRadius}`;
-
-  try {
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Connecting to Apify scraper...`,
-      logType: "searching",
-      status: "running",
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Scanning Craigslist for "${targetArea}" (${searchRadius} mi radius)...`,
-      logType: "searching",
-      status: "running",
-    });
-
-    log(`Starting Apify cheerio-scraper for: ${craigslistUrl}`, "scraper");
-
-    const run = await client.actor("apify/cheerio-scraper").call({
-      startUrls: [{ url: craigslistUrl }],
-      pageFunction: `async function pageFunction(context) {
-        const { request, log, $ } = context;
-        log.info('Processing ' + request.url);
-        const results = [];
-        $('li.cl-static-search-result').each((i, el) => {
-          const card = $(el);
-          const title = card.attr('title') || card.find('.title').text().trim();
-          const price = card.find('.price').text().trim();
-          const location = card.find('.location').text().trim();
-          const link = card.find('a').attr('href') || '';
-          if (title) {
-            results.push({ title, price, location, listingUrl: link });
-          }
-        });
-        log.info('Found ' + results.length + ' listings');
-        return results;
-      }`,
-      maxCrawlingDepth: 0,
-      maxPagesPerCrawl: 3,
-    }, {
-      waitSecs: 120,
-    });
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Scrape completed. Fetching results...`,
-      logType: "info",
-      status: "running",
-    });
-
-    const { items } = await client.dataset(run.defaultDatasetId).listItems();
-
-    log(`Apify returned ${items.length} listings from Craigslist`, "scraper");
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Found ${items.length} listings. Analyzing for motivated sellers...`,
-      logType: "info",
-      status: "running",
-    });
-
-    let hotLeadCount = 0;
-    const leadsToInsert = items
-      .filter((item: any) => item.title)
-      .map((item: any) => {
-        const price = parsePrice(item.price);
-        const isHot = classifyHotLead(item.title, price);
-        if (isHot) hotLeadCount++;
-
-        const { year, make, model } = parseTitleForVehicleInfo(item.title);
-
-        return {
-          scrapeId,
-          title: item.title,
-          price,
-          mileage: null,
-          year,
-          make,
-          model,
-          trim: null,
-          vin: null,
-          exteriorColor: null,
-          interiorColor: null,
-          engine: null,
-          transmission: null,
-          driveType: null,
-          fuelType: null,
-          dealerName: item.location || null,
-          dealerPhone: null,
-          dealerAddress: null,
-          listingUrl: item.listingUrl || null,
-          imageUrl: null,
-          isHot: isHot ? 1 : 0,
-        };
-      });
-
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Classified ${hotLeadCount} HOT leads from ${leadsToInsert.length} listings...`,
-      logType: "info",
-      status: "running",
-    });
-
-    if (leadsToInsert.length > 0) {
-      await storage.createLeads(leadsToInsert);
-    }
-
-    await storage.updateScrape(scrapeId, {
-      status: "completed",
-      hotLeadsFound: hotLeadCount,
-      totalListings: leadsToInsert.length,
-    });
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Scrape complete! Found ${hotLeadCount} HOT leads from ${leadsToInsert.length} total listings.`,
-      logType: "success",
-      status: "completed",
-      hotLeads: hotLeadCount,
-    });
-
-  } catch (error: any) {
-    log(`Apify scrape failed: ${error.message}`, "scraper");
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Scrape error: ${error.message}. Falling back to simulation...`,
-      logType: "warning",
-      status: "running",
-    });
-
-    await simulateScrapeProgress(scrapeId, targetArea, searchRadius);
-  }
-}
-
-async function simulateScrapeProgress(scrapeId: number, targetArea: string, searchRadius: number) {
-  const steps = [
-    { delay: 1000, message: `Connecting to data sources for ${targetArea}...`, logType: "searching" as const },
-    { delay: 2000, message: `Scanning ${searchRadius}-mile radius around ${targetArea}...`, logType: "searching" as const },
-    { delay: 2500, message: "Found 127 active listings...", logType: "info" as const },
-    { delay: 2000, message: "Filtering for motivated seller indicators...", logType: "searching" as const },
-    { delay: 1500, message: "Found 50 listings with price reductions...", logType: "info" as const },
-    { delay: 2000, message: "AI analyzing 12 motivated sellers...", logType: "info" as const },
-    { delay: 1500, message: "Cross-referencing with public records...", logType: "searching" as const },
-    { delay: 2000, message: "Scoring lead quality...", logType: "info" as const },
-    { delay: 1000, message: "Identified 5 HOT leads with high motivation score", logType: "success" as const },
-  ];
-
-  for (const step of steps) {
-    await new Promise((resolve) => setTimeout(resolve, step.delay));
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: step.message,
-      logType: step.logType,
-      status: "running",
-    });
-  }
-
-  const hotLeads = Math.floor(Math.random() * 8) + 3;
-  const totalListings = Math.floor(Math.random() * 100) + 50;
-
-  await storage.updateScrape(scrapeId, {
-    status: "completed",
-    hotLeadsFound: hotLeads,
-    totalListings,
-  });
-
-  broadcastToClients({
-    type: "scrape_update",
-    scrapeId,
-    message: `Scrape complete! Found ${hotLeads} HOT leads from ${totalListings} listings.`,
-    logType: "success",
-    status: "completed",
-    hotLeads,
-  });
+function parsePrice(val: any): number | null {
+  if (val == null) return null;
+  if (typeof val === "number") return val;
+  const cleaned = String(val).replace(/[^0-9]/g, "");
+  return cleaned ? parseInt(cleaned) : null;
 }
 
 export async function registerRoutes(
@@ -385,6 +115,13 @@ export async function registerRoutes(
   app.post("/api/scrapes/launch", async (req, res) => {
     try {
       const parsed = insertScrapeSchema.pick({ targetArea: true, searchRadius: true }).parse(req.body);
+      const leadType = req.body.leadType || "cars";
+
+      const webhookUrl = await storage.getSetting("n8n_webhook_url");
+      if (!webhookUrl) {
+        res.status(400).json({ message: "n8n Webhook URL not configured. Go to Settings to add it." });
+        return;
+      }
 
       const scrape = await storage.createScrape({
         targetArea: parsed.targetArea,
@@ -395,11 +132,203 @@ export async function registerRoutes(
         totalListings: 0,
       });
 
-      runApifyScrape(scrape.id, scrape.targetArea, scrape.searchRadius);
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId: scrape.id,
+        message: `Sending request to n8n workflow...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      try {
+        const n8nResponse = await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scrape_id: scrape.id,
+            area: parsed.targetArea,
+            radius: parsed.searchRadius,
+            lead_type: leadType,
+            callback_url: `${req.protocol}://${req.get("host")}/api/webhook/n8n`,
+          }),
+        });
+
+        if (!n8nResponse.ok) {
+          throw new Error(`n8n responded with status ${n8nResponse.status}`);
+        }
+
+        log(`n8n webhook triggered for scrape ${scrape.id}: ${parsed.targetArea}`, "scraper");
+
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId: scrape.id,
+          message: `n8n workflow triggered. Scanning ${parsed.targetArea} (${parsed.searchRadius} mi)...`,
+          logType: "searching",
+          status: "running",
+        });
+
+      } catch (err: any) {
+        log(`n8n webhook call failed: ${err.message}`, "scraper");
+
+        await storage.updateScrape(scrape.id, { status: "failed" });
+
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId: scrape.id,
+          message: `Failed to reach n8n: ${err.message}`,
+          logType: "warning",
+          status: "failed",
+        });
+      }
 
       res.json({ scrapeId: scrape.id });
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/webhook/n8n", async (req, res) => {
+    try {
+      const { scrape_id, leads: incomingLeads, status, message } = req.body;
+
+      log(`n8n webhook received for scrape ${scrape_id}: ${incomingLeads?.length || 0} leads`, "scraper");
+
+      if (scrape_id == null) {
+        res.status(400).json({ message: "scrape_id is required" });
+        return;
+      }
+
+      const scrapeId = parseInt(scrape_id);
+      const scrape = await storage.getScrapeById(scrapeId);
+      if (!scrape) {
+        res.status(404).json({ message: "Scrape not found" });
+        return;
+      }
+
+      if (message) {
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message,
+          logType: "info",
+          status: status || "running",
+        });
+      }
+
+      if (incomingLeads && Array.isArray(incomingLeads) && incomingLeads.length > 0) {
+        let hotLeadCount = 0;
+        const leadsToInsert = incomingLeads.map((item: any) => {
+          const title = item.title || item.name || "Untitled";
+          const price = parsePrice(item.price);
+          const isHot = classifyHotLead(title, price);
+          if (isHot) hotLeadCount++;
+
+          const parsed = parseTitleForVehicleInfo(title);
+
+          return {
+            scrapeId,
+            title,
+            price,
+            mileage: item.mileage ? parseInt(String(item.mileage).replace(/[^0-9]/g, "")) : null,
+            year: item.year ? parseInt(item.year) : parsed.year,
+            make: item.make || parsed.make,
+            model: item.model || parsed.model,
+            trim: item.trim || null,
+            vin: item.vin || null,
+            exteriorColor: item.exterior_color || item.exteriorColor || null,
+            interiorColor: item.interior_color || item.interiorColor || null,
+            engine: item.engine || null,
+            transmission: item.transmission || null,
+            driveType: item.drive_type || item.driveType || null,
+            fuelType: item.fuel_type || item.fuelType || null,
+            dealerName: item.dealer_name || item.dealerName || item.location || null,
+            dealerPhone: item.dealer_phone || item.dealerPhone || null,
+            dealerAddress: item.dealer_address || item.dealerAddress || null,
+            listingUrl: item.listing_url || item.listingUrl || item.url || null,
+            imageUrl: item.image_url || item.imageUrl || null,
+            isHot: isHot ? 1 : 0,
+          };
+        });
+
+        await storage.createLeads(leadsToInsert);
+
+        const existingScrape = await storage.getScrapeById(scrapeId);
+        const prevHot = existingScrape?.hotLeadsFound || 0;
+        const prevTotal = existingScrape?.totalListings || 0;
+
+        await storage.updateScrape(scrapeId, {
+          status: status || "completed",
+          hotLeadsFound: prevHot + hotLeadCount,
+          totalListings: prevTotal + leadsToInsert.length,
+        });
+
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Received ${leadsToInsert.length} listings (${hotLeadCount} HOT leads).`,
+          logType: "info",
+          status: status || "completed",
+        });
+
+        if (status === "completed" || !status) {
+          broadcastToClients({
+            type: "scrape_update",
+            scrapeId,
+            message: `Scrape complete! Found ${prevHot + hotLeadCount} HOT leads from ${prevTotal + leadsToInsert.length} total listings.`,
+            logType: "success",
+            status: "completed",
+            hotLeads: prevHot + hotLeadCount,
+          });
+        }
+      } else if (status === "completed") {
+        const existingScrape = await storage.getScrapeById(scrapeId);
+        await storage.updateScrape(scrapeId, { status: "completed" });
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Scrape complete! Found ${existingScrape?.hotLeadsFound || 0} HOT leads from ${existingScrape?.totalListings || 0} total listings.`,
+          logType: "success",
+          status: "completed",
+          hotLeads: existingScrape?.hotLeadsFound || 0,
+        });
+      } else if (status === "failed") {
+        await storage.updateScrape(scrapeId, { status: "failed" });
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: message || "Scrape failed.",
+          logType: "warning",
+          status: "failed",
+        });
+      }
+
+      res.json({ success: true });
+    } catch (error: any) {
+      log(`n8n webhook processing error: ${error.message}`, "scraper");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/settings/:key", async (req, res) => {
+    try {
+      const value = await storage.getSetting(req.params.key);
+      res.json({ key: req.params.key, value });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.put("/api/settings/:key", async (req, res) => {
+    try {
+      const { value } = req.body;
+      if (typeof value !== "string") {
+        res.status(400).json({ message: "value must be a string" });
+        return;
+      }
+      await storage.setSetting(req.params.key, value);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

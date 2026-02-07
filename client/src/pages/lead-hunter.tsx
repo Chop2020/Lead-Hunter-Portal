@@ -16,7 +16,8 @@ import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
 import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
-import { Crosshair, Loader2, MapPin, Radius } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Radius, Settings } from "lucide-react";
+import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
 
 export default function LeadHunter() {
@@ -168,14 +169,21 @@ export default function LeadHunter() {
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        <div className="space-y-1">
-          <h1 data-testid="text-page-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <Crosshair className="w-6 h-6 text-primary" />
-            Lead Hunter
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            AI-powered motivated seller detection across your target market
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h1 data-testid="text-page-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+              <Crosshair className="w-6 h-6 text-primary" />
+              Lead Hunter
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              AI-powered motivated seller detection across your target market
+            </p>
+          </div>
+          <Link href="/settings">
+            <Button size="icon" variant="ghost" data-testid="button-settings">
+              <Settings className="w-5 h-5" />
+            </Button>
+          </Link>
         </div>
 
         <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>

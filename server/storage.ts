@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, users, scrapes, leads } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, users, scrapes, leads, settings } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq } from "drizzle-orm";
 import pg from "pg";
@@ -21,6 +21,8 @@ export interface IStorage {
   createLeads(leadsList: InsertLead[]): Promise<Lead[]>;
   getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
   deleteScrape(id: number): Promise<void>;
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -76,6 +78,20 @@ export class DatabaseStorage implements IStorage {
   async deleteScrape(id: number): Promise<void> {
     await db.delete(leads).where(eq(leads.scrapeId, id));
     await db.delete(scrapes).where(eq(scrapes.id, id));
+  }
+
+  async getSetting(key: string): Promise<string | null> {
+    const result = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
+    return result[0]?.value ?? null;
+  }
+
+  async setSetting(key: string, value: string): Promise<void> {
+    const existing = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
+    if (existing.length > 0) {
+      await db.update(settings).set({ value }).where(eq(settings.key, key));
+    } else {
+      await db.insert(settings).values({ key, value });
+    }
   }
 }
 
