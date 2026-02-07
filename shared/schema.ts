@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, serial } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, serial, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -35,3 +35,37 @@ export const insertScrapeSchema = createInsertSchema(scrapes).omit({
 
 export type InsertScrape = z.infer<typeof insertScrapeSchema>;
 export type Scrape = typeof scrapes.$inferSelect;
+
+export const leads = pgTable("leads", {
+  id: serial("id").primaryKey(),
+  scrapeId: integer("scrape_id").notNull(),
+  title: text("title").notNull(),
+  price: integer("price"),
+  mileage: integer("mileage"),
+  year: integer("year"),
+  make: text("make"),
+  model: text("model"),
+  trim: text("trim"),
+  vin: text("vin"),
+  exteriorColor: text("exterior_color"),
+  interiorColor: text("interior_color"),
+  engine: text("engine"),
+  transmission: text("transmission"),
+  driveType: text("drive_type"),
+  fuelType: text("fuel_type"),
+  dealerName: text("dealer_name"),
+  dealerPhone: text("dealer_phone"),
+  dealerAddress: text("dealer_address"),
+  listingUrl: text("listing_url"),
+  imageUrl: text("image_url"),
+  isHot: integer("is_hot").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertLeadSchema = createInsertSchema(leads).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertLead = z.infer<typeof insertLeadSchema>;
+export type Lead = typeof leads.$inferSelect;

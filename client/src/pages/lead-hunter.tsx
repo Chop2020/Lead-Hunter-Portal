@@ -15,6 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
 import { ScrapeHistoryTable } from "@/components/scrape-history-table";
+import { LeadsPanel } from "@/components/leads-panel";
 import { Crosshair, Loader2, MapPin, Radius } from "lucide-react";
 import type { Scrape } from "@shared/schema";
 
@@ -23,6 +24,8 @@ export default function LeadHunter() {
   const [searchRadius, setSearchRadius] = useState("25");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
+  const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
+  const [selectedScrapeArea, setSelectedScrapeArea] = useState("");
   const wsRef = useRef<WebSocket | null>(null);
   const activeScrapeIdRef = useRef<number | null>(null);
   const { toast } = useToast();
@@ -67,18 +70,17 @@ export default function LeadHunter() {
 
             if (data.status === "completed" || data.status === "failed") {
               setIsHunting(false);
+              const completedScrapeId = activeScrapeIdRef.current;
               activeScrapeIdRef.current = null;
               queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
 
-              if (data.status === "completed") {
-                addLog(`Scrape complete! Found ${data.hotLeads || 0} HOT leads.`, "success");
-              } else {
-                addLog("Scrape failed. Check webhook configuration.", "warning");
+              if (data.status === "completed" && completedScrapeId) {
+                setSelectedScrapeId(completedScrapeId);
+                setSelectedScrapeArea(targetArea);
               }
             }
           }
         } catch {
-          // ignore malformed messages
         }
       };
 
@@ -96,7 +98,7 @@ export default function LeadHunter() {
       clearTimeout(reconnectTimeout);
       wsRef.current?.close();
     };
-  }, [addLog]);
+  }, [addLog, targetArea]);
 
   const launchMutation = useMutation({
     mutationFn: async () => {
@@ -131,15 +133,25 @@ export default function LeadHunter() {
       return;
     }
     setLogs([]);
+    setSelectedScrapeId(null);
     setIsHunting(true);
     addLog(`Initializing scraper for ${targetArea}...`, "searching");
     addLog(`Search radius: ${searchRadius} miles`, "info");
     launchMutation.mutate();
   };
 
+  const handleScrapeClick = (scrape: Scrape) => {
+    if (scrape.status === "completed" && scrape.totalListings > 0) {
+      setSelectedScrapeId(scrape.id);
+      setSelectedScrapeArea(scrape.targetArea);
+    }
+  };
+
+  const showLeadsPanel = selectedScrapeId !== null;
+
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
         <div className="space-y-1">
           <h1 data-testid="text-page-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
             <Crosshair className="w-6 h-6 text-primary" />
@@ -150,7 +162,7 @@ export default function LeadHunter() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
           <div className="lg:col-span-1 space-y-6">
             <Card className="overflow-visible">
               <div className="p-6 space-y-5">
@@ -225,15 +237,32 @@ export default function LeadHunter() {
               <div className="px-4 py-3 border-b">
                 <h2 className="text-sm font-medium">Scrape History</h2>
               </div>
-              <ScrapeHistoryTable scrapes={scrapes} isLoading={scrapesLoading} />
+              <ScrapeHistoryTable
+                scrapes={scrapes}
+                isLoading={scrapesLoading}
+                onScrapeClick={handleScrapeClick}
+                selectedScrapeId={selectedScrapeId}
+              />
             </Card>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className={showLeadsPanel ? "lg:col-span-1" : "lg:col-span-2"}>
             <Card className="h-[600px] flex flex-col">
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
           </div>
+
+          {showLeadsPanel && (
+            <div className="lg:col-span-2">
+              <div className="h-[600px]">
+                <LeadsPanel
+                  scrapeId={selectedScrapeId}
+                  targetArea={selectedScrapeArea}
+                  onClose={() => setSelectedScrapeId(null)}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

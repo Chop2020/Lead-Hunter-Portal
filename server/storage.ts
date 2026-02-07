@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, users, scrapes } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, users, scrapes, leads } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq } from "drizzle-orm";
 import pg from "pg";
@@ -17,6 +17,9 @@ export interface IStorage {
   updateScrape(id: number, updates: Partial<InsertScrape>): Promise<Scrape | undefined>;
   getScrapes(): Promise<Scrape[]>;
   getScrapeById(id: number): Promise<Scrape | undefined>;
+  createLead(lead: InsertLead): Promise<Lead>;
+  createLeads(leadsList: InsertLead[]): Promise<Lead[]>;
+  getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -52,6 +55,21 @@ export class DatabaseStorage implements IStorage {
   async getScrapeById(id: number): Promise<Scrape | undefined> {
     const result = await db.select().from(scrapes).where(eq(scrapes.id, id)).limit(1);
     return result[0];
+  }
+
+  async createLead(lead: InsertLead): Promise<Lead> {
+    const result = await db.insert(leads).values(lead).returning();
+    return result[0];
+  }
+
+  async createLeads(leadsList: InsertLead[]): Promise<Lead[]> {
+    if (leadsList.length === 0) return [];
+    const result = await db.insert(leads).values(leadsList).returning();
+    return result;
+  }
+
+  async getLeadsByScrapeId(scrapeId: number): Promise<Lead[]> {
+    return db.select().from(leads).where(eq(leads.scrapeId, scrapeId)).orderBy(desc(leads.createdAt));
   }
 }
 

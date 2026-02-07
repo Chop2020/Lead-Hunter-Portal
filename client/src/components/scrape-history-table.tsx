@@ -1,11 +1,13 @@
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Scrape } from "@shared/schema";
-import { MapPin, Clock, Flame, BarChart3 } from "lucide-react";
+import { MapPin, Clock, Flame, BarChart3, ChevronRight } from "lucide-react";
 
 interface ScrapeHistoryTableProps {
   scrapes: Scrape[];
   isLoading: boolean;
+  onScrapeClick?: (scrape: Scrape) => void;
+  selectedScrapeId?: number | null;
 }
 
 function formatDate(date: string | Date) {
@@ -31,7 +33,7 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge variant="secondary">{status}</Badge>;
 }
 
-export function ScrapeHistoryTable({ scrapes, isLoading }: ScrapeHistoryTableProps) {
+export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, selectedScrapeId }: ScrapeHistoryTableProps) {
   if (isLoading) {
     return (
       <div className="space-y-3 p-4">
@@ -54,40 +56,51 @@ export function ScrapeHistoryTable({ scrapes, isLoading }: ScrapeHistoryTablePro
 
   return (
     <div className="divide-y" data-testid="scrape-history-list">
-      {scrapes.map((scrape) => (
-        <div
-          key={scrape.id}
-          className="flex items-center gap-4 px-4 py-3"
-          data-testid={`scrape-row-${scrape.id}`}
-        >
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <MapPin className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-              <span className="text-sm font-medium truncate">{scrape.targetArea}</span>
-              <span className="text-xs text-muted-foreground">{scrape.searchRadius} mi</span>
-            </div>
-            <div className="flex items-center gap-3 mt-1 flex-wrap">
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Clock className="w-3 h-3" />
-                {formatDate(scrape.createdAt)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {scrape.totalListings} listings
-              </span>
-            </div>
-          </div>
+      {scrapes.map((scrape) => {
+        const isClickable = scrape.status === "completed" && scrape.totalListings > 0;
+        const isSelected = selectedScrapeId === scrape.id;
 
-          <div className="flex items-center gap-3 shrink-0">
-            {scrape.hotLeadsFound > 0 && (
-              <div className="flex items-center gap-1 text-amber-400">
-                <Flame className="w-4 h-4" />
-                <span className="text-sm font-bold">{scrape.hotLeadsFound}</span>
+        return (
+          <div
+            key={scrape.id}
+            className={`flex items-center gap-4 px-4 py-3 ${
+              isClickable ? "cursor-pointer hover-elevate" : ""
+            } ${isSelected ? "bg-primary/5 border-l-2 border-l-primary" : ""}`}
+            onClick={() => isClickable && onScrapeClick?.(scrape)}
+            data-testid={`scrape-row-${scrape.id}`}
+          >
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <MapPin className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <span className="text-sm font-medium truncate">{scrape.targetArea}</span>
+                <span className="text-xs text-muted-foreground">{scrape.searchRadius} mi</span>
               </div>
-            )}
-            <StatusBadge status={scrape.status} />
+              <div className="flex items-center gap-3 mt-1 flex-wrap">
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Clock className="w-3 h-3" />
+                  {formatDate(scrape.createdAt)}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {scrape.totalListings} listings
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              {scrape.hotLeadsFound > 0 && (
+                <div className="flex items-center gap-1 text-amber-400">
+                  <Flame className="w-4 h-4" />
+                  <span className="text-sm font-bold">{scrape.hotLeadsFound}</span>
+                </div>
+              )}
+              <StatusBadge status={scrape.status} />
+              {isClickable && (
+                <ChevronRight className="w-4 h-4 text-muted-foreground" />
+              )}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
