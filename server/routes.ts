@@ -17,18 +17,111 @@ function broadcastToClients(data: unknown) {
   });
 }
 
-function classifyHotLead(item: any): boolean {
-  const indicators: boolean[] = [];
-  if (item.priceDrop || item.priceDropAmount) indicators.push(true);
-  const title = (item.title || "").toLowerCase();
-  const desc = (item.description || "").toLowerCase();
-  const combined = title + " " + desc;
-  if (combined.includes("motivated") || combined.includes("must sell") || combined.includes("obo") || combined.includes("price reduced") || combined.includes("below market")) {
-    indicators.push(true);
+const AREA_TO_CRAIGSLIST: Record<string, string> = {
+  "lakeland": "lakeland",
+  "tampa": "tampa",
+  "orlando": "orlando",
+  "miami": "miami",
+  "jacksonville": "jacksonville",
+  "sarasota": "sarasota",
+  "fort myers": "fortmyers",
+  "ft myers": "fortmyers",
+  "gainesville": "gainesville",
+  "daytona": "daytona",
+  "ocala": "ocala",
+  "tallahassee": "tallahassee",
+  "pensacola": "pensacola",
+  "naples": "naples",
+  "atlanta": "atlanta",
+  "charlotte": "charlotte",
+  "houston": "houston",
+  "dallas": "dallas",
+  "austin": "austin",
+  "san antonio": "sanantonio",
+  "phoenix": "phoenix",
+  "los angeles": "losangeles",
+  "san diego": "sandiego",
+  "san francisco": "sfbay",
+  "seattle": "seattle",
+  "portland": "portland",
+  "denver": "denver",
+  "chicago": "chicago",
+  "detroit": "detroit",
+  "new york": "newyork",
+  "boston": "boston",
+  "philadelphia": "philadelphia",
+  "washington": "washingtondc",
+  "dc": "washingtondc",
+  "nashville": "nashville",
+  "memphis": "memphis",
+  "new orleans": "neworleans",
+  "st louis": "stlouis",
+  "kansas city": "kansascity",
+  "minneapolis": "minneapolis",
+  "indianapolis": "indianapolis",
+  "columbus": "columbus",
+  "cleveland": "cleveland",
+  "pittsburgh": "pittsburgh",
+  "las vegas": "lasvegas",
+  "salt lake city": "saltlakecity",
+  "raleigh": "raleigh",
+  "richmond": "richmond",
+  "baltimore": "baltimore",
+};
+
+function getCraigslistSubdomain(targetArea: string): string {
+  const normalized = targetArea.toLowerCase().replace(/,\s*[a-z]{2}$/i, "").trim();
+  for (const [key, subdomain] of Object.entries(AREA_TO_CRAIGSLIST)) {
+    if (normalized.includes(key)) {
+      return subdomain;
+    }
   }
-  if (item.daysOnMarket && item.daysOnMarket > 60) indicators.push(true);
-  if (item.price && item.price < 10000) indicators.push(true);
-  return indicators.length >= 1;
+  return normalized.replace(/[^a-z]/g, "");
+}
+
+function parsePrice(priceStr: string): number | null {
+  if (!priceStr) return null;
+  const cleaned = priceStr.replace(/[^0-9]/g, "");
+  return cleaned ? parseInt(cleaned) : null;
+}
+
+function parseTitleForVehicleInfo(title: string): { year: number | null; make: string | null; model: string | null } {
+  const yearMatch = title.match(/\b(19|20)\d{2}\b/);
+  const year = yearMatch ? parseInt(yearMatch[0]) : null;
+
+  const makes = ["toyota", "honda", "ford", "chevrolet", "chevy", "nissan", "hyundai", "kia", "bmw", "mercedes", "audi", "lexus", "jeep", "dodge", "ram", "gmc", "subaru", "volkswagen", "vw", "mazda", "buick", "cadillac", "chrysler", "lincoln", "acura", "infiniti", "volvo", "porsche", "tesla", "mitsubishi", "pontiac", "saturn", "mercury", "oldsmobile", "isuzu", "suzuki", "scion"];
+  const titleLower = title.toLowerCase();
+  let make: string | null = null;
+  let model: string | null = null;
+
+  for (const m of makes) {
+    if (titleLower.includes(m)) {
+      make = m.charAt(0).toUpperCase() + m.slice(1);
+      if (m === "chevy") make = "Chevrolet";
+      if (m === "vw") make = "Volkswagen";
+
+      const afterMake = titleLower.split(m)[1]?.trim();
+      if (afterMake) {
+        const modelWord = afterMake.split(/[\s,!-]/)[0]?.trim();
+        if (modelWord && modelWord.length > 1) {
+          model = modelWord.charAt(0).toUpperCase() + modelWord.slice(1);
+        }
+      }
+      break;
+    }
+  }
+
+  return { year, make, model };
+}
+
+function classifyHotLead(title: string, price: number | null): boolean {
+  const lower = title.toLowerCase();
+  const hotKeywords = ["must sell", "obo", "or best offer", "price reduced", "below market", "motivated", "moving", "need gone", "urgent", "quick sale", "low miles", "one owner", "clean title", "runs great", "no issues", "well maintained", "priced to sell", "make offer", "sacrifice", "cheap", "deal", "bargain", "desperate"];
+  for (const kw of hotKeywords) {
+    if (lower.includes(kw)) return true;
+  }
+  if (price && price < 5000 && price > 500) return true;
+  return false;
 }
 
 async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius: number) {
@@ -48,12 +141,14 @@ async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius
   }
 
   const client = new ApifyClient({ token: apifyToken });
+  const subdomain = getCraigslistSubdomain(targetArea);
+  const craigslistUrl = `https://${subdomain}.craigslist.org/search/cta?purveyor=owner&search_distance=${searchRadius}`;
 
   try {
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Connecting to Apify Autotrader scraper...`,
+      message: `Connecting to Apify scraper...`,
       logType: "searching",
       status: "running",
     });
@@ -63,47 +158,49 @@ async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Launching scraper for "${targetArea}" within ${searchRadius} miles...`,
+      message: `Scanning Craigslist for "${targetArea}" (${searchRadius} mi radius)...`,
       logType: "searching",
       status: "running",
     });
 
-    const zipOrArea = targetArea.trim();
-    const startUrl = `https://www.autotrader.com/cars-for-sale/all-cars/${encodeURIComponent(zipOrArea)}?searchRadius=${searchRadius}&isNewSearch=true&marketExtension=include&showAccelerateBanner=false&sortBy=relevance&numRecords=25`;
+    log(`Starting Apify cheerio-scraper for: ${craigslistUrl}`, "scraper");
 
-    const input = {
-      startUrls: [startUrl],
-      maxItems: 50,
-      proxy: {
-        useApifyProxy: true,
-      },
-    };
-
-    log(`Starting Apify actor with URL: ${startUrl}`, "scraper");
+    const run = await client.actor("apify/cheerio-scraper").call({
+      startUrls: [{ url: craigslistUrl }],
+      pageFunction: `async function pageFunction(context) {
+        const { request, log, $ } = context;
+        log.info('Processing ' + request.url);
+        const results = [];
+        $('li.cl-static-search-result').each((i, el) => {
+          const card = $(el);
+          const title = card.attr('title') || card.find('.title').text().trim();
+          const price = card.find('.price').text().trim();
+          const location = card.find('.location').text().trim();
+          const link = card.find('a').attr('href') || '';
+          if (title) {
+            results.push({ title, price, location, listingUrl: link });
+          }
+        });
+        log.info('Found ' + results.length + ' listings');
+        return results;
+      }`,
+      maxCrawlingDepth: 0,
+      maxPagesPerCrawl: 3,
+    }, {
+      waitSecs: 120,
+    });
 
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Scraper launched. Scanning Autotrader listings...`,
-      logType: "searching",
-      status: "running",
-    });
-
-    const run = await client.actor("epctex/autotrader-scraper").call(input, {
-      waitSecs: 300,
-    });
-
-    broadcastToClients({
-      type: "scrape_update",
-      scrapeId,
-      message: `Scrape run completed. Fetching results...`,
+      message: `Scrape completed. Fetching results...`,
       logType: "info",
       status: "running",
     });
 
     const { items } = await client.dataset(run.defaultDatasetId).listItems();
 
-    log(`Apify returned ${items.length} listings`, "scraper");
+    log(`Apify returned ${items.length} listings from Craigslist`, "scraper");
 
     broadcastToClients({
       type: "scrape_update",
@@ -114,45 +211,46 @@ async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius
     });
 
     let hotLeadCount = 0;
-    const leadsToInsert = items.map((item: any) => {
-      const isHot = classifyHotLead(item);
-      if (isHot) hotLeadCount++;
+    const leadsToInsert = items
+      .filter((item: any) => item.title)
+      .map((item: any) => {
+        const price = parsePrice(item.price);
+        const isHot = classifyHotLead(item.title, price);
+        if (isHot) hotLeadCount++;
 
-      const price = typeof item.price === "number" ? item.price :
-        typeof item.price === "string" ? parseInt(item.price.replace(/[^0-9]/g, "")) || null : null;
+        const { year, make, model } = parseTitleForVehicleInfo(item.title);
 
-      const mileage = typeof item.mileage === "number" ? item.mileage :
-        typeof item.mileage === "string" ? parseInt(item.mileage.replace(/[^0-9]/g, "")) || null : null;
+        return {
+          scrapeId,
+          title: item.title,
+          price,
+          mileage: null,
+          year,
+          make,
+          model,
+          trim: null,
+          vin: null,
+          exteriorColor: null,
+          interiorColor: null,
+          engine: null,
+          transmission: null,
+          driveType: null,
+          fuelType: null,
+          dealerName: item.location || null,
+          dealerPhone: null,
+          dealerAddress: null,
+          listingUrl: item.listingUrl || null,
+          imageUrl: null,
+          isHot: isHot ? 1 : 0,
+        };
+      });
 
-      return {
-        scrapeId,
-        title: item.title || `${item.year || ""} ${item.make || ""} ${item.model || ""}`.trim() || "Unknown Vehicle",
-        price,
-        mileage,
-        year: item.year ? parseInt(String(item.year)) : null,
-        make: item.make || null,
-        model: item.model || null,
-        trim: item.trim || null,
-        vin: item.vin || null,
-        exteriorColor: item.exteriorColor || item.exterior || null,
-        interiorColor: item.interiorColor || item.interior || null,
-        engine: item.engine || null,
-        transmission: item.transmission || null,
-        driveType: item.driveType || null,
-        fuelType: item.fuelType || null,
-        dealerName: item.dealer?.name || item.dealerName || null,
-        dealerPhone: item.dealer?.phone || item.dealerPhone || null,
-        dealerAddress: item.dealer?.address || item.dealerAddress || null,
-        listingUrl: item.url || item.detailUrl || null,
-        imageUrl: item.images?.[0] || item.image || item.thumbnailUrl || null,
-        isHot: isHot ? 1 : 0,
-      };
-    });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
 
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Identified ${hotLeadCount} HOT leads from ${items.length} listings...`,
+      message: `Classified ${hotLeadCount} HOT leads from ${leadsToInsert.length} listings...`,
       logType: "info",
       status: "running",
     });
@@ -164,13 +262,13 @@ async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius
     await storage.updateScrape(scrapeId, {
       status: "completed",
       hotLeadsFound: hotLeadCount,
-      totalListings: items.length,
+      totalListings: leadsToInsert.length,
     });
 
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Scrape complete! Found ${hotLeadCount} HOT leads from ${items.length} total listings.`,
+      message: `Scrape complete! Found ${hotLeadCount} HOT leads from ${leadsToInsert.length} total listings.`,
       logType: "success",
       status: "completed",
       hotLeads: hotLeadCount,
@@ -182,7 +280,7 @@ async function runApifyScrape(scrapeId: number, targetArea: string, searchRadius
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
-      message: `Apify scrape failed: ${error.message}. Falling back to simulation...`,
+      message: `Scrape error: ${error.message}. Falling back to simulation...`,
       logType: "warning",
       status: "running",
     });
