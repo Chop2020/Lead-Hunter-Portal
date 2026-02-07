@@ -17,7 +17,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const { area, radius, lead_type, scrape_id, callback_url } = $input.first().json.body;\n\nconst cityMap = {\n  'tampa': 'tampa', 'orlando': 'orlando', 'miami': 'miami',\n  'jacksonville': 'jacksonville', 'fort lauderdale': 'miami',\n  'ft lauderdale': 'miami', 'naples': 'tampa', 'sarasota': 'tampa',\n  'lakeland': 'tampa', 'st petersburg': 'tampa', 'gainesville': 'gainesville',\n  'tallahassee': 'tallahassee', 'pensacola': 'pensacola', 'daytona': 'daytona',\n  'ocala': 'ocala', 'atlanta': 'atlanta', 'houston': 'houston',\n  'dallas': 'dallas', 'austin': 'austin', 'san antonio': 'sanantonio',\n  'phoenix': 'phoenix', 'los angeles': 'losangeles', 'san diego': 'sandiego',\n  'san francisco': 'sfbay', 'seattle': 'seattle', 'portland': 'portland',\n  'denver': 'denver', 'chicago': 'chicago', 'detroit': 'detroit',\n  'new york': 'newyork', 'boston': 'boston', 'philadelphia': 'philadelphia',\n  'charlotte': 'charlotte', 'raleigh': 'raleigh', 'nashville': 'nashville',\n  'memphis': 'memphis', 'louisville': 'louisville', 'columbus': 'columbus',\n  'cleveland': 'cleveland', 'cincinnati': 'cincinnati',\n  'indianapolis': 'indianapolis', 'minneapolis': 'minneapolis',\n  'kansas city': 'kansascity', 'st louis': 'stlouis',\n  'new orleans': 'neworleans', 'las vegas': 'lasvegas',\n  'sacramento': 'sacramento', 'richmond': 'richmond',\n  'virginia beach': 'norfolk', 'norfolk': 'norfolk',\n  'baltimore': 'baltimore', 'washington dc': 'washingtondc',\n  'pittsburgh': 'pittsburgh', 'buffalo': 'buffalo',\n  'rochester': 'rochester', 'albany': 'albany', 'hartford': 'hartford',\n  'providence': 'providence', 'birmingham': 'bham', 'mobile': 'mobile',\n  'little rock': 'littlerock', 'tulsa': 'tulsa',\n  'oklahoma city': 'oklahomacity', 'omaha': 'omaha',\n  'des moines': 'desmoines', 'milwaukee': 'milwaukee',\n  'madison': 'madison', 'boise': 'boise',\n  'salt lake city': 'saltlakecity', 'albuquerque': 'albuquerque',\n  'el paso': 'elpaso', 'tucson': 'tucson',\n  'honolulu': 'honolulu', 'anchorage': 'anchorage'\n};\n\nconst areaLower = (area || '').toLowerCase().replace(/,.*$/, '').trim();\nlet subdomain = 'tampa';\nfor (const [city, sub] of Object.entries(cityMap)) {\n  if (areaLower.includes(city)) {\n    subdomain = sub;\n    break;\n  }\n}\n\nconst clRadius = [10, 25, 50, 75, 100, 150, 200].includes(radius) ? radius : 25;\n\nreturn [{\n  json: {\n    scrape_id,\n    callback_url,\n    area,\n    radius: clRadius,\n    subdomain,\n    searchUrl: `https://${subdomain}.craigslist.org/search/cta?search_distance=${clRadius}&auto_make_model=&min_price=500&max_price=100000&bundleDuplicates=1#search=1~gallery~0~0`\n  }\n}];"
+        "jsCode": "const { area, radius, lead_type, scrape_id, callback_url } = $input.first().json.body;\n\nconst cityMap = {\n  'tampa': 'tampa', 'orlando': 'orlando', 'miami': 'miami',\n  'jacksonville': 'jacksonville', 'fort lauderdale': 'miami',\n  'ft lauderdale': 'miami', 'naples': 'tampa', 'sarasota': 'tampa',\n  'lakeland': 'tampa', 'st petersburg': 'tampa', 'gainesville': 'gainesville',\n  'tallahassee': 'tallahassee', 'pensacola': 'pensacola', 'daytona': 'daytona',\n  'ocala': 'ocala', 'atlanta': 'atlanta', 'houston': 'houston',\n  'dallas': 'dallas', 'austin': 'austin', 'san antonio': 'sanantonio',\n  'phoenix': 'phoenix', 'los angeles': 'losangeles', 'san diego': 'sandiego',\n  'san francisco': 'sfbay', 'seattle': 'seattle', 'portland': 'portland',\n  'denver': 'denver', 'chicago': 'chicago', 'detroit': 'detroit',\n  'new york': 'newyork', 'boston': 'boston', 'philadelphia': 'philadelphia',\n  'charlotte': 'charlotte', 'raleigh': 'raleigh', 'nashville': 'nashville',\n  'memphis': 'memphis', 'louisville': 'louisville', 'columbus': 'columbus',\n  'cleveland': 'cleveland', 'cincinnati': 'cincinnati',\n  'indianapolis': 'indianapolis', 'minneapolis': 'minneapolis',\n  'kansas city': 'kansascity', 'st louis': 'stlouis',\n  'new orleans': 'neworleans', 'las vegas': 'lasvegas',\n  'sacramento': 'sacramento', 'richmond': 'richmond',\n  'virginia beach': 'norfolk', 'norfolk': 'norfolk',\n  'baltimore': 'baltimore', 'washington dc': 'washingtondc',\n  'pittsburgh': 'pittsburgh', 'buffalo': 'buffalo',\n  'rochester': 'rochester', 'albany': 'albany', 'hartford': 'hartford',\n  'providence': 'providence', 'birmingham': 'bham', 'mobile': 'mobile',\n  'little rock': 'littlerock', 'tulsa': 'tulsa',\n  'oklahoma city': 'oklahomacity', 'omaha': 'omaha',\n  'des moines': 'desmoines', 'milwaukee': 'milwaukee',\n  'madison': 'madison', 'boise': 'boise',\n  'salt lake city': 'saltlakecity', 'albuquerque': 'albuquerque',\n  'el paso': 'elpaso', 'tucson': 'tucson',\n  'honolulu': 'honolulu', 'anchorage': 'anchorage'\n};\n\nconst areaLower = (area || '').toLowerCase().replace(/,.*$/, '').trim();\nlet subdomain = 'tampa';\nfor (const [city, sub] of Object.entries(cityMap)) {\n  if (areaLower.includes(city)) {\n    subdomain = sub;\n    break;\n  }\n}\n\nconst clRadius = [10, 25, 50, 75, 100, 150, 200].includes(radius) ? radius : 25;\n\nreturn [{\n  json: {\n    scrape_id,\n    callback_url,\n    apifyBody: JSON.stringify({\n      startUrls: [{ url: `https://${subdomain}.craigslist.org/search/cta?search_distance=${clRadius}&min_price=500&max_price=100000` }],\n      maxRequestsPerCrawl: 200,\n      pageFunction: \"async function pageFunction(context) { const { $, request, log } = context; const results = []; const listings = $('li.cl-static-search-result'); log.info('Found ' + listings.length + ' listings on ' + request.url); listings.each((i, el) => { const $el = $(el); const title = $el.find('div.title').text().trim() || $el.attr('title') || ''; const priceText = $el.find('div.price').text().trim(); const price = priceText ? parseInt(priceText.replace(/[^0-9]/g, '')) : null; const link = $el.find('a').attr('href') || ''; if (title) { results.push({ title: title, price: price, listing_url: link.startsWith('http') ? link : 'https://craigslist.org' + link, image_url: '', location: '' }); } }); log.info('Extracted ' + results.length + ' results'); return results; }\"\n    })\n  }\n}];"
       },
       "id": "1a2b3c4d-0001-0001-0001-000000000002",
       "name": "Build Search Config",
@@ -27,13 +27,53 @@
     },
     {
       "parameters": {
-        "jsCode": "const config = $input.first().json;\nconst { scrape_id, callback_url, searchUrl } = config;\n\nconst APIFY_TOKEN = 'PASTE_YOUR_APIFY_TOKEN_HERE';\n\nconst apifyInput = {\n  startUrls: [{ url: searchUrl }],\n  maxRequestsPerCrawl: 200,\n  pageFunction: `async function pageFunction(context) {\n  const { $, request, log } = context;\n  const results = [];\n\n  // Current Craigslist HTML structure (2025):\n  // <li class=\"cl-static-search-result\" title=\"...\">\n  //   <a href=\"...\">\n  //     <div class=\"title\">Title</div>\n  //     <div class=\"details\"><div class=\"price\">$X,XXX</div></div>\n  //   </a>\n  // </li>\n  const listings = $('li.cl-static-search-result');\n  log.info('Found ' + listings.length + ' listing elements on page: ' + request.url);\n\n  listings.each((i, el) => {\n    const $el = $(el);\n    const title = $el.find('div.title').text().trim() || $el.attr('title') || '';\n    const priceText = $el.find('div.price').text().trim();\n    const price = priceText ? parseInt(priceText.replace(/[^0-9]/g, '')) : null;\n    const link = $el.find('a').attr('href') || '';\n    const location = $el.find('div.location').text().trim();\n\n    if (title) {\n      results.push({\n        title: title,\n        price: price,\n        listing_url: link.startsWith('http') ? link : 'https://craigslist.org' + link,\n        image_url: '',\n        location: location || ''\n      });\n    }\n  });\n\n  log.info('Extracted ' + results.length + ' results from page');\n  return results;\n}`\n};\n\nlet leads = [];\ntry {\n  const response = await this.helpers.httpRequest({\n    method: 'POST',\n    url: 'https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token=' + APIFY_TOKEN,\n    body: apifyInput,\n    headers: { 'Content-Type': 'application/json' },\n    timeout: 300000,\n    json: true\n  });\n\n  if (Array.isArray(response)) {\n    leads = response;\n  } else if (response && typeof response === 'object') {\n    leads = [response];\n  }\n} catch (err) {\n  leads = [];\n}\n\nconst seen = new Set();\nleads = leads.filter(lead => {\n  if (!lead || !lead.title) return false;\n  const key = lead.listing_url || lead.title;\n  if (seen.has(key)) return false;\n  seen.add(key);\n  return true;\n});\n\nconst payload = {\n  scrape_id: scrape_id,\n  status: 'completed',\n  leads: leads.map(l => ({\n    title: l.title || 'Untitled',\n    price: l.price || null,\n    listing_url: l.listing_url || '',\n    image_url: l.image_url || '',\n    location: l.location || '',\n    year: l.year || null,\n    make: l.make || null,\n    model: l.model || null,\n    vin: l.vin || null,\n    mileage: l.mileage || null,\n    exterior_color: l.exterior_color || null,\n    transmission: l.transmission || null,\n    fuel_type: l.fuel_type || null,\n    drive_type: l.drive_type || null,\n    engine: l.engine || null\n  }))\n};\n\ntry {\n  await this.helpers.httpRequest({\n    method: 'POST',\n    url: callback_url,\n    body: payload,\n    headers: { 'Content-Type': 'application/json' },\n    timeout: 30000,\n    json: true\n  });\n} catch (err) {\n  // callback failed\n}\n\nreturn [{ json: { success: true, scrape_id: scrape_id, leads_found: leads.length, callback_sent_to: callback_url } }];"
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token=PASTE_YOUR_APIFY_TOKEN_HERE",
+        "sendBody": true,
+        "specifyBody": "string",
+        "body": "={{ $json.apifyBody }}",
+        "contentType": "application/json",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
       },
       "id": "1a2b3c4d-0001-0001-0001-000000000003",
-      "name": "Scrape and Send Results",
+      "name": "Run Apify Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get callback info from Build Search Config node\nlet scrape_id = null;\nlet callback_url = null;\n\ntry {\n  const configNode = $('Build Search Config').first().json;\n  scrape_id = configNode.scrape_id;\n  callback_url = configNode.callback_url;\n} catch (e) {\n  // Fallback: try to get from the execution's first webhook data\n  try {\n    const webhookNode = $('Receive Scrape Request').first().json;\n    scrape_id = webhookNode.body.scrape_id;\n    callback_url = webhookNode.body.callback_url;\n  } catch (e2) {}\n}\n\nif (!scrape_id || !callback_url) {\n  return [{ json: { error: 'Could not find scrape_id or callback_url from previous nodes' } }];\n}\n\n// Get the scraped results from Apify\nconst results = $input.all().map(item => item.json);\n\nlet leads = [];\nfor (const item of results) {\n  if (Array.isArray(item)) {\n    leads.push(...item);\n  } else if (item && item.title) {\n    leads.push(item);\n  }\n}\n\n// Deduplicate\nconst seen = new Set();\nleads = leads.filter(lead => {\n  if (!lead || !lead.title) return false;\n  const key = lead.listing_url || lead.title;\n  if (seen.has(key)) return false;\n  seen.add(key);\n  return true;\n});\n\nreturn [{\n  json: {\n    callback_url: callback_url,\n    body: {\n      scrape_id: scrape_id,\n      status: 'completed',\n      leads: leads.map(l => ({\n        title: l.title || 'Untitled',\n        price: l.price || null,\n        listing_url: l.listing_url || '',\n        image_url: l.image_url || '',\n        location: l.location || '',\n        year: l.year || null,\n        make: l.make || null,\n        model: l.model || null,\n        vin: l.vin || null,\n        mileage: l.mileage || null,\n        exterior_color: l.exterior_color || null,\n        transmission: l.transmission || null,\n        fuel_type: l.fuel_type || null,\n        drive_type: l.drive_type || null,\n        engine: l.engine || null\n      }))\n    }\n  }\n}];"
+      },
+      "id": "1a2b3c4d-0001-0001-0001-000000000004",
+      "name": "Format Results",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [720, 340]
+      "position": [960, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callback_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "1a2b3c4d-0001-0001-0001-000000000005",
+      "name": "Send Results to App",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 340]
     }
   ],
   "connections": {
@@ -52,7 +92,29 @@
       "main": [
         [
           {
-            "node": "Scrape and Send Results",
+            "node": "Run Apify Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Apify Scraper": {
+      "main": [
+        [
+          {
+            "node": "Format Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Results": {
+      "main": [
+        [
+          {
+            "node": "Send Results to App",
             "type": "main",
             "index": 0
           }
