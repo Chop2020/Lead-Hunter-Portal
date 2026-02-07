@@ -89,7 +89,9 @@ async function triggerN8nWebhook(scrapeId: number, targetArea: string, searchRad
     });
 
     if (!response.ok) {
-      throw new Error(`Webhook returned ${response.status}`);
+      const errorBody = await response.text();
+      log(`Webhook error response: ${errorBody}`, "scraper");
+      throw new Error(`Webhook returned ${response.status}: ${errorBody}`);
     }
 
     broadcastToClients({
