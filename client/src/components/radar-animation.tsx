@@ -2,9 +2,10 @@ import { Crosshair } from "lucide-react";
 
 interface RadarAnimationProps {
   active: boolean;
+  cityName?: string;
 }
 
-export function RadarAnimation({ active }: RadarAnimationProps) {
+export function RadarAnimation({ active, cityName }: RadarAnimationProps) {
   return (
     <div data-testid="radar-animation" className="relative flex items-center justify-center w-40 h-40 mx-auto">
       <div className="absolute inset-0 rounded-full border border-primary/20" />
@@ -29,13 +30,24 @@ export function RadarAnimation({ active }: RadarAnimationProps) {
       )}
 
       <div
-        className={`relative z-10 flex items-center justify-center w-12 h-12 rounded-full transition-colors duration-500 ${
+        className={`relative z-10 flex flex-col items-center justify-center rounded-full transition-colors duration-500 ${
+          cityName ? "w-24 h-24" : "w-12 h-12"
+        } ${
           active
             ? "bg-primary/20 text-primary"
             : "bg-muted text-muted-foreground"
         }`}
       >
-        <Crosshair className="w-6 h-6" />
+        {cityName ? (
+          <>
+            <span data-testid="text-radar-city" className="text-xs font-bold text-center leading-tight px-1 truncate max-w-full">
+              {cityName.replace(/,\s*[A-Z]{2}$/i, "").trim()}
+            </span>
+            <Crosshair className="w-3.5 h-3.5 mt-0.5 opacity-60" />
+          </>
+        ) : (
+          <Crosshair className="w-6 h-6" />
+        )}
       </div>
     </div>
   );

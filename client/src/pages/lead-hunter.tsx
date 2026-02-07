@@ -183,7 +183,7 @@ export default function LeadHunter() {
             <Card className="overflow-visible">
               <div className="p-6 space-y-5">
                 <div className="py-4">
-                  <RadarAnimation active={isHunting} />
+                  <RadarAnimation active={isHunting} cityName={targetArea || undefined} />
                 </div>
 
                 <div className="space-y-3">
