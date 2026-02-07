@@ -172,14 +172,8 @@ export default function Settings() {
               <ol className="text-xs text-muted-foreground space-y-2 list-decimal list-inside">
                 <li>Open your n8n instance and go to <strong>Workflows</strong></li>
                 <li>Click the <strong>menu (three dots)</strong> then <strong>"Import from File"</strong> and select the downloaded JSON file</li>
-                <li>
-                  Add your Apify API token to n8n as an environment variable:
-                  <ul className="list-disc list-inside ml-4 mt-1 space-y-1">
-                    <li><strong>Self-hosted n8n:</strong> Add <code className="text-primary">APIFY_API_TOKEN=your_token</code> to your <code className="text-primary">.env</code> file or Docker environment, then restart n8n</li>
-                    <li><strong>n8n Cloud:</strong> Go to <strong>Settings &gt; Variables</strong> and add <code className="text-primary">APIFY_API_TOKEN</code></li>
-                  </ul>
-                </li>
-                <li>Open the imported workflow and click the <strong>"Receive Scrape Request"</strong> webhook node -- copy the <strong>Production URL</strong> (looks like <code className="text-primary">https://your-n8n.com/webhook/lead-hunter</code>)</li>
+                <li>Open the <strong>"Run Apify and Get Results"</strong> node and replace <code className="text-primary">PASTE_YOUR_APIFY_TOKEN_HERE</code> in the URL with your actual Apify API token (find it at <a href="https://console.apify.com/account#/integrations" target="_blank" rel="noopener noreferrer" className="text-primary underline">console.apify.com/account#/integrations</a>)</li>
+                <li>Click the <strong>"Receive Scrape Request"</strong> webhook node -- copy the <strong>Production URL</strong> (looks like <code className="text-primary">https://your-n8n.com/webhook/lead-hunter</code>)</li>
                 <li>Paste that Production URL into the <strong>"n8n Webhook URL"</strong> field above</li>
                 <li>Set the <strong>"Callback Base URL"</strong> above to your published app URL (e.g. <code className="text-primary">https://your-app.replit.app</code>)</li>
                 <li><strong>Activate</strong> the workflow in n8n (toggle it ON)</li>

@@ -28,7 +28,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token={{ $env.APIFY_API_TOKEN }}",
+        "url": "https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token=PASTE_YOUR_APIFY_TOKEN_HERE",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.apifyInput) }}",
