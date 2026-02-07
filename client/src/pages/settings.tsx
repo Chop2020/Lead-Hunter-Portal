@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { Settings as SettingsIcon, Save, Link2, ArrowLeft, Loader2 } from "lucide-react";
+import { Settings as SettingsIcon, Save, Link2, ArrowLeft, Loader2, Download, ExternalLink } from "lucide-react";
 import { Link } from "wouter";
 
 export default function Settings() {
@@ -147,10 +147,50 @@ export default function Settings() {
               </Button>
             </div>
 
+            <div className="rounded-md border border-primary/30 bg-primary/5 p-4 space-y-3">
+              <h3 className="text-sm font-medium flex items-center gap-2">
+                <Download className="w-4 h-4 text-primary" />
+                n8n Workflow Template
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Download the pre-built n8n workflow and import it into your n8n instance. It uses Apify's cheerio-scraper to scrape Craigslist car-by-owner listings and sends results back here automatically.
+              </p>
+              <a
+                href="/n8n-lead-hunter-workflow.json"
+                download="n8n-lead-hunter-workflow.json"
+                data-testid="link-download-workflow"
+              >
+                <Button variant="outline" className="w-full">
+                  <Download className="w-4 h-4" />
+                  <span>Download n8n Workflow JSON</span>
+                </Button>
+              </a>
+            </div>
+
+            <div className="rounded-md border p-4 space-y-3">
+              <h3 className="text-sm font-medium">Setup Instructions</h3>
+              <ol className="text-xs text-muted-foreground space-y-2 list-decimal list-inside">
+                <li>Open your n8n instance and go to <strong>Workflows</strong></li>
+                <li>Click the <strong>menu (three dots)</strong> then <strong>"Import from File"</strong> and select the downloaded JSON file</li>
+                <li>
+                  Add your Apify API token to n8n as an environment variable:
+                  <ul className="list-disc list-inside ml-4 mt-1 space-y-1">
+                    <li><strong>Self-hosted n8n:</strong> Add <code className="text-primary">APIFY_API_TOKEN=your_token</code> to your <code className="text-primary">.env</code> file or Docker environment, then restart n8n</li>
+                    <li><strong>n8n Cloud:</strong> Go to <strong>Settings &gt; Variables</strong> and add <code className="text-primary">APIFY_API_TOKEN</code></li>
+                  </ul>
+                </li>
+                <li>Open the imported workflow and click the <strong>"Receive Scrape Request"</strong> webhook node -- copy the <strong>Production URL</strong> (looks like <code className="text-primary">https://your-n8n.com/webhook/lead-hunter</code>)</li>
+                <li>Paste that Production URL into the <strong>"n8n Webhook URL"</strong> field above</li>
+                <li>Set the <strong>"Callback Base URL"</strong> above to your published app URL (e.g. <code className="text-primary">https://your-app.replit.app</code>)</li>
+                <li><strong>Activate</strong> the workflow in n8n (toggle it ON)</li>
+                <li>Come back here and click <strong>"Launch Scraper"</strong> -- the workflow will scrape Craigslist and send leads back automatically</li>
+              </ol>
+            </div>
+
             <div className="rounded-md border p-4 space-y-2">
               <h3 className="text-sm font-medium">Payload sent to n8n</h3>
               <p className="text-xs text-muted-foreground">
-                When you click "Launch Scraper," the following JSON is POSTed to your webhook:
+                When you click "Launch Scraper," this JSON is POSTed to your webhook:
               </p>
               <pre className="text-xs bg-muted rounded-md p-3 overflow-x-auto">
 {`{
@@ -161,15 +201,12 @@ export default function Settings() {
   "callback_url": "https://your-app.replit.app/api/webhook/n8n"
 }`}
               </pre>
-              <p className="text-xs text-muted-foreground">
-                Your n8n workflow should POST results back to the <code className="text-primary">callback_url</code> with the scrape_id and leads array.
-              </p>
             </div>
 
             <div className="rounded-md border p-4 space-y-2">
-              <h3 className="text-sm font-medium">Expected response format from n8n</h3>
+              <h3 className="text-sm font-medium">Response format (sent back by n8n)</h3>
               <p className="text-xs text-muted-foreground">
-                Your n8n workflow should POST results to <code className="text-primary">/api/webhook/n8n</code> with this format:
+                n8n POSTs results to your callback URL in this format:
               </p>
               <pre className="text-xs bg-muted rounded-md p-3 overflow-x-auto">
 {`{
