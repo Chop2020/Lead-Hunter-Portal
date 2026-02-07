@@ -11,9 +11,14 @@ import { Link } from "wouter";
 export default function Settings() {
   const { toast } = useToast();
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [callbackBaseUrl, setCallbackBaseUrl] = useState("");
 
   const { data: webhookSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "n8n_webhook_url"],
+  });
+
+  const { data: callbackSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "callback_base_url"],
   });
 
   useEffect(() => {
@@ -22,13 +27,19 @@ export default function Settings() {
     }
   }, [webhookSetting]);
 
+  useEffect(() => {
+    if (callbackSetting?.value) {
+      setCallbackBaseUrl(callbackSetting.value);
+    }
+  }, [callbackSetting]);
+
   const saveMutation = useMutation({
-    mutationFn: async (url: string) => {
-      await apiRequest("PUT", "/api/settings/n8n_webhook_url", { value: url });
+    mutationFn: async ({ key, value }: { key: string; value: string }) => {
+      await apiRequest("PUT", `/api/settings/${key}`, { value });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/settings", "n8n_webhook_url"] });
-      toast({ title: "Saved", description: "Webhook URL updated successfully." });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      toast({ title: "Saved", description: "Settings updated successfully." });
     },
     onError: (error: Error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -40,7 +51,10 @@ export default function Settings() {
       toast({ title: "URL Required", description: "Please enter a valid n8n Webhook URL.", variant: "destructive" });
       return;
     }
-    saveMutation.mutate(webhookUrl.trim());
+    saveMutation.mutate({ key: "n8n_webhook_url", value: webhookUrl.trim() });
+    if (callbackBaseUrl.trim()) {
+      saveMutation.mutate({ key: "callback_base_url", value: callbackBaseUrl.trim() });
+    }
   };
 
   return (
@@ -75,7 +89,7 @@ export default function Settings() {
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Webhook URL
+                  n8n Webhook URL
                 </label>
                 <div className="relative">
                   <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -88,6 +102,29 @@ export default function Settings() {
                     disabled={isLoading}
                   />
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  The URL your n8n workflow listens on. The scraper sends search requests here.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Callback Base URL (your published app URL)
+                </label>
+                <div className="relative">
+                  <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    data-testid="input-callback-url"
+                    placeholder="https://your-app-name.replit.app"
+                    value={callbackBaseUrl}
+                    onChange={(e) => setCallbackBaseUrl(e.target.value)}
+                    className="pl-9 font-mono text-sm"
+                    disabled={isLoading}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Your published app's URL so n8n can send results back. n8n will POST to this URL + /api/webhook/n8n
+                </p>
               </div>
 
               <Button
@@ -121,11 +158,11 @@ export default function Settings() {
   "area": "Tampa, FL",
   "radius": 25,
   "lead_type": "cars",
-  "callback_url": "/api/webhook/n8n"
+  "callback_url": "https://your-app.replit.app/api/webhook/n8n"
 }`}
               </pre>
               <p className="text-xs text-muted-foreground">
-                Your n8n workflow should POST results back to the callback URL with the scrape_id and leads array.
+                Your n8n workflow should POST results back to the <code className="text-primary">callback_url</code> with the scrape_id and leads array.
               </p>
             </div>
 

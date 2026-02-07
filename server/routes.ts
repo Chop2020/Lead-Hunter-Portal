@@ -123,6 +123,11 @@ export async function registerRoutes(
         return;
       }
 
+      const callbackBaseUrl = await storage.getSetting("callback_base_url");
+      const callbackUrl = callbackBaseUrl
+        ? `${callbackBaseUrl.replace(/\/$/, "")}/api/webhook/n8n`
+        : `${req.protocol}://${req.get("host")}/api/webhook/n8n`;
+
       const scrape = await storage.createScrape({
         targetArea: parsed.targetArea,
         searchRadius: parsed.searchRadius,
@@ -149,7 +154,7 @@ export async function registerRoutes(
             area: parsed.targetArea,
             radius: parsed.searchRadius,
             lead_type: leadType,
-            callback_url: `${req.protocol}://${req.get("host")}/api/webhook/n8n`,
+            callback_url: callbackUrl,
           }),
         });
 
