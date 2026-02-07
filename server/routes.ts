@@ -194,7 +194,18 @@ export async function registerRoutes(
 
   app.post("/api/webhook/n8n", async (req, res) => {
     try {
-      const { scrape_id, leads: incomingLeads, status, message } = req.body;
+      log(`n8n webhook raw body keys: ${JSON.stringify(Object.keys(req.body))}`, "scraper");
+      log(`n8n webhook raw body preview: ${JSON.stringify(req.body).substring(0, 500)}`, "scraper");
+
+      let body = req.body;
+      if (body.payload && typeof body.payload === "object") {
+        body = body.payload;
+      }
+      if (typeof body === "string") {
+        try { body = JSON.parse(body); } catch {}
+      }
+
+      const { scrape_id, leads: incomingLeads, status, message } = body;
 
       log(`n8n webhook received for scrape ${scrape_id}: ${incomingLeads?.length || 0} leads`, "scraper");
 
