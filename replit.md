@@ -1,6 +1,6 @@
 # Overview
 
-This is a **Lead Hunter** application — a real estate lead scraping tool that allows users to specify a target area and search radius, then simulates scanning for motivated seller leads. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, maintains a status log, and stores scrape history in a PostgreSQL database.
+This is a **Lead Hunter** application — a car dealership lead scraping tool that allows users to specify a target area and search radius, then scrapes Craigslist car-by-owner listings using Apify's cheerio-scraper. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, classifies HOT leads using keyword analysis and price thresholds, maintains a status log, and stores all scraped car listings in a PostgreSQL database.
 
 # User Preferences
 
@@ -32,12 +32,13 @@ Preferred communication style: Simple, everyday language.
 - **HTTP Server**: Node's `http.createServer` wrapping Express, enabling WebSocket upgrades on the same port
 - **WebSocket**: `ws` library for real-time scrape progress broadcasting to connected clients
 - **API Pattern**: REST endpoints under `/api/` prefix; JSON request/response
-- **Scrape Simulation**: The scrape process is simulated server-side with timed delays and progress messages broadcast over WebSocket — no actual web scraping occurs
+- **Apify Integration**: Uses `apify-client` to run `apify/cheerio-scraper` actor against Craigslist car-by-owner listings. Falls back to simulated scrape if APIFY_API_TOKEN is not set
+- **HOT Lead Classification**: Keyword analysis ("must sell", "obo", "price reduced", etc.) and price threshold (<$5000) to identify motivated sellers
 - **Build**: Production build uses esbuild for the server and Vite for the client; outputs to `dist/`
 
 **Key backend files:**
 - `server/index.ts` — Express app setup, middleware, logging
-- `server/routes.ts` — API route registration, WebSocket server setup, scrape simulation logic
+- `server/routes.ts` — API route registration, WebSocket server setup, Apify scrape logic
 - `server/storage.ts` — Database access layer using Drizzle ORM
 - `server/vite.ts` — Vite dev server middleware integration for development
 - `server/static.ts` — Static file serving for production builds
@@ -51,6 +52,7 @@ Preferred communication style: Simple, everyday language.
 - **Tables**:
   - `users` — id (UUID, auto-generated), username (unique), password
   - `scrapes` — id (serial), target_area, search_radius, performed_by, hot_leads_found, total_listings, status, created_at
+  - `leads` — id (serial), scrape_id, title, price, mileage, year, make, model, trim, vin, exterior_color, interior_color, engine, transmission, drive_type, fuel_type, dealer_name, dealer_phone, dealer_address, listing_url, image_url, is_hot, created_at
 
 ## Storage Interface
 
@@ -64,9 +66,14 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 # External Dependencies
 
 - **PostgreSQL** — Primary database, connected via `DATABASE_URL` environment variable, using `pg` (node-postgres) driver
+- **Apify Client** — `apify-client` npm package for running the `apify/cheerio-scraper` actor to scrape Craigslist listings
+- **APIFY_API_TOKEN** — Required secret for Apify API access; stored as environment secret
 - **WebSocket (ws)** — Real-time communication for scrape progress updates
 - **Drizzle ORM + Drizzle Kit** — Database ORM and migration/push tooling
 - **Radix UI** — Headless UI primitives for accessible components (used via shadcn/ui)
 - **TanStack React Query** — Server state management and data fetching
 - **Vite** — Frontend build tool and dev server
 - **Replit Plugins** — `@replit/vite-plugin-runtime-error-modal`, `@replit/vite-plugin-cartographer`, `@replit/vite-plugin-dev-banner` for Replit-specific development experience
+
+**Key frontend files (additional):**
+- `client/src/components/leads-panel.tsx` — Panel displaying individual car listings with HOT lead indicators
