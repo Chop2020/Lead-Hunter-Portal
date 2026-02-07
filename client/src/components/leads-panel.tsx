@@ -122,23 +122,23 @@ function LeadCard({ lead }: { lead: Lead }) {
       className="rounded-md border p-3 space-y-2 hover-elevate"
       data-testid={`lead-card-${lead.id}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-medium truncate">{lead.title}</span>
-            {lead.isHot === 1 && (
-              <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            )}
-          </div>
+      <div className="space-y-1">
+        <div className="flex items-center gap-2 flex-wrap">
+          {lead.isHot === 1 && (
+            <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          )}
+          <span className="text-sm font-medium">{lead.title}</span>
+        </div>
+        <div className="flex items-center gap-3 flex-wrap">
+          <span data-testid={`text-price-${lead.id}`} className="text-base font-bold text-primary">
+            {formatPrice(lead.price)}
+          </span>
           {(lead.make || lead.model) && (
-            <p className="text-xs text-muted-foreground mt-0.5">
+            <span className="text-xs text-muted-foreground">
               {[lead.year, lead.make, lead.model, lead.trim].filter(Boolean).join(" ")}
-            </p>
+            </span>
           )}
         </div>
-        <span className="text-sm font-bold text-primary shrink-0">
-          {formatPrice(lead.price)}
-        </span>
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
