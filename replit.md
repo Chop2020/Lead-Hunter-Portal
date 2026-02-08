@@ -1,6 +1,6 @@
 # Overview
 
-This is a **Lead Hunter** application — a car dealership lead scraping tool that allows users to specify a target area and search radius, then scrapes Craigslist car-by-owner listings using Apify's cheerio-scraper. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, classifies HOT leads using keyword analysis and price thresholds, maintains a status log, and stores all scraped car listings in a PostgreSQL database.
+This is a **Lead Hunter** application — a car dealership lead scraping tool that allows users to specify a target area and search radius, then scrapes Craigslist car-by-owner listings using Apify's cheerio-scraper. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, classifies HOT leads using keyword analysis and price thresholds, maintains a status log, and stores all scraped car listings in a PostgreSQL database. Users can select individual leads via checkboxes and export them to a Google Sheet with full listing details and date added.
 
 # User Preferences
 
@@ -76,4 +76,7 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 - **Replit Plugins** — `@replit/vite-plugin-runtime-error-modal`, `@replit/vite-plugin-cartographer`, `@replit/vite-plugin-dev-banner` for Replit-specific development experience
 
 **Key frontend files (additional):**
-- `client/src/components/leads-panel.tsx` — Panel displaying individual car listings with HOT lead indicators
+- `client/src/components/leads-panel.tsx` — Panel displaying individual car listings with HOT lead indicators, checkboxes for selection, and Google Sheets export
+
+**Key backend files (additional):**
+- `server/google-sheets.ts` — Google Sheets integration (Replit connection) for creating sheets and appending lead data

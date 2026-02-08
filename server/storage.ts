@@ -1,6 +1,6 @@
 import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, users, scrapes, leads, settings } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import pg from "pg";
 
 const pool = new pg.Pool({
@@ -21,6 +21,7 @@ export interface IStorage {
   createLeads(leadsList: InsertLead[]): Promise<Lead[]>;
   getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
   deleteScrape(id: number): Promise<void>;
+  getLeadsByIds(ids: number[]): Promise<Lead[]>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
 }
@@ -73,6 +74,11 @@ export class DatabaseStorage implements IStorage {
 
   async getLeadsByScrapeId(scrapeId: number): Promise<Lead[]> {
     return db.select().from(leads).where(eq(leads.scrapeId, scrapeId)).orderBy(desc(leads.createdAt));
+  }
+
+  async getLeadsByIds(ids: number[]): Promise<Lead[]> {
+    if (ids.length === 0) return [];
+    return db.select().from(leads).where(inArray(leads.id, ids));
   }
 
   async deleteScrape(id: number): Promise<void> {

@@ -42,3 +42,6 @@ waitForPort = 5000
 
 [userenv.shared]
 N8N_WEBHOOK_URL = "https://robbracken.app.n8n.cloud/webhook/run-used-car-scraper"
+
+[agent]
+integrations = ["google-sheet:1.0.0"]

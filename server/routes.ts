@@ -2,8 +2,10 @@ import type { Express } from "express";
 import { type Server } from "http";
 import { storage } from "./storage";
 import { insertScrapeSchema } from "@shared/schema";
+import { z } from "zod";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
+import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-sheets";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -343,6 +345,79 @@ export async function registerRoutes(
       }
       await storage.setSetting(req.params.key, value);
       res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  const exportSchema = z.object({
+    leadIds: z.array(z.number().int().positive()).min(1, "At least one lead must be selected"),
+  });
+
+  app.post("/api/sheets/export", async (req, res) => {
+    try {
+      const parsed = exportSchema.parse(req.body);
+      const uniqueIds = Array.from(new Set(parsed.leadIds));
+
+      const selectedLeads = await storage.getLeadsByIds(uniqueIds);
+      if (selectedLeads.length === 0) {
+        res.status(404).json({ message: "No leads found for the given IDs" });
+        return;
+      }
+
+      let spreadsheetId = await storage.getSetting("google_sheet_id");
+
+      if (spreadsheetId) {
+        try {
+          await getSheetTitle(spreadsheetId);
+        } catch {
+          spreadsheetId = null;
+          await storage.setSetting("google_sheet_id", "");
+        }
+      }
+
+      if (!spreadsheetId) {
+        const title = `Lead Hunter - Exported Leads`;
+        spreadsheetId = await createLeadSheet(title);
+        await storage.setSetting("google_sheet_id", spreadsheetId);
+      }
+
+      const count = await appendLeadsToSheet(spreadsheetId, selectedLeads);
+
+      res.json({
+        success: true,
+        spreadsheetId,
+        spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}`,
+        leadsExported: count
+      });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: error.errors[0]?.message || "Invalid input" });
+        return;
+      }
+      log(`Google Sheets export error: ${error.message}`, "sheets");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/sheets/info", async (_req, res) => {
+    try {
+      const spreadsheetId = await storage.getSetting("google_sheet_id");
+      if (!spreadsheetId) {
+        res.json({ configured: false });
+        return;
+      }
+      try {
+        const title = await getSheetTitle(spreadsheetId);
+        res.json({
+          configured: true,
+          spreadsheetId,
+          title,
+          spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}`
+        });
+      } catch {
+        res.json({ configured: false });
+      }
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
