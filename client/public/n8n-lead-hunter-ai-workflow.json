@@ -1,0 +1,168 @@
+{
+  "name": "Lead Hunter - Craigslist Scraper + AI Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-hunter",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "ai-wf-0001-0001-0001-000000000001",
+      "name": "Receive Scrape Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 340],
+      "webhookId": "lead-hunter-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { area, radius, lead_type, scrape_id, callback_url } = $input.first().json.body;\n\nconst cityMap = {\n  'tampa': 'tampa', 'orlando': 'orlando', 'miami': 'miami',\n  'jacksonville': 'jacksonville', 'fort lauderdale': 'miami',\n  'ft lauderdale': 'miami', 'naples': 'tampa', 'sarasota': 'tampa',\n  'lakeland': 'tampa', 'st petersburg': 'tampa', 'gainesville': 'gainesville',\n  'tallahassee': 'tallahassee', 'pensacola': 'pensacola', 'daytona': 'daytona',\n  'ocala': 'ocala', 'atlanta': 'atlanta', 'houston': 'houston',\n  'dallas': 'dallas', 'austin': 'austin', 'san antonio': 'sanantonio',\n  'phoenix': 'phoenix', 'los angeles': 'losangeles', 'san diego': 'sandiego',\n  'san francisco': 'sfbay', 'seattle': 'seattle', 'portland': 'portland',\n  'denver': 'denver', 'chicago': 'chicago', 'detroit': 'detroit',\n  'new york': 'newyork', 'boston': 'boston', 'philadelphia': 'philadelphia',\n  'charlotte': 'charlotte', 'raleigh': 'raleigh', 'nashville': 'nashville',\n  'memphis': 'memphis', 'louisville': 'louisville', 'columbus': 'columbus',\n  'cleveland': 'cleveland', 'cincinnati': 'cincinnati',\n  'indianapolis': 'indianapolis', 'minneapolis': 'minneapolis',\n  'kansas city': 'kansascity', 'st louis': 'stlouis',\n  'new orleans': 'neworleans', 'las vegas': 'lasvegas',\n  'sacramento': 'sacramento', 'richmond': 'richmond',\n  'virginia beach': 'norfolk', 'norfolk': 'norfolk',\n  'baltimore': 'baltimore', 'washington dc': 'washingtondc',\n  'pittsburgh': 'pittsburgh', 'buffalo': 'buffalo',\n  'rochester': 'rochester', 'albany': 'albany', 'hartford': 'hartford',\n  'providence': 'providence', 'birmingham': 'bham', 'mobile': 'mobile',\n  'little rock': 'littlerock', 'tulsa': 'tulsa',\n  'oklahoma city': 'oklahomacity', 'omaha': 'omaha',\n  'des moines': 'desmoines', 'milwaukee': 'milwaukee',\n  'madison': 'madison', 'boise': 'boise',\n  'salt lake city': 'saltlakecity', 'albuquerque': 'albuquerque',\n  'el paso': 'elpaso', 'tucson': 'tucson',\n  'honolulu': 'honolulu', 'anchorage': 'anchorage'\n};\n\nconst areaLower = (area || 'tampa').toLowerCase().trim();\nlet clCity = cityMap[areaLower];\nif (!clCity) {\n  for (const [key, val] of Object.entries(cityMap)) {\n    if (areaLower.includes(key) || key.includes(areaLower)) {\n      clCity = val;\n      break;\n    }\n  }\n}\nif (!clCity) clCity = 'tampa';\n\nconst searchRadius = parseInt(radius) || 50;\nconst radiusMap = { 25: 25, 50: 50, 100: 100, 150: 150, 200: 200 };\nconst clRadius = radiusMap[Object.keys(radiusMap).reduce((prev, curr) => Math.abs(curr - searchRadius) < Math.abs(prev - searchRadius) ? curr : prev)] || 50;\n\nconst maxListings = 50;\nconst searchUrl = `https://${clCity}.craigslist.org/search/cta?purveyor=owner&search_distance=${clRadius}&postal=&bundleDuplicates=1#search=1~gallery~0~0`;\n\nconst pageFunction = `async function pageFunction(context) {\\n  const { $, request, log } = context;\\n  const results = [];\\n  const listings = $('li.cl-static-search-result, li.cl-search-result, div.result-row');\\n  log.info('Found ' + listings.length + ' listing elements on page: ' + request.url);\\n  listings.each((index, el) => {\\n    try {\\n      const $el = $(el);\\n      const titleEl = $el.find('a.titlestring, a.posting-title, a.result-title, .result-heading a').first();\\n      const title = titleEl.text().trim() || $el.find('.title').text().trim();\\n      const price = $el.find('.priceinfo, .result-price, span.price').first().text().trim();\\n      const link = titleEl.attr('href') || $el.find('a').first().attr('href') || '';\\n      const fullLink = link.startsWith('http') ? link : 'https://${clCity}.craigslist.org' + link;\\n      const location = $el.find('.meta, .result-hood, .nearby').text().trim().replace(/[()]/g, '');\\n      const imgEl = $el.find('img').first();\\n      const imageUrl = imgEl.attr('src') || imgEl.attr('data-src') || '';\\n      if (title && title.length > 2) {\\n        results.push({\\n          title: title,\\n          price: price,\\n          listing_url: fullLink,\\n          image_url: imageUrl,\\n          location: location,\\n          source: 'craigslist'\\n        });\\n      }\\n    } catch (e) {\\n      log.warning('Error parsing listing: ' + e.message);\\n    }\\n  });\\n  log.info('Extracted ' + results.length + ' listings from page');\\n  return results;\\n}`;\n\nreturn [{\n  json: {\n    startUrls: [{ url: searchUrl }],\n    maxRequestsPerCrawl: 3,\n    pageFunction: pageFunction,\n    scrape_id: scrape_id,\n    callback_url: callback_url,\n    area: area,\n    radius: searchRadius,\n    cl_city: clCity\n  }\n}];"
+      },
+      "id": "ai-wf-0001-0001-0001-000000000002",
+      "name": "Build Search Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token=PASTE_YOUR_APIFY_TOKEN_HERE",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ startUrls: $json.startUrls, maxRequestsPerCrawl: $json.maxRequestsPerCrawl, pageFunction: $json.pageFunction }) }}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "ai-wf-0001-0001-0001-000000000003",
+      "name": "Run Apify Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "const configNode = $('Build Search Config').first().json;\nconst results = $input.all().map(item => item.json);\n\nlet leads = [];\nfor (const item of results) {\n  if (Array.isArray(item)) {\n    leads.push(...item);\n  } else if (item && item.title) {\n    leads.push(item);\n  }\n}\n\nconst seen = new Set();\nleads = leads.filter(lead => {\n  if (!lead || !lead.title) return false;\n  const key = lead.listing_url || lead.title;\n  if (seen.has(key)) return false;\n  seen.add(key);\n  return true;\n});\n\nconst listingSummaries = leads.map((l, i) =>\n  `${i + 1}. Title: \"${l.title}\" | Price: ${l.price || 'N/A'} | Location: ${l.location || 'Unknown'}`\n).join('\\n');\n\nconst openaiRequest = {\n  model: 'gpt-4o-mini',\n  temperature: 0.3,\n  response_format: { type: 'json_object' },\n  messages: [\n    {\n      role: 'system',\n      content: 'You are an AI agent analyzing car-for-sale listings from Craigslist to assess seller motivation and urgency. For EACH listing, return:\\n- motivation_score (integer 0-100): How motivated the seller appears. Higher = more urgent.\\n- ai_reasoning (string, 1-2 sentences): Why you assigned this score.\\n- agent_status (string): \\\"Flagged\\\" if motivation_score >= 85 (high-intent seller), otherwise \\\"Completed\\\".\\n\\nMotivation signals to evaluate:\\n- Urgency language: \\\"must sell\\\", \\\"need gone\\\", \\\"moving\\\", \\\"ASAP\\\", \\\"today only\\\", \\\"desperate\\\"\\n- Price flexibility: \\\"OBO\\\", \\\"or best offer\\\", \\\"negotiable\\\", \\\"price reduced\\\", \\\"price drop\\\", \\\"firm\\\" (low motivation)\\n- Below-market pricing: Unusually low price for the vehicle year/type\\n- Emotional cues: \\\"hate to sell\\\", \\\"divorce\\\", \\\"downsizing\\\", \\\"lost job\\\"\\n- Time pressure: \\\"this week\\\", \\\"by Friday\\\", \\\"leaving town\\\", \\\"deployed\\\"\\n- Clean/neutral listings with fair pricing get moderate scores (30-55)\\n- Dealer-like or overpriced listings get low scores (10-30)\\n\\nRespond with valid JSON: { \\\"analyses\\\": [{ \\\"index\\\": 1, \\\"motivation_score\\\": number, \\\"ai_reasoning\\\": string, \\\"agent_status\\\": string }, ...] }\\nThe \\\"index\\\" must match the listing number (1-based).'\n    },\n    {\n      role: 'user',\n      content: `Analyze these ${leads.length} car listings for seller motivation:\\n\\n${listingSummaries}`\n    }\n  ]\n};\n\nreturn [{\n  json: {\n    leads: leads,\n    openai_request: openaiRequest,\n    scrape_id: configNode.scrape_id,\n    callback_url: configNode.callback_url\n  }\n}];"
+      },
+      "id": "ai-wf-0001-0001-0001-000000000004",
+      "name": "Prepare AI Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PASTE_YOUR_OPENAI_API_KEY_HERE"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openai_request) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "ai-wf-0001-0001-0001-000000000005",
+      "name": "AI Motivation Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prevData = $('Prepare AI Analysis').first().json;\nconst leads = prevData.leads;\nconst scrapeId = prevData.scrape_id;\nconst callbackUrl = prevData.callback_url;\n\nlet aiAnalyses = [];\ntry {\n  const aiResponse = $input.first().json;\n  const content = aiResponse.choices[0].message.content;\n  const parsed = JSON.parse(content);\n  aiAnalyses = parsed.analyses || [];\n} catch (e) {\n  // If AI parsing fails, continue without AI enrichment\n}\n\nconst enrichedLeads = leads.map((l, i) => {\n  const analysis = aiAnalyses.find(a => a.index === i + 1) || {};\n  return {\n    title: l.title || 'Untitled',\n    price: l.price || null,\n    listing_url: l.listing_url || '',\n    image_url: l.image_url || '',\n    location: l.location || '',\n    year: l.year || null,\n    make: l.make || null,\n    model: l.model || null,\n    vin: l.vin || null,\n    mileage: l.mileage || null,\n    exterior_color: l.exterior_color || null,\n    transmission: l.transmission || null,\n    fuel_type: l.fuel_type || null,\n    drive_type: l.drive_type || null,\n    engine: l.engine || null,\n    motivation_score: analysis.motivation_score != null ? analysis.motivation_score : null,\n    ai_reasoning: analysis.ai_reasoning || null,\n    agent_status: analysis.agent_status || 'Completed'\n  };\n});\n\nconst payload = {\n  scrape_id: scrapeId,\n  status: 'completed',\n  leads: enrichedLeads\n};\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: callbackUrl,\n  body: payload,\n  headers: { 'Content-Type': 'application/json' },\n  json: true,\n  timeout: 30000\n});\n\nconst flaggedCount = enrichedLeads.filter(l => l.agent_status === 'Flagged').length;\nconst avgScore = enrichedLeads.reduce((sum, l) => sum + (l.motivation_score || 0), 0) / (enrichedLeads.length || 1);\n\nreturn [{\n  json: {\n    success: true,\n    scrape_id: scrapeId,\n    total_leads: enrichedLeads.length,\n    ai_analyzed: aiAnalyses.length,\n    flagged_high_intent: flaggedCount,\n    average_motivation: Math.round(avgScore),\n    callback_url: callbackUrl,\n    response: JSON.stringify(response)\n  }\n}];"
+      },
+      "id": "ai-wf-0001-0001-0001-000000000006",
+      "name": "Enrich and Send Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1440, 340]
+    }
+  ],
+  "connections": {
+    "Receive Scrape Request": {
+      "main": [
+        [
+          {
+            "node": "Build Search Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Config": {
+      "main": [
+        [
+          {
+            "node": "Run Apify Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Apify Scraper": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "AI Motivation Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Motivation Analysis": {
+      "main": [
+        [
+          {
+            "node": "Enrich and Send Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
