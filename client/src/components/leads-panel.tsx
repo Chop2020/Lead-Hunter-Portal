@@ -21,6 +21,9 @@ import {
   FileSpreadsheet,
   CheckSquare,
   Loader2,
+  Brain,
+  Zap,
+  ArrowLeft,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -39,8 +42,40 @@ function formatMileage(mileage: number | null) {
   return `${mileage.toLocaleString()} mi`;
 }
 
+function MotivationBar({ score }: { score: number | null }) {
+  if (score == null) return null;
+  const color = score >= 80 ? "bg-emerald-500" : score >= 50 ? "bg-amber-500" : "bg-red-500";
+  const textColor = score >= 80 ? "text-emerald-400" : score >= 50 ? "text-amber-400" : "text-red-400";
+  return (
+    <div className="flex items-center gap-2 w-full" data-testid="motivation-bar">
+      <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all ${color}`}
+          style={{ width: `${Math.min(score, 100)}%` }}
+        />
+      </div>
+      <span className={`text-xs font-bold tabular-nums ${textColor}`}>{score}</span>
+    </div>
+  );
+}
+
+function AgentStatusBadge({ status }: { status: string | null }) {
+  if (!status) return null;
+  if (status === "Completed") {
+    return <Badge variant="secondary" className="text-xs">{status}</Badge>;
+  }
+  if (status === "Analyzing") {
+    return <Badge variant="secondary" className="text-xs"><Loader2 className="w-3 h-3 mr-1 animate-spin" />{status}</Badge>;
+  }
+  if (status === "Flagged") {
+    return <Badge variant="destructive" className="text-xs">{status}</Badge>;
+  }
+  return <Badge variant="secondary" className="text-xs">{status}</Badge>;
+}
+
 export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [detailLead, setDetailLead] = useState<Lead | null>(null);
   const { toast } = useToast();
 
   const { data: leads = [], isLoading } = useQuery<Lead[]>({
@@ -97,6 +132,149 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const hotLeads = leads.filter((l) => l.isHot === 1);
   const regularLeads = leads.filter((l) => l.isHot === 0);
   const allSelected = leads.length > 0 && selectedIds.size === leads.length;
+
+  if (detailLead) {
+    return (
+      <Card className="flex flex-col h-full" data-testid="lead-detail-panel">
+        <div className="flex items-center gap-2 px-4 py-3 border-b">
+          <Button size="icon" variant="ghost" onClick={() => setDetailLead(null)} data-testid="button-back-to-leads">
+            <ArrowLeft className="w-4 h-4" />
+          </Button>
+          <span className="text-sm font-medium truncate flex-1">Lead Details</span>
+          <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-detail">
+            <X className="w-4 h-4" />
+          </Button>
+        </div>
+        <ScrollArea className="flex-1 min-h-0">
+          <div className="p-4 space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {detailLead.isHot === 1 && <Flame className="w-4 h-4 text-amber-400 shrink-0" />}
+                <h3 className="text-base font-semibold">{detailLead.title}</h3>
+                {detailLead.motivationScore != null && detailLead.motivationScore > 85 && (
+                  <Badge className="bg-emerald-600 text-white text-xs shrink-0" data-testid="badge-high-intent">
+                    <Zap className="w-3 h-3 mr-1" />
+                    High Intent
+                  </Badge>
+                )}
+              </div>
+              <span data-testid="text-detail-price" className="text-xl font-bold text-primary block">
+                {formatPrice(detailLead.price)}
+              </span>
+            </div>
+
+            {detailLead.motivationScore != null && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Motivation Score</span>
+                <MotivationBar score={detailLead.motivationScore} />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              {detailLead.year && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Year</span>
+                  <span>{detailLead.year}</span>
+                </div>
+              )}
+              {detailLead.make && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Make</span>
+                  <span>{detailLead.make}</span>
+                </div>
+              )}
+              {detailLead.model && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Model</span>
+                  <span>{detailLead.model}</span>
+                </div>
+              )}
+              {detailLead.mileage && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Mileage</span>
+                  <span>{formatMileage(detailLead.mileage)}</span>
+                </div>
+              )}
+              {detailLead.transmission && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Transmission</span>
+                  <span>{detailLead.transmission}</span>
+                </div>
+              )}
+              {detailLead.driveType && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Drive Type</span>
+                  <span>{detailLead.driveType}</span>
+                </div>
+              )}
+              {detailLead.exteriorColor && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Exterior</span>
+                  <span>{detailLead.exteriorColor}</span>
+                </div>
+              )}
+              {detailLead.engine && (
+                <div>
+                  <span className="text-xs text-muted-foreground block">Engine</span>
+                  <span>{detailLead.engine}</span>
+                </div>
+              )}
+            </div>
+
+            {detailLead.dealerName && (
+              <div className="space-y-1">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Seller</span>
+                <div className="text-sm space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-muted-foreground" />
+                    {detailLead.dealerName}
+                  </div>
+                  {detailLead.dealerPhone && (
+                    <div className="flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-muted-foreground" />
+                      {detailLead.dealerPhone}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {detailLead.listingUrl && (
+              <a
+                href={detailLead.listingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm text-primary"
+                data-testid="link-detail-listing"
+              >
+                View Original Listing
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+
+            {(detailLead.aiReasoning || detailLead.motivationScore != null) && (
+              <div className="space-y-2" data-testid="ai-insights-section">
+                <div className="flex items-center gap-2">
+                  <Brain className="w-4 h-4 text-primary" />
+                  <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">AI Auditor Insights</span>
+                  {detailLead.agentStatus && <AgentStatusBadge status={detailLead.agentStatus} />}
+                </div>
+                <div className="rounded-md border border-primary/20 bg-primary/5 p-3">
+                  <p className="text-sm leading-relaxed" data-testid="text-ai-reasoning">
+                    {detailLead.aiReasoning || (
+                      detailLead.motivationScore != null
+                        ? `Motivation score: ${detailLead.motivationScore}/100. ${detailLead.motivationScore > 85 ? "This seller shows strong signals of urgency — likely a high-intent lead worth prioritizing." : detailLead.motivationScore >= 50 ? "Moderate motivation detected. Worth monitoring for price drops or updated listing language." : "Low motivation signals. This listing appears to be a standard post without urgency indicators."}`
+                        : "No AI analysis available for this lead."
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </ScrollArea>
+      </Card>
+    );
+  }
 
   return (
     <Card className="flex flex-col h-full" data-testid="leads-panel">
@@ -190,6 +368,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     lead={lead}
                     selected={selectedIds.has(lead.id)}
                     onToggle={() => toggleSelect(lead.id)}
+                    onClick={() => setDetailLead(lead)}
                   />
                 ))}
               </div>
@@ -211,6 +390,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     lead={lead}
                     selected={selectedIds.has(lead.id)}
                     onToggle={() => toggleSelect(lead.id)}
+                    onClick={() => setDetailLead(lead)}
                   />
                 ))}
               </div>
@@ -222,16 +402,21 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   );
 }
 
-function LeadCard({ lead, selected, onToggle }: { lead: Lead; selected: boolean; onToggle: () => void }) {
+function LeadCard({ lead, selected, onToggle, onClick }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void }) {
   return (
     <div
-      className={`rounded-md border p-3 space-y-2 hover-elevate ${selected ? "border-primary/50 bg-primary/5" : ""}`}
+      className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""}`}
       data-testid={`lead-card-${lead.id}`}
+      onClick={onClick}
     >
       <div className="flex items-start gap-2">
         <Checkbox
           checked={selected}
-          onCheckedChange={onToggle}
+          onCheckedChange={(e) => {
+            e;
+            onToggle();
+          }}
+          onClick={(e) => e.stopPropagation()}
           className="mt-0.5 shrink-0"
           data-testid={`checkbox-lead-${lead.id}`}
         />
@@ -241,6 +426,12 @@ function LeadCard({ lead, selected, onToggle }: { lead: Lead; selected: boolean;
               <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             )}
             <span className="text-sm font-medium">{lead.title}</span>
+            {lead.motivationScore != null && lead.motivationScore > 85 && (
+              <Badge className="bg-emerald-600 text-white text-xs shrink-0" data-testid={`badge-high-intent-${lead.id}`}>
+                <Zap className="w-3 h-3 mr-0.5" />
+                High Intent
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <span data-testid={`text-price-${lead.id}`} className="text-base font-bold text-primary">
@@ -254,6 +445,12 @@ function LeadCard({ lead, selected, onToggle }: { lead: Lead; selected: boolean;
           </div>
         </div>
       </div>
+
+      {lead.motivationScore != null && (
+        <div className="pl-6">
+          <MotivationBar score={lead.motivationScore} />
+        </div>
+      )}
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap pl-6">
         {lead.mileage && (
@@ -299,6 +496,7 @@ function LeadCard({ lead, selected, onToggle }: { lead: Lead; selected: boolean;
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-xs text-primary"
             data-testid={`link-listing-${lead.id}`}
+            onClick={(e) => e.stopPropagation()}
           >
             View Listing
             <ExternalLink className="w-3 h-3" />

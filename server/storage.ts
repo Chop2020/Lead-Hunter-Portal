@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, users, scrapes, leads, settings } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, users, scrapes, leads, settings, aiActivityLog } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray } from "drizzle-orm";
 import pg from "pg";
@@ -22,6 +22,9 @@ export interface IStorage {
   getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
   deleteScrape(id: number): Promise<void>;
   getLeadsByIds(ids: number[]): Promise<Lead[]>;
+  updateLead(id: number, updates: Partial<InsertLead>): Promise<Lead | undefined>;
+  createAiActivity(entry: InsertAiActivity): Promise<AiActivity>;
+  getRecentAiActivity(limit?: number): Promise<AiActivity[]>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
 }
@@ -84,6 +87,20 @@ export class DatabaseStorage implements IStorage {
   async deleteScrape(id: number): Promise<void> {
     await db.delete(leads).where(eq(leads.scrapeId, id));
     await db.delete(scrapes).where(eq(scrapes.id, id));
+  }
+
+  async updateLead(id: number, updates: Partial<InsertLead>): Promise<Lead | undefined> {
+    const result = await db.update(leads).set(updates).where(eq(leads.id, id)).returning();
+    return result[0];
+  }
+
+  async createAiActivity(entry: InsertAiActivity): Promise<AiActivity> {
+    const result = await db.insert(aiActivityLog).values(entry).returning();
+    return result[0];
+  }
+
+  async getRecentAiActivity(limit: number = 50): Promise<AiActivity[]> {
+    return db.select().from(aiActivityLog).orderBy(desc(aiActivityLog.createdAt)).limit(limit);
   }
 
   async getSetting(key: string): Promise<string | null> {

@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, serial, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, serial, jsonb, pgEnum } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+
+export const agentStatusEnum = pgEnum("agent_status", ["Analyzing", "Completed", "Flagged"]);
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -59,6 +61,9 @@ export const leads = pgTable("leads", {
   listingUrl: text("listing_url"),
   imageUrl: text("image_url"),
   isHot: integer("is_hot").notNull().default(0),
+  motivationScore: integer("motivation_score"),
+  aiReasoning: text("ai_reasoning"),
+  agentStatus: agentStatusEnum("agent_status").default("Analyzing"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -69,6 +74,23 @@ export const insertLeadSchema = createInsertSchema(leads).omit({
 
 export type InsertLead = z.infer<typeof insertLeadSchema>;
 export type Lead = typeof leads.$inferSelect;
+
+export const aiActivityLog = pgTable("ai_activity_log", {
+  id: serial("id").primaryKey(),
+  leadId: integer("lead_id"),
+  leadTitle: text("lead_title").notNull(),
+  motivationScore: integer("motivation_score"),
+  decision: text("decision").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertAiActivitySchema = createInsertSchema(aiActivityLog).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertAiActivity = z.infer<typeof insertAiActivitySchema>;
+export type AiActivity = typeof aiActivityLog.$inferSelect;
 
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),

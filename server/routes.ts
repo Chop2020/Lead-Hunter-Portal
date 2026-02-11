@@ -243,6 +243,20 @@ export async function registerRoutes(
 
           const parsed = parseTitleForVehicleInfo(title);
 
+          const motivationScore = item.motivation_score != null ? parseInt(String(item.motivation_score)) : null;
+          const aiReasoning = item.ai_reasoning || item.aiReasoning || null;
+          const rawStatus = String(item.agent_status || item.agentStatus || "Completed").toLowerCase();
+          const statusMap: Record<string, "Analyzing" | "Completed" | "Flagged"> = {
+            analyzing: "Analyzing",
+            completed: "Completed",
+            flagged: "Flagged",
+          };
+          const finalAgentStatus = statusMap[rawStatus] || "Completed";
+
+          if (motivationScore != null && motivationScore > 85) {
+            if (!isHot) hotLeadCount++;
+          }
+
           return {
             scrapeId,
             title,
@@ -264,11 +278,39 @@ export async function registerRoutes(
             dealerAddress: item.dealer_address || item.dealerAddress || null,
             listingUrl: item.listing_url || item.listingUrl || item.url || null,
             imageUrl: item.image_url || item.imageUrl || null,
-            isHot: isHot ? 1 : 0,
+            isHot: (isHot || (motivationScore != null && motivationScore > 85)) ? 1 : 0,
+            motivationScore: motivationScore,
+            aiReasoning: aiReasoning,
+            agentStatus: finalAgentStatus,
           };
         });
 
-        await storage.createLeads(leadsToInsert);
+        const insertedLeads = await storage.createLeads(leadsToInsert);
+
+        for (const lead of insertedLeads) {
+          if (lead.motivationScore != null || lead.aiReasoning) {
+            const shortReason = lead.aiReasoning
+              ? lead.aiReasoning.substring(0, 100)
+              : (lead.motivationScore != null && lead.motivationScore > 85 ? "High intent seller" : "Standard listing");
+            const scoreLabel = lead.motivationScore != null ? `Motivation ${lead.motivationScore}/100` : "Score pending";
+            const decision = `Agent analyzed ${lead.title}: ${scoreLabel} - ${shortReason}`;
+            await storage.createAiActivity({
+              leadId: lead.id,
+              leadTitle: lead.title,
+              motivationScore: lead.motivationScore,
+              decision,
+            });
+
+            broadcastToClients({
+              type: "ai_activity",
+              leadId: lead.id,
+              leadTitle: lead.title,
+              motivationScore: lead.motivationScore,
+              decision,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
 
         const existingScrape = await storage.getScrapeById(scrapeId);
         const prevHot = existingScrape?.hotLeadsFound || 0;
@@ -396,6 +438,15 @@ export async function registerRoutes(
         return;
       }
       log(`Google Sheets export error: ${error.message}`, "sheets");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/ai-activity", async (_req, res) => {
+    try {
+      const activity = await storage.getRecentAiActivity(50);
+      res.json(activity);
+    } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });

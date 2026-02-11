@@ -16,6 +16,7 @@ import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
 import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
+import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { Crosshair, Loader2, MapPin, Radius, Settings } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
@@ -271,10 +272,13 @@ export default function LeadHunter() {
             </Card>
           </div>
 
-          <div className={showLeadsPanel ? "lg:col-span-1" : "lg:col-span-2"}>
-            <Card className="h-[600px] flex flex-col">
+          <div className={showLeadsPanel ? "lg:col-span-1 space-y-6" : "lg:col-span-2 space-y-6"}>
+            <Card className="h-[350px] flex flex-col">
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
+            <div className="h-[230px]">
+              <AiActivityFeed />
+            </div>
           </div>
 
           {showLeadsPanel && (
