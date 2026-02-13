@@ -6,6 +6,7 @@ import { z } from "zod";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
 import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-sheets";
+import { analyzeLeadsBatched } from "./ai-analysis";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -62,6 +63,103 @@ function parsePrice(val: any): number | null {
   if (typeof val === "number") return val;
   const cleaned = String(val).replace(/[^0-9]/g, "");
   return cleaned ? parseInt(cleaned) : null;
+}
+
+async function runBackgroundAiAnalysis(
+  leadsToAnalyze: Array<{ id: number; title: string; price: number | null; dealerName: string | null; isHot: number | null }>,
+  scrapeId: number,
+  existingHotCount: number
+) {
+  try {
+    log(`Running background AI analysis on ${leadsToAnalyze.length} leads...`, "scraper");
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `AI Agent analyzing ${leadsToAnalyze.length} leads for motivation signals...`,
+      logType: "info",
+      status: "running",
+    });
+
+    const aiResults = await analyzeLeadsBatched(
+      leadsToAnalyze.map((l) => ({
+        title: l.title,
+        price: l.price != null ? String(l.price) : null,
+        location: l.dealerName || undefined,
+      })),
+      (batchNum, totalBatches) => {
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `AI Agent processing batch ${batchNum}/${totalBatches}...`,
+          logType: "info",
+          status: "running",
+        });
+      }
+    );
+
+    let newHotCount = 0;
+    for (let i = 0; i < leadsToAnalyze.length; i++) {
+      const lead = leadsToAnalyze[i];
+      const analysis = aiResults.find((a) => a.index === i + 1);
+      if (analysis) {
+        const isNewHot = analysis.motivation_score >= 85 && !lead.isHot;
+        if (isNewHot) newHotCount++;
+        await storage.updateLead(lead.id, {
+          motivationScore: analysis.motivation_score,
+          aiReasoning: analysis.ai_reasoning,
+          agentStatus: analysis.agent_status === "Flagged" ? "Flagged" : "Completed",
+          isHot: isNewHot ? 1 : (lead.isHot || 0),
+        });
+
+        const shortReason = analysis.ai_reasoning
+          ? analysis.ai_reasoning.substring(0, 100)
+          : (analysis.motivation_score > 85 ? "High intent seller" : "Standard listing");
+        const decision = `Agent analyzed ${lead.title}: Motivation ${analysis.motivation_score}/100 - ${shortReason}`;
+        await storage.createAiActivity({
+          leadId: lead.id,
+          leadTitle: lead.title,
+          motivationScore: analysis.motivation_score,
+          decision,
+        });
+
+        broadcastToClients({
+          type: "ai_activity",
+          leadId: lead.id,
+          leadTitle: lead.title,
+          motivationScore: analysis.motivation_score,
+          decision,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
+    if (newHotCount > 0) {
+      const scrape = await storage.getScrapeById(scrapeId);
+      if (scrape) {
+        await storage.updateScrape(scrapeId, {
+          hotLeadsFound: (scrape.hotLeadsFound || 0) + newHotCount,
+        });
+      }
+    }
+
+    log(`AI analysis complete. Analyzed ${aiResults.length}/${leadsToAnalyze.length} leads. ${newHotCount} new HOT leads.`, "scraper");
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `AI Agent complete: analyzed ${aiResults.length} leads, found ${newHotCount} new high-intent sellers.`,
+      logType: "success",
+      status: "completed",
+    });
+  } catch (error: any) {
+    log(`Background AI analysis failed: ${error.message}`, "scraper");
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `AI analysis encountered an error: ${error.message}`,
+      logType: "warning",
+      status: "completed",
+    });
+  }
 }
 
 export async function registerRoutes(
@@ -310,6 +408,14 @@ export async function registerRoutes(
               timestamp: new Date().toISOString(),
             });
           }
+        }
+
+        const leadsNeedingAi = insertedLeads.filter(
+          (l) => l.motivationScore == null && l.aiReasoning == null
+        );
+
+        if (leadsNeedingAi.length > 0 && process.env.OPENAI_API_KEY) {
+          runBackgroundAiAnalysis(leadsNeedingAi, scrapeId, hotLeadCount);
         }
 
         const existingScrape = await storage.getScrapeById(scrapeId);

@@ -34,11 +34,13 @@ Preferred communication style: Simple, everyday language.
 - **API Pattern**: REST endpoints under `/api/` prefix; JSON request/response
 - **Apify Integration**: Uses `apify-client` to run `apify/cheerio-scraper` actor against Craigslist car-by-owner listings. Falls back to simulated scrape if APIFY_API_TOKEN is not set
 - **HOT Lead Classification**: Keyword analysis ("must sell", "obo", "price reduced", etc.) and price threshold (<$5000) to identify motivated sellers
+- **Server-side AI Analysis**: When leads arrive without AI scores, the server runs background OpenAI GPT-4o-mini analysis in batches of 5, scoring seller motivation (0-100) with reasoning. Runs asynchronously so webhook responds instantly. Requires OPENAI_API_KEY secret.
 - **Build**: Production build uses esbuild for the server and Vite for the client; outputs to `dist/`
 
 **Key backend files:**
 - `server/index.ts` — Express app setup, middleware, logging
-- `server/routes.ts` — API route registration, WebSocket server setup, Apify scrape logic
+- `server/routes.ts` — API route registration, WebSocket server setup, Apify scrape logic, background AI analysis orchestration
+- `server/ai-analysis.ts` — OpenAI-powered batched lead motivation analysis (GPT-4o-mini)
 - `server/storage.ts` — Database access layer using Drizzle ORM
 - `server/vite.ts` — Vite dev server middleware integration for development
 - `server/static.ts` — Static file serving for production builds
