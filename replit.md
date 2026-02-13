@@ -84,3 +84,13 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 
 **Key backend files (additional):**
 - `server/google-sheets.ts` — Google Sheets integration (Replit connection) for creating sheets and appending lead data
+
+## Two-Step n8n Flow (AI Analysis)
+
+The app supports a two-step n8n workflow architecture:
+
+1. **Workflow 1 (Scraper)** — n8n scrapes Craigslist listings via Apify and sends raw leads to `/api/webhook/n8n`. This responds instantly.
+2. **Workflow 2 (AI Agent, optional)** — After leads are saved, if `n8n_ai_webhook_url` is configured in Settings, the app sends leads to a second n8n workflow containing an AI Agent (OpenAI). That workflow analyzes each lead for seller motivation and sends scored results back to `/api/webhook/n8n-ai`.
+3. **Fallback** — If no n8n AI webhook URL is configured, the app falls back to built-in server-side AI analysis using `server/ai-analysis.ts` (requires OPENAI_API_KEY secret).
+
+n8n AI Agent workflow template: `client/public/n8n-ai-agent-workflow.json`

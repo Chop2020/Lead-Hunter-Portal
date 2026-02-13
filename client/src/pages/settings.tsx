@@ -12,6 +12,7 @@ export default function Settings() {
   const { toast } = useToast();
   const [webhookUrl, setWebhookUrl] = useState("");
   const [callbackBaseUrl, setCallbackBaseUrl] = useState("");
+  const [aiWebhookUrl, setAiWebhookUrl] = useState("");
 
   const { data: webhookSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "n8n_webhook_url"],
@@ -19,6 +20,10 @@ export default function Settings() {
 
   const { data: callbackSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "callback_base_url"],
+  });
+
+  const { data: aiWebhookSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "n8n_ai_webhook_url"],
   });
 
   useEffect(() => {
@@ -32,6 +37,12 @@ export default function Settings() {
       setCallbackBaseUrl(callbackSetting.value);
     }
   }, [callbackSetting]);
+
+  useEffect(() => {
+    if (aiWebhookSetting?.value) {
+      setAiWebhookUrl(aiWebhookSetting.value);
+    }
+  }, [aiWebhookSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -54,6 +65,11 @@ export default function Settings() {
     saveMutation.mutate({ key: "n8n_webhook_url", value: webhookUrl.trim() });
     if (callbackBaseUrl.trim()) {
       saveMutation.mutate({ key: "callback_base_url", value: callbackBaseUrl.trim() });
+    }
+    if (aiWebhookUrl.trim()) {
+      saveMutation.mutate({ key: "n8n_ai_webhook_url", value: aiWebhookUrl.trim() });
+    } else {
+      saveMutation.mutate({ key: "n8n_ai_webhook_url", value: "" });
     }
   };
 
@@ -127,6 +143,26 @@ export default function Settings() {
                 </p>
               </div>
 
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  n8n AI Agent Webhook URL (Optional)
+                </label>
+                <div className="relative">
+                  <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    data-testid="input-ai-webhook-url"
+                    placeholder="https://your-n8n-instance.com/webhook/ai-lead-analyzer"
+                    value={aiWebhookUrl}
+                    onChange={(e) => setAiWebhookUrl(e.target.value)}
+                    className="pl-9 font-mono text-sm"
+                    disabled={isLoading}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Webhook URL for a separate n8n AI Agent workflow that analyzes leads for seller motivation. If set, leads are sent to this workflow for AI scoring instead of using the built-in server-side analysis. Leave blank to use built-in AI.
+                </p>
+              </div>
+
               <Button
                 data-testid="button-save-webhook"
                 onClick={handleSave}
@@ -150,35 +186,67 @@ export default function Settings() {
             <div className="rounded-md border border-primary/30 bg-primary/5 p-4 space-y-3">
               <h3 className="text-sm font-medium flex items-center gap-2">
                 <Download className="w-4 h-4 text-primary" />
-                n8n Workflow Template
+                n8n Workflow Templates
               </h3>
               <p className="text-xs text-muted-foreground">
-                Download the pre-built n8n workflow and import it into your n8n instance. It uses Apify's cheerio-scraper to scrape Craigslist car-by-owner listings and sends results back here automatically.
+                Download the pre-built n8n workflows and import them into your n8n instance.
               </p>
-              <a
-                href="/n8n-lead-hunter-workflow.json"
-                download="n8n-lead-hunter-workflow.json"
-                data-testid="link-download-workflow"
-              >
-                <Button variant="outline" className="w-full">
-                  <Download className="w-4 h-4" />
-                  <span>Download n8n Workflow JSON</span>
-                </Button>
-              </a>
+              <div className="space-y-2">
+                <a
+                  href="/n8n-lead-hunter-workflow.json"
+                  download="n8n-lead-hunter-workflow.json"
+                  data-testid="link-download-workflow"
+                >
+                  <Button variant="outline" className="w-full">
+                    <Download className="w-4 h-4" />
+                    <span>Workflow 1: Scraper (Required)</span>
+                  </Button>
+                </a>
+                <a
+                  href="/n8n-ai-agent-workflow.json"
+                  download="n8n-ai-agent-workflow.json"
+                  data-testid="link-download-ai-workflow"
+                  className="block mt-2"
+                >
+                  <Button variant="outline" className="w-full">
+                    <Download className="w-4 h-4" />
+                    <span>Workflow 2: AI Agent (Optional)</span>
+                  </Button>
+                </a>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Workflow 1 scrapes Craigslist listings. Workflow 2 uses an n8n AI Agent to analyze leads for seller motivation. If Workflow 2 is not configured, the app falls back to built-in AI analysis.
+              </p>
             </div>
 
             <div className="rounded-md border p-4 space-y-3">
               <h3 className="text-sm font-medium">Setup Instructions</h3>
-              <ol className="text-xs text-muted-foreground space-y-2 list-decimal list-inside">
-                <li>Open your n8n instance and go to <strong>Workflows</strong></li>
-                <li>Click the <strong>menu (three dots)</strong> then <strong>"Import from File"</strong> and select the downloaded JSON file</li>
-                <li>Open the <strong>"Run Apify and Get Results"</strong> node and replace <code className="text-primary">PASTE_YOUR_APIFY_TOKEN_HERE</code> in the URL with your actual Apify API token (find it at <a href="https://console.apify.com/account#/integrations" target="_blank" rel="noopener noreferrer" className="text-primary underline">console.apify.com/account#/integrations</a>)</li>
-                <li>Click the <strong>"Receive Scrape Request"</strong> webhook node -- copy the <strong>Production URL</strong> (looks like <code className="text-primary">https://your-n8n.com/webhook/lead-hunter</code>)</li>
-                <li>Paste that Production URL into the <strong>"n8n Webhook URL"</strong> field above</li>
-                <li>Set the <strong>"Callback Base URL"</strong> above to your published app URL (e.g. <code className="text-primary">https://your-app.replit.app</code>)</li>
-                <li><strong>Activate</strong> the workflow in n8n (toggle it ON)</li>
-                <li>Come back here and click <strong>"Launch Scraper"</strong> -- the workflow will scrape Craigslist and send leads back automatically</li>
-              </ol>
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-medium mb-1">Workflow 1: Scraper (Required)</p>
+                  <ol className="text-xs text-muted-foreground space-y-2 list-decimal list-inside">
+                    <li>Open your n8n instance and go to <strong>Workflows</strong></li>
+                    <li>Click the <strong>menu (three dots)</strong> then <strong>"Import from File"</strong> and select the Scraper workflow JSON</li>
+                    <li>Open the <strong>"Run Apify and Get Results"</strong> node and replace <code className="text-primary">PASTE_YOUR_APIFY_TOKEN_HERE</code> with your Apify API token</li>
+                    <li>Copy the webhook node's <strong>Production URL</strong> and paste it into the <strong>"n8n Webhook URL"</strong> field above</li>
+                    <li>Set the <strong>"Callback Base URL"</strong> to your published app URL</li>
+                    <li><strong>Activate</strong> the workflow</li>
+                  </ol>
+                </div>
+                <div>
+                  <p className="text-xs font-medium mb-1">Workflow 2: AI Agent (Optional)</p>
+                  <ol className="text-xs text-muted-foreground space-y-2 list-decimal list-inside">
+                    <li>Import the AI Agent workflow JSON into n8n</li>
+                    <li>Open the <strong>OpenAI</strong> node and add your OpenAI API key as a credential</li>
+                    <li>Copy the webhook node's <strong>Production URL</strong> and paste it into the <strong>"n8n AI Agent Webhook URL"</strong> field above</li>
+                    <li><strong>Activate</strong> the workflow</li>
+                    <li>When new leads arrive, the app will send them to this workflow for AI scoring. Results are sent back automatically.</li>
+                  </ol>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    If this workflow is not set up, the app falls back to built-in server-side AI analysis (requires OPENAI_API_KEY secret).
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div className="rounded-md border p-4 space-y-2">

@@ -162,6 +162,65 @@ async function runBackgroundAiAnalysis(
   }
 }
 
+async function triggerN8nAiWorkflow(
+  n8nAiWebhookUrl: string,
+  leadsToAnalyze: Array<{ id: number; title: string; price: number | null; dealerName: string | null }>,
+  scrapeId: number
+) {
+  try {
+    const callbackBaseUrlSetting = await storage.getSetting("callback_base_url");
+    const baseUrl = callbackBaseUrlSetting
+      ? callbackBaseUrlSetting.replace(/\/$/, "")
+      : (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : "http://localhost:5000");
+    const callbackUrl = `${baseUrl}/api/webhook/n8n-ai`;
+
+    const payload = {
+      scrape_id: scrapeId,
+      callback_url: callbackUrl,
+      leads: leadsToAnalyze.map((l) => ({
+        id: l.id,
+        title: l.title,
+        price: l.price,
+        location: l.dealerName || "Unknown",
+      })),
+    };
+
+    log(`Triggering n8n AI workflow for ${leadsToAnalyze.length} leads (scrape ${scrapeId})...`, "scraper");
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `Sending ${leadsToAnalyze.length} leads to n8n AI Agent for analysis...`,
+      logType: "info",
+      status: "running",
+    });
+
+    const resp = await fetch(n8nAiWebhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok) {
+      throw new Error(`n8n AI webhook responded with status ${resp.status}`);
+    }
+
+    log(`n8n AI workflow triggered successfully for scrape ${scrapeId}`, "scraper");
+  } catch (error: any) {
+    log(`Failed to trigger n8n AI workflow: ${error.message}. Falling back to server-side AI.`, "scraper");
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `n8n AI Agent unavailable, using built-in AI analysis...`,
+      logType: "warning",
+      status: "running",
+    });
+
+    if (process.env.OPENAI_API_KEY) {
+      runBackgroundAiAnalysis(leadsToAnalyze as any, scrapeId, 0);
+    }
+  }
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -414,8 +473,13 @@ export async function registerRoutes(
           (l) => l.motivationScore == null && l.aiReasoning == null
         );
 
-        if (leadsNeedingAi.length > 0 && process.env.OPENAI_API_KEY) {
-          runBackgroundAiAnalysis(leadsNeedingAi, scrapeId, hotLeadCount);
+        if (leadsNeedingAi.length > 0) {
+          const n8nAiWebhookUrl = await storage.getSetting("n8n_ai_webhook_url");
+          if (n8nAiWebhookUrl) {
+            triggerN8nAiWorkflow(n8nAiWebhookUrl, leadsNeedingAi, scrapeId);
+          } else if (process.env.OPENAI_API_KEY) {
+            runBackgroundAiAnalysis(leadsNeedingAi, scrapeId, hotLeadCount);
+          }
         }
 
         const existingScrape = await storage.getScrapeById(scrapeId);
@@ -471,6 +535,112 @@ export async function registerRoutes(
       res.json({ success: true });
     } catch (error: any) {
       log(`n8n webhook processing error: ${error.message}`, "scraper");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/webhook/n8n-ai", async (req, res) => {
+    try {
+      log(`n8n AI webhook received: ${JSON.stringify(req.body).substring(0, 500)}`, "scraper");
+
+      let body = req.body;
+      if (body.payload && typeof body.payload === "object") {
+        body = body.payload;
+      }
+
+      const { scrape_id, results } = body;
+
+      if (scrape_id == null) {
+        res.status(400).json({ message: "scrape_id is required" });
+        return;
+      }
+
+      if (!results || !Array.isArray(results) || results.length === 0) {
+        res.status(400).json({ message: "results array is required" });
+        return;
+      }
+
+      const scrapeId = parseInt(scrape_id);
+      let newHotCount = 0;
+
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `n8n AI Agent returned ${results.length} analysis results. Processing...`,
+        logType: "info",
+        status: "running",
+      });
+
+      for (const result of results) {
+        const leadId = result.lead_id || result.leadId;
+        if (!leadId) continue;
+
+        const motivationScore = parseInt(String(result.motivation_score || result.motivationScore || 0));
+        const aiReasoning = result.ai_reasoning || result.aiReasoning || "";
+        const rawStatus = String(result.agent_status || result.agentStatus || "Completed").toLowerCase();
+        const statusMap: Record<string, "Analyzing" | "Completed" | "Flagged"> = {
+          analyzing: "Analyzing",
+          completed: "Completed",
+          flagged: "Flagged",
+        };
+        const agentStatus = statusMap[rawStatus] || "Completed";
+
+        const existingLead = await storage.getLeadsByIds([leadId]);
+        const lead = existingLead[0];
+        if (!lead) continue;
+
+        const isNewHot = motivationScore >= 85 && !lead.isHot;
+        if (isNewHot) newHotCount++;
+
+        await storage.updateLead(leadId, {
+          motivationScore,
+          aiReasoning,
+          agentStatus,
+          isHot: isNewHot ? 1 : (lead.isHot || 0),
+        });
+
+        const shortReason = aiReasoning
+          ? aiReasoning.substring(0, 100)
+          : (motivationScore > 85 ? "High intent seller" : "Standard listing");
+        const decision = `Agent analyzed ${lead.title}: Motivation ${motivationScore}/100 - ${shortReason}`;
+        await storage.createAiActivity({
+          leadId: lead.id,
+          leadTitle: lead.title,
+          motivationScore,
+          decision,
+        });
+
+        broadcastToClients({
+          type: "ai_activity",
+          leadId: lead.id,
+          leadTitle: lead.title,
+          motivationScore,
+          decision,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      if (newHotCount > 0) {
+        const scrape = await storage.getScrapeById(scrapeId);
+        if (scrape) {
+          await storage.updateScrape(scrapeId, {
+            hotLeadsFound: (scrape.hotLeadsFound || 0) + newHotCount,
+          });
+        }
+      }
+
+      log(`n8n AI analysis complete: ${results.length} leads processed, ${newHotCount} new HOT leads.`, "scraper");
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `n8n AI Agent complete: analyzed ${results.length} leads, found ${newHotCount} new high-intent sellers.`,
+        logType: "success",
+        status: "completed",
+      });
+
+      res.json({ success: true, processed: results.length, newHotLeads: newHotCount });
+    } catch (error: any) {
+      log(`n8n AI webhook error: ${error.message}`, "scraper");
       res.status(500).json({ message: error.message });
     }
   });

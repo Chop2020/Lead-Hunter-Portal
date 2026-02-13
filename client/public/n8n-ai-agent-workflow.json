@@ -1,0 +1,169 @@
+{
+  "name": "Lead Hunter - AI Agent Analyzer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-lead-analyzer",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Receive Leads for AI Analysis",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "ai-lead-analyzer"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"processing\", message: \"AI analysis started for \" + $('Receive Leads for AI Analysis').item.json.body.leads.length + \" leads\" }) }}",
+        "options": {}
+      },
+      "id": "respond-immediately",
+      "name": "Respond Immediately",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Receive Leads for AI Analysis').item.json.body;\nconst leads = input.leads || [];\nconst scrapeId = input.scrape_id;\nconst callbackUrl = input.callback_url;\n\nconst items = leads.map(lead => ({\n  json: {\n    lead_id: lead.id,\n    title: lead.title,\n    price: lead.price,\n    location: lead.location || 'Unknown',\n    scrape_id: scrapeId,\n    callback_url: callbackUrl\n  }\n}));\n\nreturn items;"
+      },
+      "id": "split-leads",
+      "name": "Split Leads Into Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an AI agent analyzing car-for-sale listings from Craigslist to assess seller motivation and urgency.\n\nFor the following listing, analyze seller motivation and return ONLY valid JSON (no markdown, no code blocks):\n\n{\n  \"motivation_score\": <integer 0-100>,\n  \"ai_reasoning\": \"<1-2 sentence explanation>\",\n  \"agent_status\": \"<Flagged if score >= 85, otherwise Completed>\"\n}\n\nMotivation signals:\n- Urgency language: \"must sell\", \"need gone\", \"moving\", \"ASAP\", \"desperate\" = high score\n- Price flexibility: \"OBO\", \"or best offer\", \"negotiable\", \"price reduced\" = higher score\n- Below-market pricing for the vehicle type = higher score\n- Emotional cues: \"hate to sell\", \"divorce\", \"downsizing\" = higher score\n- Time pressure: \"this week\", \"by Friday\", \"leaving town\" = higher score\n- Clean/neutral listings with fair pricing = moderate (30-55)\n- Dealer-like or overpriced listings = low (10-30)"
+            },
+            {
+              "content": "=Title: \"{{ $json.title }}\"\nPrice: {{ $json.price || 'N/A' }}\nLocation: {{ $json.location }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 300
+        }
+      },
+      "id": "openai-analyze",
+      "name": "AI Agent - Analyze Lead",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [900, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "PASTE_YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const leadId = item.json.lead_id;\n  const responseText = item.json.message?.content || item.json.text || item.json.output || '';\n  \n  let analysis;\n  try {\n    const cleaned = responseText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n    analysis = JSON.parse(cleaned);\n  } catch (e) {\n    analysis = {\n      motivation_score: 30,\n      ai_reasoning: 'Could not parse AI response',\n      agent_status: 'Completed'\n    };\n  }\n  \n  results.push({\n    lead_id: leadId,\n    motivation_score: analysis.motivation_score || 30,\n    ai_reasoning: analysis.ai_reasoning || 'Analysis unavailable',\n    agent_status: analysis.agent_status || 'Completed'\n  });\n}\n\nconst scrapeId = items[0]?.json?.scrape_id;\nconst callbackUrl = items[0]?.json?.callback_url;\n\nreturn [{\n  json: {\n    scrape_id: scrapeId,\n    callback_url: callbackUrl,\n    results: results\n  }\n}];"
+      },
+      "id": "collect-results",
+      "name": "Collect All Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callback_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ scrape_id: $json.scrape_id, results: $json.results }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "send-results-back",
+      "name": "Send Results to App",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Receive Leads for AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "Respond Immediately",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond Immediately": {
+      "main": [
+        [
+          {
+            "node": "Split Leads Into Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Leads Into Items": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Analyze Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Analyze Lead": {
+      "main": [
+        [
+          {
+            "node": "Collect All Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect All Results": {
+      "main": [
+        [
+          {
+            "node": "Send Results to App",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {},
+  "versionId": "ai-agent-v1",
+  "triggerCount": 0
+}
