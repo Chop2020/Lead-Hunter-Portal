@@ -1,0 +1,89 @@
+{
+  "name": "AI Motivation Analysis Node",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const configNode = $('Build Search Config').first().json;\nconst results = $input.all().map(item => item.json);\n\nlet leads = [];\nfor (const item of results) {\n  if (Array.isArray(item)) {\n    leads.push(...item);\n  } else if (item && item.title) {\n    leads.push(item);\n  }\n}\n\nconst seen = new Set();\nleads = leads.filter(lead => {\n  if (!lead || !lead.title) return false;\n  const key = lead.listing_url || lead.title;\n  if (seen.has(key)) return false;\n  seen.add(key);\n  return true;\n});\n\nconst listingSummaries = leads.map((l, i) =>\n  `${i + 1}. Title: \"${l.title}\" | Price: ${l.price || 'N/A'} | Location: ${l.location || 'Unknown'}`\n).join('\\n');\n\nconst openaiRequest = {\n  model: 'gpt-4o-mini',\n  temperature: 0.3,\n  response_format: { type: 'json_object' },\n  messages: [\n    {\n      role: 'system',\n      content: 'You are an AI agent analyzing car-for-sale listings from Craigslist to assess seller motivation and urgency. For EACH listing, return:\\n- motivation_score (integer 0-100): How motivated the seller appears. Higher = more urgent.\\n- ai_reasoning (string, 1-2 sentences): Why you assigned this score.\\n- agent_status (string): \\\"Flagged\\\" if motivation_score >= 85 (high-intent seller), otherwise \\\"Completed\\\".\\n\\nMotivation signals to evaluate:\\n- Urgency language: \\\"must sell\\\", \\\"need gone\\\", \\\"moving\\\", \\\"ASAP\\\", \\\"today only\\\", \\\"desperate\\\"\\n- Price flexibility: \\\"OBO\\\", \\\"or best offer\\\", \\\"negotiable\\\", \\\"price reduced\\\", \\\"price drop\\\", \\\"firm\\\" (low motivation)\\n- Below-market pricing: Unusually low price for the vehicle year/type\\n- Emotional cues: \\\"hate to sell\\\", \\\"divorce\\\", \\\"downsizing\\\", \\\"lost job\\\"\\n- Time pressure: \\\"this week\\\", \\\"by Friday\\\", \\\"leaving town\\\", \\\"deployed\\\"\\n- Clean/neutral listings with fair pricing get moderate scores (30-55)\\n- Dealer-like or overpriced listings get low scores (10-30)\\n\\nRespond with valid JSON: { \\\"analyses\\\": [{ \\\"index\\\": 1, \\\"motivation_score\\\": number, \\\"ai_reasoning\\\": string, \\\"agent_status\\\": string }, ...] }\\nThe \\\"index\\\" must match the listing number (1-based).'\n    },\n    {\n      role: 'user',\n      content: `Analyze these ${leads.length} car listings for seller motivation:\\n\\n${listingSummaries}`\n    }\n  ]\n};\n\nreturn [{\n  json: {\n    leads: leads,\n    openai_request: openaiRequest,\n    scrape_id: configNode.scrape_id,\n    callback_url: configNode.callback_url\n  }\n}];"
+      },
+      "id": "ai-node-prepare-001",
+      "name": "Prepare AI Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PASTE_YOUR_OPENAI_API_KEY_HERE"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openai_request) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "ai-node-openai-002",
+      "name": "AI Motivation Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prevData = $('Prepare AI Analysis').first().json;\nconst leads = prevData.leads;\nconst scrapeId = prevData.scrape_id;\nconst callbackUrl = prevData.callback_url;\n\nlet aiAnalyses = [];\ntry {\n  const aiResponse = $input.first().json;\n  const content = aiResponse.choices[0].message.content;\n  const parsed = JSON.parse(content);\n  aiAnalyses = parsed.analyses || [];\n} catch (e) {\n  // If AI parsing fails, continue without AI enrichment\n}\n\nconst enrichedLeads = leads.map((l, i) => {\n  const analysis = aiAnalyses.find(a => a.index === i + 1) || {};\n  return {\n    title: l.title || 'Untitled',\n    price: l.price || null,\n    listing_url: l.listing_url || '',\n    image_url: l.image_url || '',\n    location: l.location || '',\n    year: l.year || null,\n    make: l.make || null,\n    model: l.model || null,\n    vin: l.vin || null,\n    mileage: l.mileage || null,\n    exterior_color: l.exterior_color || null,\n    transmission: l.transmission || null,\n    fuel_type: l.fuel_type || null,\n    drive_type: l.drive_type || null,\n    engine: l.engine || null,\n    motivation_score: analysis.motivation_score != null ? analysis.motivation_score : null,\n    ai_reasoning: analysis.ai_reasoning || null,\n    agent_status: analysis.agent_status || 'Completed'\n  };\n});\n\nconst payload = {\n  scrape_id: scrapeId,\n  status: 'completed',\n  leads: enrichedLeads\n};\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: callbackUrl,\n  body: payload,\n  headers: { 'Content-Type': 'application/json' },\n  json: true,\n  timeout: 30000\n});\n\nconst flaggedCount = enrichedLeads.filter(l => l.agent_status === 'Flagged').length;\nconst avgScore = enrichedLeads.reduce((sum, l) => sum + (l.motivation_score || 0), 0) / (enrichedLeads.length || 1);\n\nreturn [{\n  json: {\n    success: true,\n    scrape_id: scrapeId,\n    total_leads: enrichedLeads.length,\n    ai_analyzed: aiAnalyses.length,\n    flagged_high_intent: flaggedCount,\n    average_motivation: Math.round(avgScore),\n    callback_url: callbackUrl,\n    response: JSON.stringify(response)\n  }\n}];"
+      },
+      "id": "ai-node-enrich-003",
+      "name": "Enrich and Send Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1440, 340]
+    }
+  ],
+  "connections": {
+    "Prepare AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "AI Motivation Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Motivation Analysis": {
+      "main": [
+        [
+          {
+            "node": "Enrich and Send Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
