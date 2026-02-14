@@ -122,6 +122,16 @@ async function runBackgroundAiAnalysis(
           decision,
         });
 
+        const auditMsg = `Agent analyzed ${lead.title}: Score ${analysis.motivation_score}/100`;
+        const auditLevel = analysis.motivation_score >= 85 ? "Success" : "Info";
+        await storage.createAuditLog({ message: auditMsg, level: auditLevel as "Info" | "Success" | "Warning" });
+        broadcastToClients({
+          type: "audit_log",
+          message: auditMsg,
+          level: auditLevel,
+          timestamp: new Date().toISOString(),
+        });
+
         broadcastToClients({
           type: "ai_activity",
           leadId: lead.id,
@@ -143,6 +153,14 @@ async function runBackgroundAiAnalysis(
     }
 
     log(`AI analysis complete. Analyzed ${aiResults.length}/${leadsToAnalyze.length} leads. ${newHotCount} new HOT leads.`, "scraper");
+    const completionMsg = `AI analysis complete: ${aiResults.length} leads scored, ${newHotCount} high-intent sellers found`;
+    await storage.createAuditLog({ message: completionMsg, level: newHotCount > 0 ? "Success" : "Info" });
+    broadcastToClients({
+      type: "audit_log",
+      message: completionMsg,
+      level: newHotCount > 0 ? "Success" : "Info",
+      timestamp: new Date().toISOString(),
+    });
     broadcastToClients({
       type: "scrape_update",
       scrapeId,
@@ -445,6 +463,18 @@ export async function registerRoutes(
         const insertedLeads = await storage.createLeads(leadsToInsert);
 
         for (const lead of insertedLeads) {
+          const priceStr = lead.price ? `$${lead.price.toLocaleString()}` : "N/A";
+          const auditMsg = lead.motivationScore != null
+            ? `Agent analyzed ${lead.title}: Score ${lead.motivationScore}/100`
+            : `Received lead: ${lead.title} (${priceStr})`;
+          const auditLevel = lead.motivationScore != null && lead.motivationScore >= 85 ? "Success" : "Info";
+          await storage.createAuditLog({ message: auditMsg, level: auditLevel as "Info" | "Success" | "Warning" });
+          broadcastToClients({
+            type: "audit_log",
+            message: auditMsg,
+            level: auditLevel,
+            timestamp: new Date().toISOString(),
+          });
           if (lead.motivationScore != null || lead.aiReasoning) {
             const shortReason = lead.aiReasoning
               ? lead.aiReasoning.substring(0, 100)
@@ -610,6 +640,16 @@ export async function registerRoutes(
           decision,
         });
 
+        const auditMsg = `Agent analyzed ${lead.title}: Score ${motivationScore}/100`;
+        const auditLevel = motivationScore >= 85 ? "Success" : "Info";
+        await storage.createAuditLog({ message: auditMsg, level: auditLevel as "Info" | "Success" | "Warning" });
+        broadcastToClients({
+          type: "audit_log",
+          message: auditMsg,
+          level: auditLevel,
+          timestamp: new Date().toISOString(),
+        });
+
         broadcastToClients({
           type: "ai_activity",
           leadId: lead.id,
@@ -641,6 +681,15 @@ export async function registerRoutes(
       res.json({ success: true, processed: results.length, newHotLeads: newHotCount });
     } catch (error: any) {
       log(`n8n AI webhook error: ${error.message}`, "scraper");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/audit-logs", async (_req, res) => {
+    try {
+      const logs = await storage.getRecentAuditLogs(15);
+      res.json(logs);
+    } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });

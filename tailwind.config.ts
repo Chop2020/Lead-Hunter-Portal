@@ -113,6 +113,14 @@ export default {
           "0%, 100%": { boxShadow: "0 0 8px 2px hsl(var(--primary) / 0.2)" },
           "50%": { boxShadow: "0 0 20px 6px hsl(var(--primary) / 0.4)" },
         },
+        "blink": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0" },
+        },
+        "pulse-once": {
+          "0%": { backgroundColor: "rgba(16, 185, 129, 0.15)" },
+          "100%": { backgroundColor: "transparent" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
@@ -123,6 +131,8 @@ export default {
         "radar-sweep": "radar-sweep 3s linear infinite",
         "fade-in-up": "fade-in-up 0.3s ease-out forwards",
         "pulse-glow": "pulse-glow 2s ease-in-out infinite",
+        "blink": "blink 0.8s step-end infinite",
+        "pulse-once": "pulse-once 1.5s ease-out forwards",
       },
     },
   },

@@ -17,6 +17,7 @@ import { StatusLog, type LogEntry } from "@/components/status-log";
 import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
 import { AiActivityFeed } from "@/components/ai-activity-feed";
+import { AuditFeed } from "@/components/audit-feed";
 import { Crosshair, Loader2, MapPin, Radius, Settings } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
@@ -273,11 +274,11 @@ export default function LeadHunter() {
           </div>
 
           <div className={showLeadsPanel ? "lg:col-span-1 space-y-6" : "lg:col-span-2 space-y-6"}>
-            <Card className="h-[350px] flex flex-col">
+            <Card className="h-[300px] flex flex-col">
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
-            <div className="h-[230px]">
-              <AiActivityFeed />
+            <div className="h-[280px]">
+              <AuditFeed />
             </div>
           </div>
 

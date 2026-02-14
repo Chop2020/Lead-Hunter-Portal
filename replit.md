@@ -56,6 +56,7 @@ Preferred communication style: Simple, everyday language.
   - `scrapes` — id (serial), target_area, search_radius, performed_by, hot_leads_found, total_listings, status, created_at
   - `leads` — id (serial), scrape_id, title, price, mileage, year, make, model, trim, vin, exterior_color, interior_color, engine, transmission, drive_type, fuel_type, dealer_name, dealer_phone, dealer_address, listing_url, image_url, is_hot, motivation_score, ai_reasoning, agent_status (enum: Analyzing/Completed/Flagged), created_at
   - `ai_activity_log` — id (serial), lead_id, lead_title, motivation_score, decision, created_at
+  - `audit_logs` — id (serial), message (text), level (enum: Info/Success/Warning), created_at
 
 ## Storage Interface
 

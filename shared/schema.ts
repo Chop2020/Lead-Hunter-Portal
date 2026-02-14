@@ -92,6 +92,23 @@ export const insertAiActivitySchema = createInsertSchema(aiActivityLog).omit({
 export type InsertAiActivity = z.infer<typeof insertAiActivitySchema>;
 export type AiActivity = typeof aiActivityLog.$inferSelect;
 
+export const auditLevelEnum = pgEnum("audit_level", ["Info", "Success", "Warning"]);
+
+export const auditLogs = pgTable("audit_logs", {
+  id: serial("id").primaryKey(),
+  message: text("message").notNull(),
+  level: auditLevelEnum("level").notNull().default("Info"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+export type AuditLog = typeof auditLogs.$inferSelect;
+
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   key: text("key").notNull().unique(),

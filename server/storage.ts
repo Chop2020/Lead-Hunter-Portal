@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, users, scrapes, leads, settings, aiActivityLog } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, users, scrapes, leads, settings, aiActivityLog, auditLogs } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray } from "drizzle-orm";
 import pg from "pg";
@@ -25,6 +25,8 @@ export interface IStorage {
   updateLead(id: number, updates: Partial<InsertLead>): Promise<Lead | undefined>;
   createAiActivity(entry: InsertAiActivity): Promise<AiActivity>;
   getRecentAiActivity(limit?: number): Promise<AiActivity[]>;
+  createAuditLog(entry: InsertAuditLog): Promise<AuditLog>;
+  getRecentAuditLogs(limit?: number): Promise<AuditLog[]>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
 }
@@ -101,6 +103,15 @@ export class DatabaseStorage implements IStorage {
 
   async getRecentAiActivity(limit: number = 50): Promise<AiActivity[]> {
     return db.select().from(aiActivityLog).orderBy(desc(aiActivityLog.createdAt)).limit(limit);
+  }
+
+  async createAuditLog(entry: InsertAuditLog): Promise<AuditLog> {
+    const result = await db.insert(auditLogs).values(entry).returning();
+    return result[0];
+  }
+
+  async getRecentAuditLogs(limit: number = 15): Promise<AuditLog[]> {
+    return db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(limit);
   }
 
   async getSetting(key: string): Promise<string | null> {
