@@ -718,18 +718,40 @@ export async function registerRoutes(
         throw new Error(`n8n responded with status ${n8nResponse.status}`);
       }
 
-      const data = await n8nResponse.json();
-      log(`VIN decode result for ${cleaned}: ${JSON.stringify(data).substring(0, 300)}`, "vin");
+      const rawData = await n8nResponse.json();
+      log(`VIN decode raw result for ${cleaned}: ${JSON.stringify(rawData).substring(0, 500)}`, "vin");
+
+      let data = rawData;
+      if (data.Results && Array.isArray(data.Results) && data.Results.length > 0) {
+        data = data.Results[0];
+      }
+      if (Array.isArray(data) && data.length > 0) {
+        const firstItem = data[0];
+        if (firstItem.Results && Array.isArray(firstItem.Results)) {
+          data = firstItem.Results[0];
+        } else {
+          data = firstItem;
+        }
+      }
+
+      const year = data.ModelYear || data.year || data.Year || null;
+      const make = data.Make || data.make || null;
+      const model = data.Model || data.model || null;
+      const trim = data.Trim || data.trim || null;
+      const bodyStyle = data.BodyClass || data.body_style || data.bodyStyle || data.BodyStyle || data.body_type || null;
+      const engineType = data.EngineModel || data.FuelTypePrimary || data.engine_type || data.engineType || data.EngineType || data.engine || data.Engine || null;
+
+      log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}`, "vin");
 
       res.json({
         success: true,
         vin: cleaned,
-        year: data.year || data.Year || null,
-        make: data.make || data.Make || null,
-        model: data.model || data.Model || null,
-        trim: data.trim || data.Trim || null,
-        bodyStyle: data.body_style || data.bodyStyle || data.BodyStyle || data.body_type || null,
-        engineType: data.engine_type || data.engineType || data.EngineType || data.engine || data.Engine || null,
+        year,
+        make,
+        model,
+        trim,
+        bodyStyle,
+        engineType,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");
