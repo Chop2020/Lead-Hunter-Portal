@@ -685,6 +685,62 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/vin/decode", async (req, res) => {
+    try {
+      const { vin } = req.body;
+      if (!vin || typeof vin !== "string") {
+        res.status(400).json({ message: "VIN is required" });
+        return;
+      }
+
+      const cleaned = vin.trim().toUpperCase();
+      const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
+      if (!vinRegex.test(cleaned)) {
+        res.status(400).json({ message: "Invalid VIN - Please check and try again" });
+        return;
+      }
+
+      const webhookUrl = await storage.getSetting("vin_decoder_webhook_url");
+      if (!webhookUrl) {
+        res.status(400).json({ message: "VIN Decoder webhook URL not configured. Go to Settings to add it." });
+        return;
+      }
+
+      log(`Decoding VIN: ${cleaned} via ${webhookUrl}`, "vin");
+
+      const n8nResponse = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vin: cleaned }),
+      });
+
+      if (!n8nResponse.ok) {
+        throw new Error(`n8n responded with status ${n8nResponse.status}`);
+      }
+
+      const data = await n8nResponse.json();
+      log(`VIN decode result for ${cleaned}: ${JSON.stringify(data).substring(0, 300)}`, "vin");
+
+      res.json({
+        success: true,
+        vin: cleaned,
+        year: data.year || data.Year || null,
+        make: data.make || data.Make || null,
+        model: data.model || data.Model || null,
+        trim: data.trim || data.Trim || null,
+        bodyStyle: data.body_style || data.bodyStyle || data.BodyStyle || data.body_type || null,
+        engineType: data.engine_type || data.engineType || data.EngineType || data.engine || data.Engine || null,
+      });
+    } catch (error: any) {
+      log(`VIN decode error: ${error.message}`, "vin");
+      if (error.message.includes("Invalid VIN")) {
+        res.status(400).json({ message: error.message });
+      } else {
+        res.status(500).json({ message: `VIN decode failed: ${error.message}` });
+      }
+    }
+  });
+
   app.get("/api/audit-logs", async (_req, res) => {
     try {
       const logs = await storage.getRecentAuditLogs(15);

@@ -13,6 +13,7 @@ export default function Settings() {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [callbackBaseUrl, setCallbackBaseUrl] = useState("");
   const [aiWebhookUrl, setAiWebhookUrl] = useState("");
+  const [vinDecoderUrl, setVinDecoderUrl] = useState("");
 
   const { data: webhookSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "n8n_webhook_url"],
@@ -24,6 +25,10 @@ export default function Settings() {
 
   const { data: aiWebhookSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "n8n_ai_webhook_url"],
+  });
+
+  const { data: vinDecoderSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "vin_decoder_webhook_url"],
   });
 
   useEffect(() => {
@@ -43,6 +48,12 @@ export default function Settings() {
       setAiWebhookUrl(aiWebhookSetting.value);
     }
   }, [aiWebhookSetting]);
+
+  useEffect(() => {
+    if (vinDecoderSetting?.value) {
+      setVinDecoderUrl(vinDecoderSetting.value);
+    }
+  }, [vinDecoderSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -70,6 +81,11 @@ export default function Settings() {
       saveMutation.mutate({ key: "n8n_ai_webhook_url", value: aiWebhookUrl.trim() });
     } else {
       saveMutation.mutate({ key: "n8n_ai_webhook_url", value: "" });
+    }
+    if (vinDecoderUrl.trim()) {
+      saveMutation.mutate({ key: "vin_decoder_webhook_url", value: vinDecoderUrl.trim() });
+    } else {
+      saveMutation.mutate({ key: "vin_decoder_webhook_url", value: "" });
     }
   };
 
@@ -160,6 +176,26 @@ export default function Settings() {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Webhook URL for a separate n8n AI Agent workflow that analyzes leads for seller motivation. If set, leads are sent to this workflow for AI scoring instead of using the built-in server-side analysis. Leave blank to use built-in AI.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  VIN Decoder Webhook URL
+                </label>
+                <div className="relative">
+                  <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    data-testid="input-vin-decoder-url"
+                    placeholder="https://your-n8n-instance.com/webhook/decode-vin"
+                    value={vinDecoderUrl}
+                    onChange={(e) => setVinDecoderUrl(e.target.value)}
+                    className="pl-9 font-mono text-sm"
+                    disabled={isLoading}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  n8n webhook URL for VIN decoding. The app sends a VIN and receives Year, Make, Model, Trim, Body Style, and Engine Type.
                 </p>
               </div>
 

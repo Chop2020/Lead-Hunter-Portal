@@ -82,9 +82,17 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 **Key frontend files (additional):**
 - `client/src/components/leads-panel.tsx` — Panel displaying individual car listings with HOT lead indicators, checkboxes for selection, and Google Sheets export
 - `client/src/components/ai-activity-feed.tsx` — Live AI Activity feed showing scrolling log of agent decisions with motivation scores
+- `client/src/pages/appraisal-tool.tsx` — Appraisal Tool page with VIN Decoder: VIN input, Decode VIN button, auto-filled read-only fields (Year, Make, Model, Trim, Body Style, Engine Type)
 
 **Key backend files (additional):**
 - `server/google-sheets.ts` — Google Sheets integration (Replit connection) for creating sheets and appending lead data
+
+## VIN Decoder (Appraisal Tool)
+
+- **Route**: `/appraisal` — Appraisal Tool page with VIN decoder
+- **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), proxies to n8n webhook, returns normalized vehicle data
+- **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; n8n endpoint that decodes VINs
+- **Flow**: User enters VIN → client validates format → server validates + sends to n8n → n8n returns vehicle data → auto-fills Year, Make, Model, Trim, Body Style, Engine Type fields
 
 ## Two-Step n8n Flow (AI Analysis)
 

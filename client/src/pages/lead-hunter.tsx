@@ -18,7 +18,7 @@ import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
 import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { AuditFeed } from "@/components/audit-feed";
-import { Crosshair, Loader2, MapPin, Radius, Settings } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Radius, Settings, Car } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
 
@@ -181,11 +181,18 @@ export default function LeadHunter() {
               AI-powered motivated seller detection across your target market
             </p>
           </div>
-          <Link href="/settings">
-            <Button size="icon" variant="ghost" data-testid="button-settings">
-              <Settings className="w-5 h-5" />
-            </Button>
-          </Link>
+          <div className="flex items-center gap-1">
+            <Link href="/appraisal">
+              <Button size="icon" variant="ghost" data-testid="button-appraisal">
+                <Car className="w-5 h-5" />
+              </Button>
+            </Link>
+            <Link href="/settings">
+              <Button size="icon" variant="ghost" data-testid="button-settings">
+                <Settings className="w-5 h-5" />
+              </Button>
+            </Link>
+          </div>
         </div>
 
         <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>

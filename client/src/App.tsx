@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import LeadHunter from "@/pages/lead-hunter";
 import Settings from "@/pages/settings";
+import AppraisalTool from "@/pages/appraisal-tool";
 import { useEffect } from "react";
 
 function Router() {
@@ -13,6 +14,7 @@ function Router() {
     <Switch>
       <Route path="/" component={LeadHunter} />
       <Route path="/settings" component={Settings} />
+      <Route path="/appraisal" component={AppraisalTool} />
       <Route component={NotFound} />
     </Switch>
   );
