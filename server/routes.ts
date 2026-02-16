@@ -907,7 +907,8 @@ Respond ONLY with valid JSON: {"low": 14750, "high": 21475, "note": "Brief 1-sen
       const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
 
       const startUrls = [
-        `https://${searchArea}.craigslist.org/search/cta?query=${encodeURIComponent(searchQuery)}&purveyor=owner`,
+        `https://${searchArea}.craigslist.org/search/cta?query=${encodeURIComponent(searchQuery)}`,
+        `https://${searchArea}.craigslist.org/search/cto?query=${encodeURIComponent(searchQuery)}`,
       ];
 
       const input = {
@@ -915,25 +916,44 @@ Respond ONLY with valid JSON: {"low": 14750, "high": 21475, "note": "Brief 1-sen
         pageFunction: `async function pageFunction(context) {
           const { $, request } = context;
           const results = [];
-          $('li.cl-static-search-result, li.cl-search-result').each((i, el) => {
-            if (i >= 15) return false;
+          const seenTitles = new Set();
+          $('li.cl-static-search-result, li.cl-search-result, .result-row, .cl-search-result-item, li[data-pid]').each((i, el) => {
+            if (results.length >= 20) return false;
             const $el = $(el);
-            const title = $el.find('.titlestring, .posting-title .label').text().trim();
-            const price = $el.find('.priceinfo, .price').text().trim();
+            const title = ($el.find('.titlestring').text() || $el.find('.posting-title .label').text() || $el.find('.result-title').text() || $el.find('a .label').text() || $el.find('a').first().text()).trim();
+            const price = ($el.find('.priceinfo').text() || $el.find('.result-price').text() || $el.find('.price').text()).trim();
             const link = $el.find('a').attr('href') || '';
-            const location = $el.find('.meta .subreddit, .meta, .location').text().trim();
-            if (title) {
+            const location = ($el.find('.meta .subreddit').text() || $el.find('.result-hood').text() || $el.find('.meta').text() || $el.find('.location').text()).trim();
+            if (title && title.length > 3 && !seenTitles.has(title)) {
+              seenTitles.add(title);
               results.push({
                 title,
-                price: price || 'No price',
+                price: price || 'No price listed',
                 url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
                 location: location || '${searchArea}',
               });
             }
           });
+          if (results.length === 0) {
+            $('a[href*="/cto/"], a[href*="/ctd/"], a[href*="/cta/"]').each((i, el) => {
+              if (results.length >= 20) return false;
+              const $a = $(el);
+              const title = $a.text().trim();
+              const link = $a.attr('href') || '';
+              if (title && title.length > 5 && !seenTitles.has(title)) {
+                seenTitles.add(title);
+                results.push({
+                  title,
+                  price: 'No price listed',
+                  url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                  location: '${searchArea}',
+                });
+              }
+            });
+          }
           return results;
         }`,
-        maxPagesPerCrawl: 1,
+        maxPagesPerCrawl: 2,
         maxConcurrency: 1,
       };
 
