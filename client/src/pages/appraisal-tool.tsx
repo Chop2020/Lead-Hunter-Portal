@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X } from "lucide-react";
 import { Link } from "wouter";
 
 interface VinDecodeResult {
@@ -156,6 +156,98 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
   return 1.0;
 }
 
+function useIsMobileOrTablet() {
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const hasTouchScreen = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+      const isSmallScreen = window.innerWidth <= 1024;
+      setIsMobile(hasTouchScreen && isSmallScreen);
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+  return isMobile;
+}
+
+function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
+  const scannerRef = useRef<HTMLDivElement>(null);
+  const html5QrCodeRef = useRef<any>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const startScanner = async () => {
+      try {
+        const { Html5Qrcode } = await import("html5-qrcode");
+        if (!mounted || !scannerRef.current) return;
+
+        const scanner = new Html5Qrcode("vin-scanner-region");
+        html5QrCodeRef.current = scanner;
+
+        await scanner.start(
+          { facingMode: "environment" },
+          {
+            fps: 10,
+            qrbox: { width: 280, height: 120 },
+            aspectRatio: 1.0,
+          },
+          (decodedText: string) => {
+            if (!mounted) return;
+            const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+            if (cleaned.length === 17) {
+              scanner.stop().then(() => scanner.clear()).catch(() => {});
+              onScan(cleaned);
+            }
+          },
+          () => {}
+        );
+
+        if (!mounted) {
+          try { await scanner.stop(); scanner.clear(); } catch {}
+        }
+      } catch (err: any) {
+        if (mounted) {
+          setError(err?.message || "Unable to access camera. Please check permissions.");
+        }
+      }
+    };
+
+    startScanner();
+
+    return () => {
+      mounted = false;
+      if (html5QrCodeRef.current) {
+        html5QrCodeRef.current.stop()
+          .then(() => html5QrCodeRef.current?.clear())
+          .catch(() => {});
+      }
+    };
+  }, [onScan]);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" data-testid="vin-scanner-modal">
+      <div className="bg-background rounded-md w-full max-w-sm space-y-3 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Scan VIN Barcode / QR Code</h3>
+          <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-scanner">
+            <X className="w-4 h-4" />
+          </Button>
+        </div>
+        {error ? (
+          <div className="text-sm text-destructive text-center py-8">{error}</div>
+        ) : (
+          <div id="vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden" />
+        )}
+        <p className="text-xs text-muted-foreground text-center">
+          Point your camera at a VIN barcode or QR code
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function AppraisalTool() {
   const { toast } = useToast();
   const [searchTab, setSearchTab] = useState("vin");
@@ -177,6 +269,14 @@ export default function AppraisalTool() {
   const [hasFrameDamage, setHasFrameDamage] = useState(false);
   const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
   const [hasFloodDamage, setHasFloodDamage] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
+  const isMobileOrTablet = useIsMobileOrTablet();
+
+  const handleScanResult = useCallback((scannedVin: string) => {
+    setVinInput(scannedVin);
+    setShowScanner(false);
+    toast({ title: "VIN Scanned", description: `Captured: ${scannedVin}` });
+  }, [toast]);
 
   const decodeMutation = useMutation({
     mutationFn: async ({ vin, mileage, conditionGrade: cg, vehicleHistory }: { vin: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
@@ -468,6 +568,9 @@ export default function AppraisalTool() {
 
   return (
     <div className="min-h-screen bg-background">
+      {showScanner && (
+        <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
+      )}
       <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
         <div className="flex items-center gap-4">
           <Link href="/">
@@ -518,6 +621,17 @@ export default function AppraisalTool() {
                       disabled={decodeMutation.isPending}
                     />
                   </div>
+                  {isMobileOrTablet && (
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      onClick={() => setShowScanner(true)}
+                      disabled={decodeMutation.isPending}
+                      data-testid="button-scan-vin"
+                    >
+                      <Camera className="w-4 h-4" />
+                    </Button>
+                  )}
                   <Button
                     data-testid="button-decode-vin"
                     onClick={handleDecode}
