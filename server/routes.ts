@@ -773,8 +773,55 @@ export async function registerRoutes(
       const gvwr = pick(data.GVWR, data.gvwr);
       const plantCountry = pick(data.PlantCountry, data.plant_country);
       const vehicleType = pick(data.VehicleType, data.vehicle_type);
+      const msrp = pick(data.BasePrice, data.base_price, data.MSRP, data.msrp);
 
       log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}`, "vin");
+
+      let estimatedValueLow: number | null = null;
+      let estimatedValueHigh: number | null = null;
+      let valuationNote: string | null = null;
+
+      if (year && make && model && process.env.OPENAI_API_KEY) {
+        try {
+          const OpenAI = (await import("openai")).default;
+          const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+          const vehicleDesc = [
+            year, make, model,
+            trim ? `(${trim})` : "",
+            driveType || "",
+            fuelType || "",
+            displacement ? `${displacement}L` : "",
+          ].filter(Boolean).join(" ");
+
+          const aiResponse = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+              {
+                role: "system",
+                content: `You are a vehicle valuation expert. Given a vehicle description, estimate its current fair market value range in USD. Consider the vehicle's age, popularity, reliability, and current market conditions. Respond ONLY with valid JSON in this format: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation of the valuation"}. No markdown, no extra text.`,
+              },
+              {
+                role: "user",
+                content: `Estimate the current market value range for: ${vehicleDesc}. Assume average mileage and good condition.`,
+              },
+            ],
+            temperature: 0.3,
+            max_tokens: 150,
+          });
+
+          const content = aiResponse.choices[0]?.message?.content?.trim();
+          if (content) {
+            const parsed = JSON.parse(content);
+            estimatedValueLow = parsed.low || null;
+            estimatedValueHigh = parsed.high || null;
+            valuationNote = parsed.note || null;
+          }
+          log(`AI valuation for ${vehicleDesc}: $${estimatedValueLow}-$${estimatedValueHigh}`, "vin");
+        } catch (aiErr: any) {
+          log(`AI valuation failed: ${aiErr.message}`, "vin");
+        }
+      }
 
       res.json({
         success: true,
@@ -794,6 +841,10 @@ export async function registerRoutes(
         gvwr,
         plantCountry,
         vehicleType,
+        msrp: msrp ? `$${parseFloat(msrp).toLocaleString()}` : null,
+        estimatedValueLow,
+        estimatedValueHigh,
+        valuationNote,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");

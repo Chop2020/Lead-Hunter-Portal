@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, TrendingUp } from "lucide-react";
 import { Link } from "wouter";
 
 interface VinDecodeResult {
@@ -26,6 +26,10 @@ interface VinDecodeResult {
   gvwr: string | null;
   plantCountry: string | null;
   vehicleType: string | null;
+  msrp: string | null;
+  estimatedValueLow: number | null;
+  estimatedValueHigh: number | null;
+  valuationNote: string | null;
 }
 
 export default function AppraisalTool() {
@@ -112,6 +116,7 @@ export default function AppraisalTool() {
     { label: "Doors", value: decoded?.doors || "" },
     { label: "GVWR", value: decoded?.gvwr || "" },
     { label: "Country of Manufacture", value: decoded?.plantCountry || "" },
+    { label: "MSRP (Original)", value: decoded?.msrp || "" },
   ];
 
   return (
@@ -237,6 +242,69 @@ export default function AppraisalTool() {
                   </div>
                 ))}
               </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <DollarSign className="w-4 h-4 text-green-500" />
+                <span className="text-sm font-medium">Estimated Market Value</span>
+              </div>
+              {decoded?.estimatedValueLow && decoded?.estimatedValueHigh ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Low Estimate
+                      </label>
+                      <div
+                        data-testid="text-value-low"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
+                      >
+                        ${decoded.estimatedValueLow.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        High Estimate
+                      </label>
+                      <div
+                        data-testid="text-value-high"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
+                      >
+                        ${decoded.estimatedValueHigh.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  {decoded.valuationNote && (
+                    <p data-testid="text-valuation-note" className="text-xs text-muted-foreground italic">
+                      {decoded.valuationNote}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Low Estimate
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      High Estimate
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </Card>
