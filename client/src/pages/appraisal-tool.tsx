@@ -159,7 +159,10 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
 function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
   const scannerRef = useRef<HTMLDivElement>(null);
   const html5QrCodeRef = useRef<any>(null);
+  const hasScannedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const onScanRef = useRef(onScan);
+  onScanRef.current = onScan;
 
   useEffect(() => {
     let mounted = true;
@@ -179,18 +182,19 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
             aspectRatio: 1.0,
           },
           (decodedText: string) => {
-            if (!mounted) return;
+            if (!mounted || hasScannedRef.current) return;
             const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
             if (cleaned.length === 17) {
-              scanner.stop().then(() => scanner.clear()).catch(() => {});
-              onScan(cleaned);
+              hasScannedRef.current = true;
+              scanner.stop().catch(() => {});
+              onScanRef.current(cleaned);
             }
           },
           () => {}
         );
 
         if (!mounted) {
-          try { await scanner.stop(); scanner.clear(); } catch {}
+          try { await scanner.stop(); } catch {}
         }
       } catch (err: any) {
         if (mounted) {
@@ -203,13 +207,14 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
 
     return () => {
       mounted = false;
-      if (html5QrCodeRef.current) {
-        html5QrCodeRef.current.stop()
-          .then(() => html5QrCodeRef.current?.clear())
-          .catch(() => {});
+      const inst = html5QrCodeRef.current;
+      if (inst) {
+        inst.stop().catch(() => {}).finally(() => {
+          try { inst.clear(); } catch {}
+        });
       }
     };
-  }, [onScan]);
+  }, []);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" data-testid="vin-scanner-modal">
