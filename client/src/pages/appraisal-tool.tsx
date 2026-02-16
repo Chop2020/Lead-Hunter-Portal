@@ -160,12 +160,25 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   const scannerRef = useRef<HTMLDivElement>(null);
   const html5QrCodeRef = useRef<any>(null);
   const hasScannedRef = useRef(false);
+  const stoppedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
   useEffect(() => {
     let mounted = true;
+
+    const stopScanner = async (inst: any) => {
+      if (stoppedRef.current) return;
+      stoppedRef.current = true;
+      try {
+        const state = inst.getState();
+        if (state === 2) {
+          await inst.stop();
+        }
+      } catch {}
+    };
+
     const startScanner = async () => {
       try {
         const { Html5Qrcode } = await import("html5-qrcode");
@@ -177,24 +190,25 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         await scanner.start(
           { facingMode: "environment" },
           {
-            fps: 10,
-            qrbox: { width: 280, height: 120 },
-            aspectRatio: 1.0,
+            fps: 15,
+            qrbox: { width: 320, height: 80 },
+            aspectRatio: 16 / 9,
           },
           (decodedText: string) => {
             if (!mounted || hasScannedRef.current) return;
             const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
             if (cleaned.length === 17) {
               hasScannedRef.current = true;
-              scanner.stop().catch(() => {});
-              onScanRef.current(cleaned);
+              stopScanner(scanner).then(() => {
+                onScanRef.current(cleaned);
+              });
             }
           },
           () => {}
         );
 
         if (!mounted) {
-          try { await scanner.stop(); } catch {}
+          await stopScanner(scanner);
         }
       } catch (err: any) {
         if (mounted) {
@@ -207,31 +221,28 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
 
     return () => {
       mounted = false;
-      const inst = html5QrCodeRef.current;
-      if (inst) {
-        inst.stop().catch(() => {}).finally(() => {
-          try { inst.clear(); } catch {}
-        });
+      if (html5QrCodeRef.current) {
+        stopScanner(html5QrCodeRef.current);
       }
     };
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" data-testid="vin-scanner-modal">
-      <div className="bg-background rounded-md w-full max-w-sm space-y-3 p-4">
+    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" data-testid="vin-scanner-modal">
+      <div className="w-full max-w-lg px-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Scan VIN Barcode / QR Code</h3>
-          <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-scanner">
-            <X className="w-4 h-4" />
+          <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
+          <Button size="icon" variant="ghost" onClick={onClose} className="text-white" data-testid="button-close-scanner">
+            <X className="w-5 h-5" />
           </Button>
         </div>
         {error ? (
-          <div className="text-sm text-destructive text-center py-8">{error}</div>
+          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4">{error}</div>
         ) : (
-          <div id="vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden" />
+          <div id="vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden w-full" />
         )}
-        <p className="text-xs text-muted-foreground text-center">
-          Point your camera at a VIN barcode or QR code
+        <p className="text-xs text-white/60 text-center">
+          Hold the barcode horizontally across the scanning line
         </p>
       </div>
     </div>
