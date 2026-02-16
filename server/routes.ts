@@ -811,21 +811,23 @@ MILEAGE IS CRITICAL — apply aggressive mileage-based adjustments:
 - Average annual mileage is ~12,000 miles/year. For a ${vehicleAge}-year-old vehicle, average expected mileage is ~${(vehicleAge * 12000).toLocaleString()} miles.
 - This vehicle has ${mileageForValuation.toLocaleString()} miles (${mileageSource}).
 - MILEAGE PENALTY TIERS (deviation from average ${(vehicleAge * 12000).toLocaleString()} miles):
-  * 0-20% above average: deduct 5-10% from value
-  * 20-50% above average: deduct 15-25% from value
-  * 50-100% above average: deduct 30-45% from value
-  * Over 100% above average (double+ expected miles): deduct 50-70% from value — these vehicles have severely diminished value regardless of brand reputation
-  * Over 200,000 miles on ANY vehicle: maximum value is typically $3,000-$8,000 for most cars/trucks unless it's a rare/collectible vehicle
-- Below-average mileage adds 5-15% value depending on how far below average.
+  * 1-19% above average: deduct 4-9% from value
+  * 19-49% above average: deduct 14-24% from value
+  * 49-99% above average: deduct 29-44% from value
+  * Over 99% above average (double+ expected miles): deduct 48-68% from value — these vehicles have severely diminished value regardless of brand reputation
+  * Over 200,000 miles on ANY vehicle: maximum value is typically $2,800-$7,500 for most cars/trucks unless it's a rare/collectible vehicle
+- Below-average mileage adds 4-14% value depending on how far below average.
 - Even "reliable" brands (Toyota, Honda, etc.) lose massive value at extreme mileage. A reliable brand at 200k miles is worth more than an unreliable one, but BOTH are worth very little.
 
 Other depreciation rules:
-- Vehicles depreciate roughly 15-20% in year 1, then 10-15% per year for years 2-5, then 5-10% per year after that.
+- Vehicles depreciate roughly 16-21% in year 1, then 9-14% per year for years 2-5, then 4-9% per year after that.
 - The "low" value should reflect wholesale/trade-in value. The "high" value should reflect private-party sale value.
 - Do NOT inflate values. Err on the conservative side. Your estimates should be comparable to Edmunds, MMR, and KBB private-party values.
 - Factor in: vehicle age, actual mileage, market demand, reliability reputation, and segment pricing.
 
-Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation mentioning mileage impact"}. No markdown.`,
+IMPORTANT — output realistic, non-round dollar values. Real appraisals never land on perfectly round numbers. Use values like $14,750 or $8,325 or $22,475 — NOT $15,000 or $8,000 or $22,000. Every value you return must end in a non-zero digit (e.g. 50, 25, 75, etc.), never in 000.
+
+Respond ONLY with valid JSON: {"low": 14750, "high": 21475, "note": "Brief 1-sentence explanation mentioning mileage impact"}. No markdown.`,
               },
               {
                 role: "user",
