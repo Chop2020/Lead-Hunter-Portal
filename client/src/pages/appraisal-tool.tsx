@@ -278,6 +278,9 @@ export default function AppraisalTool() {
                       {decoded.valuationNote}
                     </p>
                   )}
+                  <p className="text-xs text-muted-foreground">
+                    Based on ~{((new Date().getFullYear() - parseInt(decoded.year || "0")) * 12000).toLocaleString()} estimated miles, good condition. Low = wholesale/trade-in, High = private-party sale.
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-4">

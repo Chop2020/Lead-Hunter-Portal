@@ -786,6 +786,10 @@ export async function registerRoutes(
           const OpenAI = (await import("openai")).default;
           const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
+          const currentYear = new Date().getFullYear();
+          const vehicleAge = currentYear - parseInt(year);
+          const avgMileage = vehicleAge * 12000;
+
           const vehicleDesc = [
             year, make, model,
             trim ? `(${trim})` : "",
@@ -799,14 +803,23 @@ export async function registerRoutes(
             messages: [
               {
                 role: "system",
-                content: `You are a vehicle valuation expert. Given a vehicle description, estimate its current fair market value range in USD. Consider the vehicle's age, popularity, reliability, and current market conditions. Respond ONLY with valid JSON in this format: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation of the valuation"}. No markdown, no extra text.`,
+                content: `You are a conservative used vehicle valuation expert aligned with wholesale and private-party market values (similar to Edmunds Private Party, MMR, or KBB Fair Purchase Price — NOT dealer retail or MSRP). 
+
+Key rules:
+- Vehicles depreciate roughly 15-20% in year 1, then 10-15% per year for years 2-5, then 5-10% per year after that.
+- A ${vehicleAge}-year-old vehicle with ~${avgMileage.toLocaleString()} miles has significant depreciation from its original price.
+- The "low" value should reflect wholesale/trade-in value. The "high" value should reflect private-party sale value.
+- Do NOT inflate values. Err on the conservative side. Your estimates should be comparable to Edmunds, MMR, and KBB private-party values.
+- Factor in: vehicle age, expected mileage (~12k/year), market demand, reliability reputation, and segment pricing.
+
+Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation"}. No markdown.`,
               },
               {
                 role: "user",
-                content: `Estimate the current market value range for: ${vehicleDesc}. Assume average mileage and good condition.`,
+                content: `Estimate the current market value for: ${vehicleDesc}. Assume ~${avgMileage.toLocaleString()} miles and good condition.`,
               },
             ],
-            temperature: 0.3,
+            temperature: 0.2,
             max_tokens: 150,
           });
 
