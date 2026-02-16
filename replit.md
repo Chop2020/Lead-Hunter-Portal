@@ -89,10 +89,13 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 
 ## VIN Decoder (Appraisal Tool)
 
-- **Route**: `/appraisal` — Appraisal Tool page with VIN decoder
-- **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), proxies to n8n webhook, returns normalized vehicle data
-- **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; n8n endpoint that decodes VINs
-- **Flow**: User enters VIN → client validates format → server validates + sends to n8n → n8n returns vehicle data → auto-fills Year, Make, Model, Trim, Body Style, Engine Type fields
+- **Route**: `/appraisal` — Appraisal Tool page with VIN decoder, AI valuation, condition adjustments, and local market comparisons
+- **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), decodes via NHTSA API (with optional n8n fallback), returns 15+ vehicle fields + AI-estimated market value range. Accepts optional `mileage` parameter for actual odometer reading.
+- **API**: `POST /api/comparables/search` — Uses Apify cheerio-scraper to search Craigslist for similar vehicles by make/model/year in a selected metro area. Returns up to 15 listings with titles, prices, locations, and URLs.
+- **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; optional n8n endpoint that decodes VINs (falls back to NHTSA direct)
+- **Flow**: User enters VIN + optional mileage → decode → auto-fill 15+ fields + MSRP + AI value range → search local comparables → check condition items → see adjusted resale value
+- **Condition Adjustments**: 40+ repair/reconditioning items in 6 categories with vehicle-type cost multipliers (truck 1.2x, SUV 1.15x, etc.) deducted from valuation
+- **Local Comparisons**: Search 30 major US metro areas on Craigslist for similar owner listings; displays lowest/average/highest asking prices and individual listing details
 
 ## Two-Step n8n Flow (AI Analysis)
 

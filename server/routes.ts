@@ -687,11 +687,12 @@ export async function registerRoutes(
 
   app.post("/api/vin/decode", async (req, res) => {
     try {
-      const { vin } = req.body;
+      const { vin, mileage } = req.body;
       if (!vin || typeof vin !== "string") {
         res.status(400).json({ message: "VIN is required" });
         return;
       }
+      const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
 
       const cleaned = vin.trim().toUpperCase();
       const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -788,7 +789,8 @@ export async function registerRoutes(
 
           const currentYear = new Date().getFullYear();
           const vehicleAge = currentYear - parseInt(year);
-          const avgMileage = vehicleAge * 12000;
+          const mileageForValuation = actualMileage || vehicleAge * 12000;
+          const mileageSource = actualMileage ? "actual odometer" : "estimated (~12k/year)";
 
           const vehicleDesc = [
             year, make, model,
@@ -807,16 +809,17 @@ export async function registerRoutes(
 
 Key rules:
 - Vehicles depreciate roughly 15-20% in year 1, then 10-15% per year for years 2-5, then 5-10% per year after that.
-- A ${vehicleAge}-year-old vehicle with ~${avgMileage.toLocaleString()} miles has significant depreciation from its original price.
+- A ${vehicleAge}-year-old vehicle with ${mileageForValuation.toLocaleString()} miles (${mileageSource}) has significant depreciation from its original price.
+- Higher mileage vehicles depreciate more. Below-average mileage adds value; above-average deducts value.
 - The "low" value should reflect wholesale/trade-in value. The "high" value should reflect private-party sale value.
 - Do NOT inflate values. Err on the conservative side. Your estimates should be comparable to Edmunds, MMR, and KBB private-party values.
-- Factor in: vehicle age, expected mileage (~12k/year), market demand, reliability reputation, and segment pricing.
+- Factor in: vehicle age, actual mileage, market demand, reliability reputation, and segment pricing.
 
 Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation"}. No markdown.`,
               },
               {
                 role: "user",
-                content: `Estimate the current market value for: ${vehicleDesc}. Assume ~${avgMileage.toLocaleString()} miles and good condition.`,
+                content: `Estimate the current market value for: ${vehicleDesc}. It has ${mileageForValuation.toLocaleString()} miles (${mileageSource}) and is in good condition.`,
               },
             ],
             temperature: 0.2,
@@ -830,7 +833,7 @@ Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sen
             estimatedValueHigh = parsed.high || null;
             valuationNote = parsed.note || null;
           }
-          log(`AI valuation for ${vehicleDesc}: $${estimatedValueLow}-$${estimatedValueHigh}`, "vin");
+          log(`AI valuation for ${vehicleDesc} (${mileageForValuation.toLocaleString()} mi): $${estimatedValueLow}-$${estimatedValueHigh}`, "vin");
         } catch (aiErr: any) {
           log(`AI valuation failed: ${aiErr.message}`, "vin");
         }
@@ -858,6 +861,8 @@ Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sen
         estimatedValueLow,
         estimatedValueHigh,
         valuationNote,
+        mileageUsed: actualMileage || (year ? (new Date().getFullYear() - parseInt(year)) * 12000 : null),
+        mileageIsActual: !!actualMileage,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");
@@ -866,6 +871,94 @@ Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sen
       } else {
         res.status(500).json({ message: `VIN decode failed: ${error.message}` });
       }
+    }
+  });
+
+  app.post("/api/comparables/search", async (req, res) => {
+    try {
+      const { make, model, year, area } = req.body;
+      if (!make || !model) {
+        res.status(400).json({ message: "Make and model are required" });
+        return;
+      }
+
+      const searchArea = area || "newyork";
+      const searchQuery = `${year || ""} ${make} ${model}`.trim();
+      log(`Searching comparables: "${searchQuery}" in ${searchArea}`, "vin");
+
+      if (!process.env.APIFY_API_TOKEN) {
+        res.status(400).json({ message: "APIFY_API_TOKEN is required for comparable searches" });
+        return;
+      }
+
+      const { ApifyClient } = await import("apify-client");
+      const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
+
+      const startUrls = [
+        `https://${searchArea}.craigslist.org/search/cta?query=${encodeURIComponent(searchQuery)}&purveyor=owner`,
+      ];
+
+      const input = {
+        startUrls: startUrls.map(url => ({ url })),
+        pageFunction: `async function pageFunction(context) {
+          const { $, request } = context;
+          const results = [];
+          $('li.cl-static-search-result, li.cl-search-result').each((i, el) => {
+            if (i >= 15) return false;
+            const $el = $(el);
+            const title = $el.find('.titlestring, .posting-title .label').text().trim();
+            const price = $el.find('.priceinfo, .price').text().trim();
+            const link = $el.find('a').attr('href') || '';
+            const location = $el.find('.meta .subreddit, .meta, .location').text().trim();
+            if (title) {
+              results.push({
+                title,
+                price: price || 'No price',
+                url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                location: location || '${searchArea}',
+              });
+            }
+          });
+          return results;
+        }`,
+        maxPagesPerCrawl: 1,
+        maxConcurrency: 1,
+      };
+
+      const run = await client.actor("apify/cheerio-scraper").call(input, {
+        waitSecs: 60,
+      });
+
+      const { items } = await client.dataset(run.defaultDatasetId).listItems();
+
+      const comparables: any[] = [];
+      for (const item of items) {
+        if (Array.isArray(item)) {
+          comparables.push(...item);
+        } else if (item.title) {
+          comparables.push(item);
+        }
+      }
+
+      const cleaned = comparables.slice(0, 15).map(c => ({
+        title: c.title || "Untitled",
+        price: c.price || "No price",
+        url: c.url || "",
+        location: c.location || searchArea,
+      }));
+
+      log(`Found ${cleaned.length} comparables for "${searchQuery}" in ${searchArea}`, "vin");
+
+      res.json({
+        success: true,
+        query: searchQuery,
+        area: searchArea,
+        results: cleaned,
+        count: cleaned.length,
+      });
+    } catch (error: any) {
+      log(`Comparables search error: ${error.message}`, "vin");
+      res.status(500).json({ message: `Comparables search failed: ${error.message}` });
     }
   });
 

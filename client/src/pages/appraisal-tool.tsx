@@ -5,8 +5,9 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3 } from "lucide-react";
 import { Link } from "wouter";
 
 interface VinDecodeResult {
@@ -31,6 +32,23 @@ interface VinDecodeResult {
   estimatedValueLow: number | null;
   estimatedValueHigh: number | null;
   valuationNote: string | null;
+  mileageUsed: number | null;
+  mileageIsActual: boolean;
+}
+
+interface ComparableResult {
+  title: string;
+  price: string;
+  url: string;
+  location: string;
+}
+
+interface ComparablesResponse {
+  success: boolean;
+  query: string;
+  area: string;
+  results: ComparableResult[];
+  count: number;
 }
 
 interface ConditionItem {
@@ -89,7 +107,40 @@ const CONDITION_ITEMS: ConditionItem[] = [
   { id: "backup_camera", label: "Backup Camera Repair", cost: 200, category: "Electronics" },
 ];
 
-const CATEGORIES = [...new Set(CONDITION_ITEMS.map(i => i.category))];
+const CATEGORIES = Array.from(new Set(CONDITION_ITEMS.map(i => i.category)));
+
+const CRAIGSLIST_AREAS = [
+  { value: "newyork", label: "New York" },
+  { value: "losangeles", label: "Los Angeles" },
+  { value: "chicago", label: "Chicago" },
+  { value: "houston", label: "Houston" },
+  { value: "dallas", label: "Dallas" },
+  { value: "phoenix", label: "Phoenix" },
+  { value: "philadelphia", label: "Philadelphia" },
+  { value: "sanantonio", label: "San Antonio" },
+  { value: "sandiego", label: "San Diego" },
+  { value: "austin", label: "Austin" },
+  { value: "miami", label: "Miami" },
+  { value: "atlanta", label: "Atlanta" },
+  { value: "seattle", label: "Seattle" },
+  { value: "denver", label: "Denver" },
+  { value: "detroit", label: "Detroit" },
+  { value: "sfbay", label: "San Francisco Bay Area" },
+  { value: "boston", label: "Boston" },
+  { value: "nashville", label: "Nashville" },
+  { value: "portland", label: "Portland" },
+  { value: "lasvegas", label: "Las Vegas" },
+  { value: "charlotte", label: "Charlotte" },
+  { value: "tampa", label: "Tampa" },
+  { value: "orlando", label: "Orlando" },
+  { value: "minneapolis", label: "Minneapolis" },
+  { value: "raleigh", label: "Raleigh" },
+  { value: "stlouis", label: "St. Louis" },
+  { value: "sacramento", label: "Sacramento" },
+  { value: "kansascity", label: "Kansas City" },
+  { value: "indianapolis", label: "Indianapolis" },
+  { value: "cleveland", label: "Cleveland" },
+];
 
 function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | null): number {
   const vt = (vehicleType || "").toUpperCase();
@@ -104,18 +155,24 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
 export default function AppraisalTool() {
   const { toast } = useToast();
   const [vinInput, setVinInput] = useState("");
+  const [mileageInput, setMileageInput] = useState("");
   const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
+  const [compArea, setCompArea] = useState("newyork");
+  const [comparables, setComparables] = useState<ComparableResult[]>([]);
 
   const decodeMutation = useMutation({
-    mutationFn: async (vin: string) => {
-      const res = await apiRequest("POST", "/api/vin/decode", { vin });
+    mutationFn: async ({ vin, mileage }: { vin: string; mileage?: number }) => {
+      const body: any = { vin };
+      if (mileage) body.mileage = mileage;
+      const res = await apiRequest("POST", "/api/vin/decode", body);
       return res.json() as Promise<VinDecodeResult>;
     },
     onSuccess: (data) => {
       setDecoded(data);
       setCheckedItems(new Set());
+      setComparables([]);
       toast({
         title: "VIN Decoded",
         description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
@@ -130,11 +187,31 @@ export default function AppraisalTool() {
         if (parsed.message) msg = parsed.message;
       } catch {
       }
+      toast({ title: "Decode Failed", description: msg, variant: "destructive" });
+    },
+  });
+
+  const compMutation = useMutation({
+    mutationFn: async (params: { make: string; model: string; year?: string; area: string }) => {
+      const res = await apiRequest("POST", "/api/comparables/search", params);
+      return res.json() as Promise<ComparablesResponse>;
+    },
+    onSuccess: (data) => {
+      setComparables(data.results);
       toast({
-        title: "Decode Failed",
-        description: msg,
-        variant: "destructive",
+        title: "Comparables Found",
+        description: `Found ${data.count} similar listings in ${data.area}`,
       });
+    },
+    onError: (error: Error) => {
+      let msg = "Search failed";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {
+      }
+      toast({ title: "Search Failed", description: msg, variant: "destructive" });
     },
   });
 
@@ -149,7 +226,18 @@ export default function AppraisalTool() {
       toast({ title: "Invalid VIN", description: "Invalid VIN - Please check and try again", variant: "destructive" });
       return;
     }
-    decodeMutation.mutate(cleaned);
+    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+    decodeMutation.mutate({ vin: cleaned, mileage: mileage && mileage > 0 ? mileage : undefined });
+  };
+
+  const handleSearchComps = () => {
+    if (!decoded?.make || !decoded?.model) return;
+    compMutation.mutate({
+      make: decoded.make,
+      model: decoded.model,
+      year: decoded.year || undefined,
+      area: compArea,
+    });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -190,6 +278,19 @@ export default function AppraisalTool() {
     const high = decoded?.estimatedValueHigh ? Math.max(0, decoded.estimatedValueHigh - total) : null;
     return { totalDeductions: total, adjustedLow: low, adjustedHigh: high, deductionDetails: details };
   }, [checkedItems, decoded, multiplier]);
+
+  const compPrices = useMemo(() => {
+    const prices = comparables
+      .map(c => {
+        const match = c.price.replace(/[^0-9]/g, "");
+        return match ? parseInt(match) : null;
+      })
+      .filter((p): p is number => p !== null && p > 500 && p < 500000);
+    if (prices.length === 0) return null;
+    prices.sort((a, b) => a - b);
+    const avg = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
+    return { low: prices[0], high: prices[prices.length - 1], avg, count: prices.length };
+  }, [comparables]);
 
   const primaryFields = [
     { label: "Year", value: decoded?.year || "" },
@@ -240,7 +341,7 @@ export default function AppraisalTool() {
 
         <Card className="overflow-visible">
           <div className="p-6 space-y-6">
-            <div className="space-y-2">
+            <div className="space-y-3">
               <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Vehicle Identification Number (VIN)
               </label>
@@ -271,9 +372,28 @@ export default function AppraisalTool() {
                   <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Enter the full 17-character VIN found on the vehicle dashboard or door jamb
-              </p>
+              <div className="flex items-end gap-4">
+                <div className="flex-1 space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Odometer (optional)
+                  </label>
+                  <div className="relative">
+                    <Gauge className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      data-testid="input-mileage"
+                      placeholder="e.g. 85000"
+                      value={mileageInput}
+                      onChange={(e) => setMileageInput(e.target.value.replace(/[^0-9]/g, ""))}
+                      onKeyDown={handleKeyDown}
+                      className="pl-9 text-sm"
+                      disabled={decodeMutation.isPending}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground pb-2 flex-1">
+                  Enter actual mileage for a more accurate valuation. If left blank, we estimate ~12,000 miles per year.
+                </p>
+              </div>
             </div>
 
             <div className={`space-y-5 transition-opacity duration-300 ${decoded ? "opacity-100" : "opacity-40"}`}>
@@ -378,7 +498,7 @@ export default function AppraisalTool() {
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Based on ~{((new Date().getFullYear() - parseInt(decoded!.year || "0")) * 12000).toLocaleString()} estimated miles, good condition. Low = wholesale/trade-in, High = private-party sale.
+                    Based on {decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "actual" : "estimated"} miles, good condition. Low = wholesale/trade-in, High = private-party sale.
                   </p>
                 </div>
               ) : (
@@ -412,127 +532,239 @@ export default function AppraisalTool() {
         </Card>
 
         {hasValuation && (
-          <Card className="overflow-visible">
-            <div className="p-6 space-y-5">
-              <div className="flex items-center gap-2 pb-1 border-b">
-                <Wrench className="w-4 h-4 text-orange-500" />
-                <span className="text-sm font-medium">Condition Adjustments</span>
-                {multiplier !== 1.0 && (
-                  <span className="text-xs text-muted-foreground ml-auto">
-                    {decoded?.vehicleType || decoded?.bodyStyle} cost multiplier: {multiplier}x
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Check any repairs or reconditioning the vehicle needs. Costs are deducted from the estimated value to calculate the adjusted resale price.
-              </p>
-
-              <div className="space-y-3">
-                {CATEGORIES.map(category => {
-                  const items = CONDITION_ITEMS.filter(i => i.category === category);
-                  const isExpanded = expandedCategories.has(category);
-                  const checkedCount = items.filter(i => checkedItems.has(i.id)).length;
-                  const categoryCost = items
-                    .filter(i => checkedItems.has(i.id))
-                    .reduce((sum, i) => sum + Math.round(i.cost * multiplier), 0);
-
-                  return (
-                    <div key={category} className="border rounded-md">
-                      <button
-                        data-testid={`button-category-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
-                        onClick={() => toggleCategory(category)}
-                        className="flex items-center gap-2 w-full px-3 py-2 text-left text-sm font-medium hover-elevate rounded-md"
-                      >
-                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        <span>{category}</span>
-                        <span className="text-xs text-muted-foreground ml-auto flex items-center gap-3 flex-wrap">
-                          {checkedCount > 0 && (
-                            <span className="text-orange-500 font-medium">{checkedCount} selected &middot; -${categoryCost.toLocaleString()}</span>
-                          )}
-                          <span>{items.length} items</span>
-                        </span>
-                      </button>
-                      {isExpanded && (
-                        <div className="px-3 pb-3 space-y-1">
-                          {items.map(item => {
-                            const adjustedCost = Math.round(item.cost * multiplier);
-                            return (
-                              <label
-                                key={item.id}
-                                data-testid={`checkbox-condition-${item.id}`}
-                                className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
-                              >
-                                <Checkbox
-                                  checked={checkedItems.has(item.id)}
-                                  onCheckedChange={() => toggleItem(item.id)}
-                                />
-                                <span className="text-sm flex-1">{item.label}</span>
-                                <span className="text-sm font-mono text-muted-foreground">-${adjustedCost.toLocaleString()}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="border-t pt-4 space-y-4">
-                {deductionDetails.length > 0 && (
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Deduction Breakdown
-                    </label>
-                    <div className="space-y-0.5">
-                      {deductionDetails.map((d, i) => (
-                        <div key={i} className="flex items-center justify-between text-xs">
-                          <span className="text-muted-foreground">{d.label}</span>
-                          <span className="font-mono text-orange-500">-${d.cost.toLocaleString()}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-4 py-2 border-y">
-                  <span className="text-sm font-medium">Total Deductions</span>
-                  <span data-testid="text-total-deductions" className="text-base font-semibold font-mono text-orange-500">
-                    {totalDeductions > 0 ? `-$${totalDeductions.toLocaleString()}` : "$0"}
-                  </span>
+          <>
+            <Card className="overflow-visible">
+              <div className="p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <BarChart3 className="w-4 h-4 text-blue-500" />
+                  <span className="text-sm font-medium">Local Market Comparisons</span>
                 </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Adjusted Low
-                    </label>
-                    <div
-                      data-testid="text-adjusted-low"
-                      className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
-                    >
-                      ${(adjustedLow ?? 0).toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Adjusted High
-                    </label>
-                    <div
-                      data-testid="text-adjusted-high"
-                      className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
-                    >
-                      ${(adjustedHigh ?? 0).toLocaleString()}
-                    </div>
-                  </div>
-                </div>
-
                 <p className="text-xs text-muted-foreground">
-                  Repair cost estimates are averages.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""} Actual costs may vary by region and shop.
+                  Search Craigslist for similar {decoded?.year} {decoded?.make} {decoded?.model} listings in your area to see what competitors are asking.
                 </p>
+
+                <div className="flex gap-2 items-end">
+                  <div className="flex-1 space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Search Area
+                    </label>
+                    <Select
+                      value={compArea}
+                      onValueChange={setCompArea}
+                      disabled={compMutation.isPending}
+                    >
+                      <SelectTrigger data-testid="select-comp-area">
+                        <SelectValue placeholder="Select area" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CRAIGSLIST_AREAS.map(a => (
+                          <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    data-testid="button-search-comps"
+                    onClick={handleSearchComps}
+                    disabled={compMutation.isPending}
+                  >
+                    {compMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    <span>{compMutation.isPending ? "Searching..." : "Search Comps"}</span>
+                  </Button>
+                </div>
+
+                {compMutation.isPending && (
+                  <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Searching Craigslist for comparable listings... This may take 30-60 seconds.</span>
+                  </div>
+                )}
+
+                {comparables.length > 0 && (
+                  <div className="space-y-3">
+                    {compPrices && (
+                      <div className="grid grid-cols-3 gap-4">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
+                          <div data-testid="text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                            ${compPrices.low.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Average Asking</label>
+                          <div data-testid="text-comp-avg" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                            ${compPrices.avg.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Highest Asking</label>
+                          <div data-testid="text-comp-high" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                            ${compPrices.high.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        {comparables.length} Listings Found
+                      </label>
+                      <div className="border rounded-md divide-y max-h-64 overflow-y-auto">
+                        {comparables.map((comp, i) => (
+                          <div key={i} data-testid={`comp-listing-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+                            <div className="flex-1 min-w-0">
+                              <p className="truncate font-medium">{comp.title}</p>
+                              <p className="text-xs text-muted-foreground flex items-center gap-1 flex-wrap">
+                                <MapPin className="w-3 h-3" />
+                                {comp.location}
+                              </p>
+                            </div>
+                            <span className="font-mono font-semibold text-blue-500 whitespace-nowrap">{comp.price}</span>
+                            {comp.url && (
+                              <a href={comp.url} target="_blank" rel="noopener noreferrer" data-testid={`link-comp-${i}`}>
+                                <Button size="icon" variant="ghost">
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </Button>
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Prices shown are asking prices from Craigslist owner listings. Actual sale prices may be lower.
+                    </p>
+                  </div>
+                )}
               </div>
-            </div>
-          </Card>
+            </Card>
+
+            <Card className="overflow-visible">
+              <div className="p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <Wrench className="w-4 h-4 text-orange-500" />
+                  <span className="text-sm font-medium">Condition Adjustments</span>
+                  {multiplier !== 1.0 && (
+                    <span className="text-xs text-muted-foreground ml-auto">
+                      {decoded?.vehicleType || decoded?.bodyStyle} cost multiplier: {multiplier}x
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Check any repairs or reconditioning the vehicle needs. Costs are deducted from the estimated value to calculate the adjusted resale price.
+                </p>
+
+                <div className="space-y-3">
+                  {CATEGORIES.map(category => {
+                    const items = CONDITION_ITEMS.filter(i => i.category === category);
+                    const isExpanded = expandedCategories.has(category);
+                    const checkedCount = items.filter(i => checkedItems.has(i.id)).length;
+                    const categoryCost = items
+                      .filter(i => checkedItems.has(i.id))
+                      .reduce((sum, i) => sum + Math.round(i.cost * multiplier), 0);
+
+                    return (
+                      <div key={category} className="border rounded-md">
+                        <button
+                          data-testid={`button-category-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
+                          onClick={() => toggleCategory(category)}
+                          className="flex items-center gap-2 w-full px-3 py-2 text-left text-sm font-medium hover-elevate rounded-md"
+                        >
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>{category}</span>
+                          <span className="text-xs text-muted-foreground ml-auto flex items-center gap-3 flex-wrap">
+                            {checkedCount > 0 && (
+                              <span className="text-orange-500 font-medium">{checkedCount} selected &middot; -${categoryCost.toLocaleString()}</span>
+                            )}
+                            <span>{items.length} items</span>
+                          </span>
+                        </button>
+                        {isExpanded && (
+                          <div className="px-3 pb-3 space-y-1">
+                            {items.map(item => {
+                              const adjustedCost = Math.round(item.cost * multiplier);
+                              return (
+                                <label
+                                  key={item.id}
+                                  data-testid={`checkbox-condition-${item.id}`}
+                                  className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                                >
+                                  <Checkbox
+                                    checked={checkedItems.has(item.id)}
+                                    onCheckedChange={() => toggleItem(item.id)}
+                                  />
+                                  <span className="text-sm flex-1">{item.label}</span>
+                                  <span className="text-sm font-mono text-muted-foreground">-${adjustedCost.toLocaleString()}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t pt-4 space-y-4">
+                  {deductionDetails.length > 0 && (
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Deduction Breakdown
+                      </label>
+                      <div className="space-y-0.5">
+                        {deductionDetails.map((d, i) => (
+                          <div key={i} className="flex items-center justify-between gap-4 text-xs">
+                            <span className="text-muted-foreground">{d.label}</span>
+                            <span className="font-mono text-orange-500">-${d.cost.toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-4 py-2 border-y">
+                    <span className="text-sm font-medium">Total Deductions</span>
+                    <span data-testid="text-total-deductions" className="text-base font-semibold font-mono text-orange-500">
+                      {totalDeductions > 0 ? `-$${totalDeductions.toLocaleString()}` : "$0"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Adjusted Low
+                      </label>
+                      <div
+                        data-testid="text-adjusted-low"
+                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
+                      >
+                        ${(adjustedLow ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Adjusted High
+                      </label>
+                      <div
+                        data-testid="text-adjusted-high"
+                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
+                      >
+                        ${(adjustedHigh ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-muted-foreground">
+                    Repair cost estimates are averages.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""} Actual costs may vary by region and shop.
+                  </p>
+                </div>
+              </div>
+            </Card>
+          </>
         )}
       </div>
     </div>
