@@ -807,15 +807,25 @@ export async function registerRoutes(
                 role: "system",
                 content: `You are a conservative used vehicle valuation expert aligned with wholesale and private-party market values (similar to Edmunds Private Party, MMR, or KBB Fair Purchase Price — NOT dealer retail or MSRP). 
 
-Key rules:
+MILEAGE IS CRITICAL — apply aggressive mileage-based adjustments:
+- Average annual mileage is ~12,000 miles/year. For a ${vehicleAge}-year-old vehicle, average expected mileage is ~${(vehicleAge * 12000).toLocaleString()} miles.
+- This vehicle has ${mileageForValuation.toLocaleString()} miles (${mileageSource}).
+- MILEAGE PENALTY TIERS (deviation from average ${(vehicleAge * 12000).toLocaleString()} miles):
+  * 0-20% above average: deduct 5-10% from value
+  * 20-50% above average: deduct 15-25% from value
+  * 50-100% above average: deduct 30-45% from value
+  * Over 100% above average (double+ expected miles): deduct 50-70% from value — these vehicles have severely diminished value regardless of brand reputation
+  * Over 200,000 miles on ANY vehicle: maximum value is typically $3,000-$8,000 for most cars/trucks unless it's a rare/collectible vehicle
+- Below-average mileage adds 5-15% value depending on how far below average.
+- Even "reliable" brands (Toyota, Honda, etc.) lose massive value at extreme mileage. A reliable brand at 200k miles is worth more than an unreliable one, but BOTH are worth very little.
+
+Other depreciation rules:
 - Vehicles depreciate roughly 15-20% in year 1, then 10-15% per year for years 2-5, then 5-10% per year after that.
-- A ${vehicleAge}-year-old vehicle with ${mileageForValuation.toLocaleString()} miles (${mileageSource}) has significant depreciation from its original price.
-- Higher mileage vehicles depreciate more. Below-average mileage adds value; above-average deducts value.
 - The "low" value should reflect wholesale/trade-in value. The "high" value should reflect private-party sale value.
 - Do NOT inflate values. Err on the conservative side. Your estimates should be comparable to Edmunds, MMR, and KBB private-party values.
 - Factor in: vehicle age, actual mileage, market demand, reliability reputation, and segment pricing.
 
-Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation"}. No markdown.`,
+Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sentence explanation mentioning mileage impact"}. No markdown.`,
               },
               {
                 role: "user",
@@ -883,8 +893,8 @@ Respond ONLY with valid JSON: {"low": 15000, "high": 22000, "note": "Brief 1-sen
       }
 
       const searchArea = area || "newyork";
-      const searchQuery = `${year || ""} ${make} ${model}`.trim();
-      log(`Searching comparables: "${searchQuery}" in ${searchArea}`, "vin");
+      const searchQuery = `${make} ${model}`.trim();
+      log(`Searching comparables: "${searchQuery}" in ${searchArea} (broadened to all years)`, "vin");
 
       if (!process.env.APIFY_API_TOKEN) {
         res.status(400).json({ message: "APIFY_API_TOKEN is required for comparable searches" });

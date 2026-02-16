@@ -540,7 +540,7 @@ export default function AppraisalTool() {
                   <span className="text-sm font-medium">Local Market Comparisons</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Search Craigslist for similar {decoded?.year} {decoded?.make} {decoded?.model} listings in your area to see what competitors are asking.
+                  Search Craigslist for {decoded?.make} {decoded?.model} listings (all years) in your area to see what competitors are asking.
                 </p>
 
                 <div className="flex gap-2 items-end">
