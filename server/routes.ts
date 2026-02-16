@@ -687,12 +687,13 @@ export async function registerRoutes(
 
   app.post("/api/vin/decode", async (req, res) => {
     try {
-      const { vin, mileage } = req.body;
+      const { vin, mileage, conditionGrade } = req.body;
       if (!vin || typeof vin !== "string") {
         res.status(400).json({ message: "VIN is required" });
         return;
       }
       const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
+      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? conditionGrade : 3;
 
       const cleaned = vin.trim().toUpperCase();
       const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -781,6 +782,26 @@ export async function registerRoutes(
       let estimatedValueLow: number | null = null;
       let estimatedValueHigh: number | null = null;
       let valuationNote: string | null = null;
+      let wholesaleValue: number | null = null;
+      let retailValue: number | null = null;
+
+      const conditionLabels: Record<number, string> = {
+        1: "Rough — significant mechanical/cosmetic issues, may not pass inspection",
+        2: "Below Average — noticeable wear, minor mechanical issues, cosmetic damage",
+        3: "Average — normal wear for age/miles, runs and drives, no major issues",
+        4: "Clean — above average condition, well maintained, minimal wear",
+        5: "Outstanding — exceptional condition, like new, no visible wear",
+      };
+      const conditionLabel = conditionLabels[grade] || conditionLabels[3];
+
+      const conditionAdjustments: Record<number, string> = {
+        1: "Deduct 24-34% from baseline wholesale value. These vehicles often sell at auction for bottom-dollar.",
+        2: "Deduct 9-16% from baseline wholesale value.",
+        3: "Use baseline wholesale value (no condition adjustment).",
+        4: "Add 4-9% to baseline wholesale value.",
+        5: "Add 9-16% to baseline wholesale value.",
+      };
+      const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
 
       if (year && make && model && process.env.OPENAI_API_KEY) {
         try {
@@ -791,6 +812,9 @@ export async function registerRoutes(
           const vehicleAge = currentYear - parseInt(year);
           const mileageForValuation = actualMileage || vehicleAge * 12000;
           const mileageSource = actualMileage ? "actual odometer" : "estimated (~12k/year)";
+          const expectedMileage = vehicleAge * 12000;
+          const mileageDiff = mileageForValuation - expectedMileage;
+          const mileagePercent = expectedMileage > 0 ? Math.round((mileageDiff / expectedMileage) * 100) : 0;
 
           const vehicleDesc = [
             year, make, model,
@@ -805,47 +829,86 @@ export async function registerRoutes(
             messages: [
               {
                 role: "system",
-                content: `You are a conservative used vehicle valuation expert aligned with wholesale and private-party market values (similar to Edmunds Private Party, MMR, or KBB Fair Purchase Price — NOT dealer retail or MSRP). 
+                content: `You are a wholesale vehicle valuation algorithm modeled after Manheim MMR (Manheim Market Report) — the gold standard for wholesale auction pricing. You produce WHOLESALE AUCTION values, NOT retail or private-party values.
 
-MILEAGE IS CRITICAL — apply aggressive mileage-based adjustments:
-- Average annual mileage is ~12,000 miles/year. For a ${vehicleAge}-year-old vehicle, average expected mileage is ~${(vehicleAge * 12000).toLocaleString()} miles.
-- This vehicle has ${mileageForValuation.toLocaleString()} miles (${mileageSource}).
-- MILEAGE PENALTY TIERS (deviation from average ${(vehicleAge * 12000).toLocaleString()} miles):
-  * 1-19% above average: deduct 4-9% from value
-  * 19-49% above average: deduct 14-24% from value
-  * 49-99% above average: deduct 29-44% from value
-  * Over 99% above average (double+ expected miles): deduct 48-68% from value — these vehicles have severely diminished value regardless of brand reputation
-  * Over 200,000 miles on ANY vehicle: maximum value is typically $2,800-$7,500 for most cars/trucks unless it's a rare/collectible vehicle
-- Below-average mileage adds 4-14% value depending on how far below average.
-- Even "reliable" brands (Toyota, Honda, etc.) lose massive value at extreme mileage. A reliable brand at 200k miles is worth more than an unreliable one, but BOTH are worth very little.
+VEHICLE: ${vehicleDesc}
+AGE: ${vehicleAge} years old
+MILEAGE: ${mileageForValuation.toLocaleString()} miles (${mileageSource})
+EXPECTED MILEAGE: ~${expectedMileage.toLocaleString()} miles (12k/year avg)
+MILEAGE DEVIATION: ${mileagePercent >= 0 ? "+" : ""}${mileagePercent}% from average
+CONDITION GRADE: ${grade}/5 — ${conditionLabel}
 
-Other depreciation rules:
-- Vehicles depreciate roughly 16-21% in year 1, then 9-14% per year for years 2-5, then 4-9% per year after that.
-- The "low" value should reflect wholesale/trade-in value. The "high" value should reflect private-party sale value.
-- Do NOT inflate values. Err on the conservative side. Your estimates should be comparable to Edmunds, MMR, and KBB private-party values.
-- Factor in: vehicle age, actual mileage, market demand, reliability reputation, and segment pricing.
+=== WHOLESALE VALUATION METHODOLOGY (MMR-STYLE) ===
 
-IMPORTANT — output realistic, non-round dollar values. Real appraisals never land on perfectly round numbers. Use values like $14,750 or $8,325 or $22,475 — NOT $15,000 or $8,000 or $22,000. Every value you return must end in a non-zero digit (e.g. 50, 25, 75, etc.), never in 000.
+STEP 1 — BASE DEPRECIATION FROM MSRP:
+- Year 1: lose 22-28% of MSRP (avg 24%)
+- Year 2: lose additional 14-18% (cumulative ~38-42%)
+- Year 3: lose additional 11-14% (cumulative ~48-54%)
+- Year 4: lose additional 8-11% (cumulative ~56-63%)
+- Year 5: lose additional 7-9% (cumulative ~62-71%)
+- Years 6-10: lose 4-7% per year
+- Years 10+: lose 3-4% per year, floor at 8-12% of original MSRP
+- WHOLESALE values are typically 18-28% BELOW retail/private-party asking prices
 
-Respond ONLY with valid JSON: {"low": 14750, "high": 21475, "note": "Brief 1-sentence explanation mentioning mileage impact"}. No markdown.`,
+STEP 2 — MILEAGE ADJUSTMENT (per-mile depreciation):
+- Average depreciation: $0.11/mile for ICE, $0.27/mile for EV
+- Segment rates per 1,000 miles ABOVE expected:
+  * Compact/sedan: -$125 to -$175 per 1,000 excess miles
+  * Midsize sedan: -$150 to -$200 per 1,000 excess miles
+  * Full-size/luxury sedan: -$200 to -$325 per 1,000 excess miles
+  * Compact SUV: -$150 to -$225 per 1,000 excess miles
+  * Midsize/Full SUV: -$175 to -$275 per 1,000 excess miles
+  * Pickup truck: -$150 to -$250 per 1,000 excess miles
+  * Sports car: -$225 to -$375 per 1,000 excess miles
+- Below-average mileage: add 60-75% of the above rates per 1,000 miles below expected
+- HARD CAP: Any vehicle over 200,000 miles wholesale max is $2,400-$6,750
+
+STEP 3 — CONDITION GRADE ADJUSTMENT:
+${conditionAdj}
+
+STEP 4 — SEGMENT & MARKET FACTORS:
+- Pickup trucks and body-on-frame SUVs hold value 12-18% better than sedans
+- Luxury vehicles depreciate 28-42% faster than mainstream
+- Japanese brands (Toyota, Honda, Subaru) retain 6-12% more value
+- Korean brands retain 3-7% more than domestic
+- German luxury (BMW, Mercedes, Audi) depreciates fastest after year 3
+- EVs depreciate ~2.4x faster per mile than ICE
+- Diesel trucks command 8-14% premium over gas equivalents
+
+STEP 5 — OUTPUT THREE VALUES:
+1. "wholesale" = What this vehicle would sell for TODAY at a Manheim wholesale auction (the core MMR value)
+2. "retail" = Estimated dealer retail asking price (wholesale + 22-34% dealer markup + reconditioning)
+3. "privateParty" = What a private seller could realistically get (between wholesale and retail, typically wholesale + 11-18%)
+
+=== CRITICAL RULES ===
+- Your wholesale value should match what a dealer would actually pay at auction, NOT what they'd sell it for
+- If you know the original MSRP, start from there. If not, estimate MSRP for the vehicle.
+- NEVER output round numbers ending in 000 or 500. Use precise values like $14,275 or $8,825 or $22,350. Real auction prices are never round.
+- Be AGGRESSIVE with depreciation. Dealers complain when tools overvalue vehicles. It is MUCH better to be 8% too low than 4% too high.
+- The spread between wholesale and retail should be 22-34% (dealer gross margin + reconditioning)
+
+Respond ONLY with valid JSON (no markdown):
+{"wholesale": 12275, "retail": 16450, "privateParty": 14325, "note": "Brief explanation of key valuation factors"}`,
               },
               {
                 role: "user",
-                content: `Estimate the current market value for: ${vehicleDesc}. It has ${mileageForValuation.toLocaleString()} miles (${mileageSource}) and is in good condition.`,
+                content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5.`,
               },
             ],
-            temperature: 0.2,
-            max_tokens: 150,
+            temperature: 0.15,
+            max_tokens: 200,
           });
 
           const content = aiResponse.choices[0]?.message?.content?.trim();
           if (content) {
             const parsed = JSON.parse(content);
-            estimatedValueLow = parsed.low || null;
-            estimatedValueHigh = parsed.high || null;
+            wholesaleValue = parsed.wholesale || null;
+            retailValue = parsed.retail || null;
+            estimatedValueLow = parsed.wholesale || null;
+            estimatedValueHigh = parsed.privateParty || null;
             valuationNote = parsed.note || null;
           }
-          log(`AI valuation for ${vehicleDesc} (${mileageForValuation.toLocaleString()} mi): $${estimatedValueLow}-$${estimatedValueHigh}`, "vin");
+          log(`MMR-style valuation for ${vehicleDesc} (${mileageForValuation.toLocaleString()} mi, grade ${grade}): wholesale=$${wholesaleValue} retail=$${retailValue}`, "vin");
         } catch (aiErr: any) {
           log(`AI valuation failed: ${aiErr.message}`, "vin");
         }
@@ -872,7 +935,10 @@ Respond ONLY with valid JSON: {"low": 14750, "high": 21475, "note": "Brief 1-sen
         msrp: msrp ? `$${parseFloat(msrp).toLocaleString()}` : null,
         estimatedValueLow,
         estimatedValueHigh,
+        wholesaleValue,
+        retailValue,
         valuationNote,
+        conditionGrade: grade,
         mileageUsed: actualMileage || (year ? (new Date().getFullYear() - parseInt(year)) * 12000 : null),
         mileageIsActual: !!actualMileage,
       });

@@ -31,7 +31,10 @@ interface VinDecodeResult {
   msrp: string | null;
   estimatedValueLow: number | null;
   estimatedValueHigh: number | null;
+  wholesaleValue: number | null;
+  retailValue: number | null;
   valuationNote: string | null;
+  conditionGrade: number;
   mileageUsed: number | null;
   mileageIsActual: boolean;
 }
@@ -156,6 +159,7 @@ export default function AppraisalTool() {
   const { toast } = useToast();
   const [vinInput, setVinInput] = useState("");
   const [mileageInput, setMileageInput] = useState("");
+  const [conditionGrade, setConditionGrade] = useState("3");
   const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
@@ -163,8 +167,8 @@ export default function AppraisalTool() {
   const [comparables, setComparables] = useState<ComparableResult[]>([]);
 
   const decodeMutation = useMutation({
-    mutationFn: async ({ vin, mileage }: { vin: string; mileage?: number }) => {
-      const body: any = { vin };
+    mutationFn: async ({ vin, mileage, conditionGrade: cg }: { vin: string; mileage?: number; conditionGrade: number }) => {
+      const body: any = { vin, conditionGrade: cg };
       if (mileage) body.mileage = mileage;
       const res = await apiRequest("POST", "/api/vin/decode", body);
       return res.json() as Promise<VinDecodeResult>;
@@ -227,7 +231,7 @@ export default function AppraisalTool() {
       return;
     }
     const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
-    decodeMutation.mutate({ vin: cleaned, mileage: mileage && mileage > 0 ? mileage : undefined });
+    decodeMutation.mutate({ vin: cleaned, mileage: mileage && mileage > 0 ? mileage : undefined, conditionGrade: parseInt(conditionGrade) || 3 });
   };
 
   const handleSearchComps = () => {
@@ -262,7 +266,7 @@ export default function AppraisalTool() {
 
   const multiplier = getVehicleMultiplier(decoded?.vehicleType || null, decoded?.bodyStyle || null);
 
-  const { totalDeductions, adjustedLow, adjustedHigh, deductionDetails } = useMemo(() => {
+  const { totalDeductions, adjustedLow, adjustedHigh, adjustedRetail, deductionDetails } = useMemo(() => {
     let total = 0;
     const details: { label: string; cost: number }[] = [];
     const checkedArray = Array.from(checkedItems);
@@ -274,9 +278,13 @@ export default function AppraisalTool() {
         details.push({ label: item.label, cost: adjusted });
       }
     });
-    const low = decoded?.estimatedValueLow ? Math.max(0, decoded.estimatedValueLow - total) : null;
-    const high = decoded?.estimatedValueHigh ? Math.max(0, decoded.estimatedValueHigh - total) : null;
-    return { totalDeductions: total, adjustedLow: low, adjustedHigh: high, deductionDetails: details };
+    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = decoded?.estimatedValueHigh;
+    const rtVal = decoded?.retailValue;
+    const low = wsVal ? Math.max(0, wsVal - total) : null;
+    const high = ppVal ? Math.max(0, ppVal - total) : null;
+    const adjustedRetail = rtVal ? Math.max(0, rtVal - total) : null;
+    return { totalDeductions: total, adjustedLow: low, adjustedHigh: high, adjustedRetail, deductionDetails: details };
   }, [checkedItems, decoded, multiplier]);
 
   const compPrices = useMemo(() => {
@@ -372,8 +380,8 @@ export default function AppraisalTool() {
                   <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
                 </Button>
               </div>
-              <div className="flex items-end gap-4">
-                <div className="flex-1 space-y-1.5">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     Odometer (optional)
                   </label>
@@ -389,10 +397,34 @@ export default function AppraisalTool() {
                       disabled={decodeMutation.isPending}
                     />
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Actual odometer reading. If blank, estimates ~12k/yr.
+                  </p>
                 </div>
-                <p className="text-xs text-muted-foreground pb-2 flex-1">
-                  Enter actual mileage for a more accurate valuation. If left blank, we estimate ~12,000 miles per year.
-                </p>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Condition Grade
+                  </label>
+                  <Select
+                    value={conditionGrade}
+                    onValueChange={setConditionGrade}
+                    disabled={decodeMutation.isPending}
+                  >
+                    <SelectTrigger data-testid="select-condition-grade">
+                      <SelectValue placeholder="Select grade" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 — Rough</SelectItem>
+                      <SelectItem value="2">2 — Below Average</SelectItem>
+                      <SelectItem value="3">3 — Average</SelectItem>
+                      <SelectItem value="4">4 — Clean</SelectItem>
+                      <SelectItem value="5">5 — Outstanding</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    MMR-style 1-5 scale. Affects wholesale value.
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -464,33 +496,52 @@ export default function AppraisalTool() {
 
               <div className="flex items-center gap-2 pb-1 border-b">
                 <DollarSign className="w-4 h-4 text-green-500" />
-                <span className="text-sm font-medium">Estimated Market Value</span>
+                <span className="text-sm font-medium">MMR-Style Valuation</span>
               </div>
               {hasValuation ? (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Low Estimate
+                        Wholesale (Auction)
                       </label>
                       <div
-                        data-testid="text-value-low"
-                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
+                        data-testid="text-value-wholesale"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-amber-500"
                       >
-                        ${decoded!.estimatedValueLow!.toLocaleString()}
+                        ${(decoded!.wholesaleValue || decoded!.estimatedValueLow!).toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        High Estimate
+                        Private Party
                       </label>
                       <div
-                        data-testid="text-value-high"
+                        data-testid="text-value-private"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
                       >
                         ${decoded!.estimatedValueHigh!.toLocaleString()}
                       </div>
                     </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Dealer Retail
+                      </label>
+                      <div
+                        data-testid="text-value-retail"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-blue-500"
+                      >
+                        ${(decoded!.retailValue || Math.round(decoded!.estimatedValueHigh! * 1.22)).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span data-testid="text-condition-grade-display" className="flex items-center gap-1">
+                      Grade: <span className="font-medium text-foreground">{decoded!.conditionGrade}/5</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      Miles: <span className="font-medium text-foreground">{decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "(actual)" : "(est.)"}</span>
+                    </span>
                   </div>
                   {decoded!.valuationNote && (
                     <p data-testid="text-valuation-note" className="text-xs text-muted-foreground italic">
@@ -498,14 +549,14 @@ export default function AppraisalTool() {
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Based on {decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "actual" : "estimated"} miles, good condition. Low = wholesale/trade-in, High = private-party sale.
+                    Wholesale = auction/trade-in value. Private Party = owner-to-buyer sale. Dealer Retail = lot price with markup + reconditioning.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-3 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Low Estimate
+                      Wholesale (Auction)
                     </label>
                     <Input
                       value=""
@@ -516,7 +567,18 @@ export default function AppraisalTool() {
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      High Estimate
+                      Private Party
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Dealer Retail
                     </label>
                     <Input
                       value=""
@@ -733,27 +795,38 @@ export default function AppraisalTool() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Adjusted Low
+                        Adj. Wholesale
                       </label>
                       <div
-                        data-testid="text-adjusted-low"
-                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
+                        data-testid="text-adjusted-wholesale"
+                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-amber-500 bg-muted/50"}`}
                       >
                         ${(adjustedLow ?? 0).toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Adjusted High
+                        Adj. Private Party
                       </label>
                       <div
-                        data-testid="text-adjusted-high"
+                        data-testid="text-adjusted-private"
                         className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
                       >
                         ${(adjustedHigh ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Adj. Retail
+                      </label>
+                      <div
+                        data-testid="text-adjusted-retail"
+                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-blue-500 bg-muted/50"}`}
+                      >
+                        ${(adjustedRetail ?? 0).toLocaleString()}
                       </div>
                     </div>
                   </div>
