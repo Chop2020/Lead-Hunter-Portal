@@ -10,6 +10,95 @@ import { analyzeLeadsBatched } from "./ai-analysis";
 
 const connectedClients = new Set<WebSocket>();
 
+async function fetchNhtsaHistory(year: string, make: string, model: string) {
+  let recalls: any[] = [];
+  let complaints: any[] = [];
+  let safetyRating: any = null;
+
+  const nhtsaFetches = [];
+
+  nhtsaFetches.push(
+    fetch(`https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${year}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d?.results) {
+          recalls = d.results.map((r: any) => ({
+            nhtsaCampaignNumber: r.NHTSACampaignNumber || null,
+            component: r.Component || null,
+            summary: r.Summary || null,
+            consequence: r.Consequence || null,
+            remedy: r.Remedy || null,
+            reportDate: r.ReportReceivedDate || null,
+            manufacturer: r.Manufacturer || null,
+          }));
+        }
+      })
+      .catch(() => {})
+  );
+
+  nhtsaFetches.push(
+    fetch(`https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${year}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d?.results) {
+          complaints = d.results.map((c: any) => ({
+            component: c.components || c.Component || c.component || null,
+            summary: c.summary || c.Summary || null,
+            crash: c.crash === "Y" || c.crash === true,
+            fire: c.fire === "Y" || c.fire === true,
+            injuries: parseInt(c.numberOfInjuries || c.injuries) || 0,
+            dateOfComplaint: c.dateOfComplaint || c.dateComplaintFiled || null,
+            odiNumber: c.odiNumber || null,
+          }));
+        }
+      })
+      .catch(() => {})
+  );
+
+  nhtsaFetches.push(
+    fetch(`https://api.nhtsa.gov/SafetyRatings/modelyear/${year}/make/${encodeURIComponent(make)}/model/${encodeURIComponent(model)}?format=json`)
+      .then(r => r.ok ? r.json() : null)
+      .then(async (d) => {
+        if (d?.Results && d.Results.length > 0) {
+          const vehicleId = d.Results[0].VehicleId;
+          if (vehicleId) {
+            const detailRes = await fetch(`https://api.nhtsa.gov/SafetyRatings/VehicleId/${vehicleId}?format=json`);
+            if (detailRes.ok) {
+              const detail = await detailRes.json();
+              if (detail?.Results && detail.Results.length > 0) {
+                const r = detail.Results[0];
+                safetyRating = {
+                  overallRating: r.OverallRating || null,
+                  frontCrash: r.OverallFrontCrashRating || null,
+                  sideCrash: r.OverallSideCrashRating || null,
+                  rollover: r.RolloverRating || null,
+                };
+              }
+            }
+          }
+        }
+      })
+      .catch(() => {})
+  );
+
+  await Promise.all(nhtsaFetches);
+
+  const crashComplaints = complaints.filter((c: any) => c.crash);
+  const fireComplaints = complaints.filter((c: any) => c.fire);
+  const totalInjuries = complaints.reduce((sum: number, c: any) => sum + (c.injuries || 0), 0);
+
+  return {
+    recalls,
+    recallCount: recalls.length,
+    complaints,
+    complaintCount: complaints.length,
+    crashComplaints: crashComplaints.length,
+    fireComplaints: fireComplaints.length,
+    totalInjuries,
+    safetyRating,
+  };
+}
+
 function broadcastToClients(data: unknown) {
   const message = JSON.stringify(data);
   connectedClients.forEach((client) => {
@@ -787,6 +876,12 @@ export async function registerRoutes(
 
       log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}`, "vin");
 
+      let nhtsaHistory: any = null;
+      if (year && make && model) {
+        nhtsaHistory = await fetchNhtsaHistory(year, make, model);
+        log(`NHTSA history for ${year} ${make} ${model}: ${nhtsaHistory.recallCount} recalls, ${nhtsaHistory.complaintCount} complaints`, "vin");
+      }
+
       let estimatedValueLow: number | null = null;
       let estimatedValueHigh: number | null = null;
       let valuationNote: string | null = null;
@@ -962,6 +1057,7 @@ Respond ONLY with valid JSON (no markdown):
         conditionGrade: grade,
         mileageUsed: actualMileage || (year ? (new Date().getFullYear() - parseInt(year)) * 12000 : null),
         mileageIsActual: !!actualMileage,
+        nhtsaHistory,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");
@@ -1004,6 +1100,8 @@ Respond ONLY with valid JSON (no markdown):
       }
 
       log(`Looking up vehicle: ${yearStr} ${makeStr} ${modelStr}${trimStr ? ` ${trimStr}` : ""}`, "vin");
+
+      const nhtsaHistoryPromise = fetchNhtsaHistory(yearStr, makeStr, modelStr);
 
       let nhtsaVehicleType: string | null = null;
       try {
@@ -1165,6 +1263,7 @@ Respond ONLY with valid JSON (no markdown):
             const currentYr = new Date().getFullYear();
             const vAge = currentYr - parseInt(yearStr);
             const mileUsed = actualMileage || vAge * 12000;
+            const nhtsaHistory = await nhtsaHistoryPromise;
 
             res.json({
               success: true,
@@ -1193,6 +1292,7 @@ Respond ONLY with valid JSON (no markdown):
               conditionGrade: grade,
               mileageUsed: mileUsed,
               mileageIsActual: !!actualMileage,
+              nhtsaHistory,
             });
             return;
           }
@@ -1201,6 +1301,7 @@ Respond ONLY with valid JSON (no markdown):
         }
       }
 
+      const nhtsaHistory = await nhtsaHistoryPromise;
       res.json({
         success: true,
         vin: "",
@@ -1228,6 +1329,7 @@ Respond ONLY with valid JSON (no markdown):
         conditionGrade: grade,
         mileageUsed: actualMileage || (parseInt(yearStr) ? (new Date().getFullYear() - parseInt(yearStr)) * 12000 : null),
         mileageIsActual: !!actualMileage,
+        nhtsaHistory,
       });
     } catch (error: any) {
       log(`Vehicle lookup error: ${error.message}`, "vin");

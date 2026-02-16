@@ -11,6 +11,44 @@ import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X } from "lucide-react";
 import { Link } from "wouter";
 
+interface NhtsaRecall {
+  nhtsaCampaignNumber: string | null;
+  component: string | null;
+  summary: string | null;
+  consequence: string | null;
+  remedy: string | null;
+  reportDate: string | null;
+  manufacturer: string | null;
+}
+
+interface NhtsaComplaint {
+  component: string | null;
+  summary: string | null;
+  crash: boolean;
+  fire: boolean;
+  injuries: number;
+  dateOfComplaint: string | null;
+  odiNumber: string | null;
+}
+
+interface NhtsaSafetyRating {
+  overallRating: string | null;
+  frontCrash: string | null;
+  sideCrash: string | null;
+  rollover: string | null;
+}
+
+interface NhtsaHistory {
+  recalls: NhtsaRecall[];
+  recallCount: number;
+  complaints: NhtsaComplaint[];
+  complaintCount: number;
+  crashComplaints: number;
+  fireComplaints: number;
+  totalInjuries: number;
+  safetyRating: NhtsaSafetyRating | null;
+}
+
 interface VinDecodeResult {
   success: boolean;
   vin: string;
@@ -38,6 +76,7 @@ interface VinDecodeResult {
   conditionGrade: number;
   mileageUsed: number | null;
   mileageIsActual: boolean;
+  nhtsaHistory?: NhtsaHistory;
 }
 
 interface ComparableResult {
@@ -1054,6 +1093,150 @@ export default function AppraisalTool() {
                 )}
               </div>
             </Card>
+
+            {decoded?.nhtsaHistory && (
+              <Card className="overflow-visible">
+                <div className="p-4 sm:p-6 space-y-5">
+                  <div className="flex items-center gap-2 pb-1 border-b">
+                    <ShieldAlert className="w-4 h-4 text-blue-500" />
+                    <span className="text-sm font-medium">NHTSA Vehicle History</span>
+                    <span className="text-xs text-muted-foreground ml-auto">Government Records</span>
+                  </div>
+
+                  {decoded.nhtsaHistory.safetyRating && (
+                    <div className="space-y-2">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Safety Ratings (NCAP)
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {[
+                          { label: "Overall", val: decoded.nhtsaHistory.safetyRating.overallRating },
+                          { label: "Front Crash", val: decoded.nhtsaHistory.safetyRating.frontCrash },
+                          { label: "Side Crash", val: decoded.nhtsaHistory.safetyRating.sideCrash },
+                          { label: "Rollover", val: decoded.nhtsaHistory.safetyRating.rollover },
+                        ].map((r) => (
+                          <div key={r.label} className="text-center rounded-md border px-2 py-2 space-y-1">
+                            <div className="text-xs text-muted-foreground">{r.label}</div>
+                            <div className="text-lg font-semibold" data-testid={`text-safety-${r.label.toLowerCase().replace(/\s/g, "-")}`}>
+                              {r.val && r.val !== "Not Rated" ? `${r.val}/5` : "N/A"}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">Recalls</div>
+                      <div className="text-xl font-semibold" data-testid="text-recall-count">
+                        {decoded.nhtsaHistory.recallCount}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.recallCount === 0 ? "No open recalls" : `${decoded.nhtsaHistory.recallCount} recall${decoded.nhtsaHistory.recallCount !== 1 ? "s" : ""} issued`}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">NHTSA Complaints</div>
+                      <div className="text-xl font-semibold" data-testid="text-complaint-count">
+                        {decoded.nhtsaHistory.complaintCount}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.crashComplaints > 0 && (
+                          <span className="text-red-500">{decoded.nhtsaHistory.crashComplaints} crash-related </span>
+                        )}
+                        {decoded.nhtsaHistory.fireComplaints > 0 && (
+                          <span className="text-orange-500">{decoded.nhtsaHistory.fireComplaints} fire-related </span>
+                        )}
+                        {decoded.nhtsaHistory.crashComplaints === 0 && decoded.nhtsaHistory.fireComplaints === 0 && (
+                          decoded.nhtsaHistory.complaintCount === 0 ? "No complaints filed" : "No crash/fire reports"
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">Injuries Reported</div>
+                      <div className={`text-xl font-semibold ${decoded.nhtsaHistory.totalInjuries > 0 ? "text-red-500" : ""}`} data-testid="text-injury-count">
+                        {decoded.nhtsaHistory.totalInjuries}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.totalInjuries === 0 ? "No injuries reported" : "From filed complaints"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {decoded.nhtsaHistory.recalls.length > 0 && (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setExpandedCategories(prev => {
+                          const next = new Set(prev);
+                          if (next.has("__recalls")) next.delete("__recalls"); else next.add("__recalls");
+                          return next;
+                        })}
+                        className="flex items-center gap-2 w-full text-left text-xs font-medium text-muted-foreground uppercase tracking-wider"
+                        data-testid="button-toggle-recalls"
+                      >
+                        {expandedCategories.has("__recalls") ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        View Recalls ({decoded.nhtsaHistory.recalls.length})
+                      </button>
+                      {expandedCategories.has("__recalls") && (
+                        <div className="space-y-2 max-h-60 overflow-y-auto">
+                          {decoded.nhtsaHistory.recalls.map((r, i) => (
+                            <div key={i} className="rounded-md border p-3 space-y-1 text-xs">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-medium">{r.component}</span>
+                                {r.nhtsaCampaignNumber && <span className="text-muted-foreground">#{r.nhtsaCampaignNumber}</span>}
+                              </div>
+                              {r.summary && <p className="text-muted-foreground leading-relaxed">{r.summary}</p>}
+                              {r.remedy && <p className="text-green-600 dark:text-green-400">Remedy: {r.remedy}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {decoded.nhtsaHistory.complaints.length > 0 && (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setExpandedCategories(prev => {
+                          const next = new Set(prev);
+                          if (next.has("__complaints")) next.delete("__complaints"); else next.add("__complaints");
+                          return next;
+                        })}
+                        className="flex items-center gap-2 w-full text-left text-xs font-medium text-muted-foreground uppercase tracking-wider"
+                        data-testid="button-toggle-complaints"
+                      >
+                        {expandedCategories.has("__complaints") ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        View Complaints ({decoded.nhtsaHistory.complaints.length})
+                      </button>
+                      {expandedCategories.has("__complaints") && (
+                        <div className="space-y-2 max-h-60 overflow-y-auto">
+                          {decoded.nhtsaHistory.complaints.slice(0, 20).map((c, i) => (
+                            <div key={i} className="rounded-md border p-3 space-y-1 text-xs">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-medium">{c.component}</span>
+                                {c.crash && <span className="text-red-500 font-medium">CRASH</span>}
+                                {c.fire && <span className="text-orange-500 font-medium">FIRE</span>}
+                              </div>
+                              {c.summary && <p className="text-muted-foreground leading-relaxed line-clamp-3">{c.summary}</p>}
+                            </div>
+                          ))}
+                          {decoded.nhtsaHistory.complaints.length > 20 && (
+                            <p className="text-xs text-muted-foreground text-center py-1">
+                              Showing 20 of {decoded.nhtsaHistory.complaints.length} complaints
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <p className="text-xs text-muted-foreground">
+                    Data sourced from NHTSA (National Highway Traffic Safety Administration). Recalls and complaints are for the vehicle's make/model/year, not VIN-specific.
+                  </p>
+                </div>
+              </Card>
+            )}
 
             <Card className="overflow-visible">
               <div className="p-4 sm:p-6 space-y-5">
