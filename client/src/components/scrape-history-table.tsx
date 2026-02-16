@@ -65,7 +65,7 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrape
         return (
           <div
             key={scrape.id}
-            className={`group/row flex items-center gap-4 px-4 py-3 ${
+            className={`group/row flex items-center gap-2 sm:gap-4 px-3 sm:px-4 py-2 sm:py-3 ${
               isClickable ? "cursor-pointer hover-elevate" : ""
             } ${isSelected ? "bg-primary/5 border-l-2 border-l-primary" : ""}`}
             onClick={() => isClickable && onScrapeClick?.(scrape)}
@@ -108,7 +108,7 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrape
                     e.stopPropagation();
                     onScrapeDelete?.(scrape.id);
                   }}
-                  className="opacity-0 group-hover/row:opacity-100 transition-opacity"
+                  className="opacity-100 sm:opacity-0 sm:group-hover/row:opacity-100 transition-opacity"
                 >
                   <X className="w-3.5 h-3.5" />
                 </Button>

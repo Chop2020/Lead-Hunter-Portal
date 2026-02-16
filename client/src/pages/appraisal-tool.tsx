@@ -468,7 +468,7 @@ export default function AppraisalTool() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+      <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
         <div className="flex items-center gap-4">
           <Link href="/">
             <Button size="icon" variant="ghost" data-testid="button-back-home">
@@ -476,7 +476,7 @@ export default function AppraisalTool() {
             </Button>
           </Link>
           <div className="space-y-1">
-            <h1 data-testid="text-appraisal-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+            <h1 data-testid="text-appraisal-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
               <Car className="w-6 h-6 text-primary" />
               Appraisal Tool
             </h1>
@@ -487,7 +487,7 @@ export default function AppraisalTool() {
         </div>
 
         <Card className="overflow-visible">
-          <div className="p-6 space-y-6">
+          <div className="p-4 sm:p-6 space-y-6">
             <Tabs value={searchTab} onValueChange={setSearchTab}>
               <TabsList className="w-full" data-testid="tabs-search-mode">
                 <TabsTrigger value="vin" className="flex-1 gap-1.5" data-testid="tab-vin-search">
@@ -534,7 +534,7 @@ export default function AppraisalTool() {
               </TabsContent>
 
               <TabsContent value="mmy" className="mt-4 space-y-3">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Year
@@ -618,7 +618,7 @@ export default function AppraisalTool() {
               </TabsContent>
             </Tabs>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                   Odometer (optional)
@@ -674,7 +674,7 @@ export default function AppraisalTool() {
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                 {primaryFields.map((field) => (
                   <div key={field.label} className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -694,7 +694,7 @@ export default function AppraisalTool() {
               <div className="flex items-center gap-2 pb-1 border-b">
                 <span className="text-sm font-medium">Powertrain</span>
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                 {engineFields.map((field) => (
                   <div key={field.label} className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -714,7 +714,7 @@ export default function AppraisalTool() {
               <div className="flex items-center gap-2 pb-1 border-b">
                 <span className="text-sm font-medium">Additional Details</span>
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                 {additionalFields.map((field) => (
                   <div key={field.label} className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -737,7 +737,7 @@ export default function AppraisalTool() {
               </div>
               {hasValuation ? (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                         Wholesale (Auction)
@@ -790,7 +790,7 @@ export default function AppraisalTool() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Wholesale (Auction)
@@ -833,7 +833,7 @@ export default function AppraisalTool() {
         {hasValuation && (
           <>
             <Card className="overflow-visible">
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5">
                 <div className="flex items-center gap-2 pb-1 border-b">
                   <BarChart3 className="w-4 h-4 text-blue-500" />
                   <span className="text-sm font-medium">Local Market Comparisons</span>
@@ -886,7 +886,7 @@ export default function AppraisalTool() {
                 {comparables.length > 0 && (
                   <div className="space-y-3">
                     {compPrices && (
-                      <div className="grid grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         <div className="space-y-1">
                           <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
                           <div data-testid="text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
@@ -943,7 +943,7 @@ export default function AppraisalTool() {
             </Card>
 
             <Card className="overflow-visible">
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5">
                 <div className="flex items-center gap-2 pb-1 border-b">
                   <ShieldAlert className="w-4 h-4 text-red-500" />
                   <span className="text-sm font-medium">Vehicle History Report</span>
@@ -952,7 +952,7 @@ export default function AppraisalTool() {
                   Enter details from the vehicle's AutoCheck, Carfax, or other history report. Each factor applies a percentage-based deduction to all valuation tiers.
                 </p>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
                       <Users className="w-3 h-3" />
@@ -1070,7 +1070,7 @@ export default function AppraisalTool() {
                         -{historyDeductions.totalPct}%
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Wholesale</label>
                         <div data-testid="text-history-deduct-wholesale" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
@@ -1099,7 +1099,7 @@ export default function AppraisalTool() {
             </Card>
 
             <Card className="overflow-visible">
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5">
                 <div className="flex items-center gap-2 pb-1 border-b">
                   <Wrench className="w-4 h-4 text-orange-500" />
                   <span className="text-sm font-medium">Condition Adjustments</span>
@@ -1198,7 +1198,7 @@ export default function AppraisalTool() {
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Final Adjusted Values (repairs {historyDeductions.totalPct > 0 ? "+ history" : ""})
                     </label>
-                    <div className="grid grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1.5">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                           Wholesale

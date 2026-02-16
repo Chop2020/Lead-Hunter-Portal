@@ -91,7 +91,7 @@ export default function Settings() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+      <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
         <div className="flex items-center gap-4">
           <Link href="/">
             <Button size="icon" variant="ghost" data-testid="button-back-home">
@@ -99,7 +99,7 @@ export default function Settings() {
             </Button>
           </Link>
           <div className="space-y-1">
-            <h1 data-testid="text-settings-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+            <h1 data-testid="text-settings-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
               <SettingsIcon className="w-6 h-6 text-primary" />
               Settings
             </h1>
@@ -110,7 +110,7 @@ export default function Settings() {
         </div>
 
         <Card className="overflow-visible">
-          <div className="p-6 space-y-5">
+          <div className="p-4 sm:p-6 space-y-5">
             <div className="space-y-1">
               <h2 className="text-base font-medium">n8n Webhook URL</h2>
               <p className="text-sm text-muted-foreground">

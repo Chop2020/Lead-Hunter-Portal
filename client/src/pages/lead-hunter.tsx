@@ -170,10 +170,10 @@ export default function LeadHunter() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        <div className="flex items-start justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
+        <div className="flex items-start justify-between gap-2 sm:gap-4 flex-wrap">
           <div className="space-y-1">
-            <h1 data-testid="text-page-title" className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+            <h1 data-testid="text-page-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
               <Crosshair className="w-6 h-6 text-primary" />
               Lead Hunter
             </h1>
@@ -198,7 +198,7 @@ export default function LeadHunter() {
         <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
           <div className="lg:col-span-1 space-y-6">
             <Card className="overflow-visible">
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5">
                 <div className="py-4">
                   <RadarAnimation active={isHunting} cityName={targetArea || undefined} />
                 </div>
@@ -281,17 +281,17 @@ export default function LeadHunter() {
           </div>
 
           <div className={showLeadsPanel ? "lg:col-span-1 space-y-6" : "lg:col-span-2 space-y-6"}>
-            <Card className="h-[300px] flex flex-col">
+            <Card className="h-[250px] sm:h-[300px] flex flex-col">
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
-            <div className="h-[280px]">
+            <div className="h-[230px] sm:h-[280px]">
               <AuditFeed />
             </div>
           </div>
 
           {showLeadsPanel && (
             <div className="lg:col-span-2">
-              <div className="h-[600px]">
+              <div className="h-[400px] sm:h-[600px]">
                 <LeadsPanel
                   scrapeId={selectedScrapeId}
                   targetArea={selectedScrapeArea}
