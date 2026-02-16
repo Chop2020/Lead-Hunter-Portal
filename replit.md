@@ -89,8 +89,9 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 
 ## VIN Decoder (Appraisal Tool)
 
-- **Route**: `/appraisal` — Appraisal Tool page with VIN decoder, AI valuation, condition adjustments, and local market comparisons
+- **Route**: `/appraisal` — Appraisal Tool page with tabbed search (VIN Search / Make-Model-Year Search), AI valuation, condition adjustments, and local market comparisons
 - **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), decodes via NHTSA API (with optional n8n fallback), returns 15+ vehicle fields + AI-estimated market value range. Accepts optional `mileage`, `conditionGrade` (1-5), and `vehicleHistory` object (owners, accidents, titleStatus, frameDamage, airbagDeploy, floodDamage).
+- **API**: `POST /api/vehicle/lookup` — Make/Model/Year search: validates year range, cross-references NHTSA `GetModelsForMakeYear` for vehicle type, then uses OpenAI GPT-4o-mini for MMR-style valuation + vehicle detail inference. Returns same `VinDecodeResult` shape as VIN decode. Accepts same optional `mileage`, `conditionGrade`, `vehicleHistory` params.
 - **API**: `POST /api/comparables/search` — Uses Apify cheerio-scraper to search Craigslist for similar vehicles by make/model/year in a selected metro area. Returns up to 15 listings with titles, prices, locations, and URLs.
 - **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; optional n8n endpoint that decodes VINs (falls back to NHTSA direct)
 - **Flow**: User enters VIN + optional mileage → decode → auto-fill 15+ fields + MSRP + AI value range → search local comparables → check condition items → see adjusted resale value

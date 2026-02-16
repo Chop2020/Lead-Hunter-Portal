@@ -973,6 +973,268 @@ Respond ONLY with valid JSON (no markdown):
     }
   });
 
+  app.post("/api/vehicle/lookup", async (req, res) => {
+    try {
+      const { year, make, model, trim: trimInput, mileage, conditionGrade, vehicleHistory } = req.body;
+      if (!make || !model || !year) {
+        res.status(400).json({ message: "Year, make, and model are required" });
+        return;
+      }
+
+      const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
+      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? conditionGrade : 3;
+
+      const history = vehicleHistory && typeof vehicleHistory === "object" ? vehicleHistory : null;
+      const histOwners = history?.owners && typeof history.owners === "number" ? history.owners : 1;
+      const histAccidents = history?.accidents && typeof history.accidents === "number" ? history.accidents : 0;
+      const histTitleStatus = history?.titleStatus && typeof history.titleStatus === "string" ? history.titleStatus : "clean";
+      const histFrameDamage = !!history?.frameDamage;
+      const histAirbagDeploy = !!history?.airbagDeploy;
+      const histFloodDamage = !!history?.floodDamage;
+
+      const yearStr = String(year).trim();
+      const makeStr = String(make).trim();
+      const modelStr = String(model).trim();
+      const trimStr = trimInput ? String(trimInput).trim() : null;
+
+      const yearNum = parseInt(yearStr);
+      if (isNaN(yearNum) || yearNum < 1900 || yearNum > new Date().getFullYear() + 2) {
+        res.status(400).json({ message: "Please enter a valid model year (e.g. 2019)" });
+        return;
+      }
+
+      log(`Looking up vehicle: ${yearStr} ${makeStr} ${modelStr}${trimStr ? ` ${trimStr}` : ""}`, "vin");
+
+      let nhtsaVehicleType: string | null = null;
+      try {
+        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/${encodeURIComponent(makeStr)}/modelyear/${yearStr}?format=json`;
+        const nhtsaRes = await fetch(nhtsaUrl);
+        if (nhtsaRes.ok) {
+          const nhtsaData = await nhtsaRes.json();
+          if (nhtsaData.Results && Array.isArray(nhtsaData.Results)) {
+            const match = nhtsaData.Results.find((r: any) =>
+              r.Model_Name && r.Model_Name.toLowerCase() === modelStr.toLowerCase()
+            );
+            if (match) {
+              nhtsaVehicleType = match.VehicleTypeName || null;
+            }
+          }
+        }
+      } catch (nhtsaErr: any) {
+        log(`NHTSA make/model validation failed: ${nhtsaErr.message}`, "vin");
+      }
+
+      let estimatedValueLow: number | null = null;
+      let estimatedValueHigh: number | null = null;
+      let valuationNote: string | null = null;
+      let wholesaleValue: number | null = null;
+      let retailValue: number | null = null;
+
+      const conditionLabels: Record<number, string> = {
+        1: "Rough — significant mechanical/cosmetic issues, may not pass inspection",
+        2: "Below Average — noticeable wear, minor mechanical issues, cosmetic damage",
+        3: "Average — normal wear for age/miles, runs and drives, no major issues",
+        4: "Clean — above average condition, well maintained, minimal wear",
+        5: "Outstanding — exceptional condition, like new, no visible wear",
+      };
+      const conditionLabel = conditionLabels[grade] || conditionLabels[3];
+
+      const conditionAdjustments: Record<number, string> = {
+        1: "Deduct 24-34% from baseline wholesale value. These vehicles often sell at auction for bottom-dollar.",
+        2: "Deduct 9-16% from baseline wholesale value.",
+        3: "Use baseline wholesale value (no condition adjustment).",
+        4: "Add 4-9% to baseline wholesale value.",
+        5: "Add 9-16% to baseline wholesale value.",
+      };
+      const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
+
+      if (process.env.OPENAI_API_KEY) {
+        try {
+          const OpenAI = (await import("openai")).default;
+          const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+          const currentYear = new Date().getFullYear();
+          const vehicleAge = currentYear - parseInt(yearStr);
+          const mileageForValuation = actualMileage || vehicleAge * 12000;
+          const mileageSource = actualMileage ? "actual odometer" : "estimated (~12k/year)";
+          const expectedMileage = vehicleAge * 12000;
+          const mileageDiff = mileageForValuation - expectedMileage;
+          const mileagePercent = expectedMileage > 0 ? Math.round((mileageDiff / expectedMileage) * 100) : 0;
+
+          const vehicleDesc = [yearStr, makeStr, modelStr, trimStr ? `(${trimStr})` : ""].filter(Boolean).join(" ");
+
+          const aiResponse = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+              {
+                role: "system",
+                content: `You are a wholesale vehicle valuation algorithm modeled after Manheim MMR (Manheim Market Report) — the gold standard for wholesale auction pricing. You produce WHOLESALE AUCTION values, NOT retail or private-party values.
+
+VEHICLE: ${vehicleDesc}
+AGE: ${vehicleAge} years old
+MILEAGE: ${mileageForValuation.toLocaleString()} miles (${mileageSource})
+EXPECTED MILEAGE: ~${expectedMileage.toLocaleString()} miles (12k/year avg)
+MILEAGE DEVIATION: ${mileagePercent >= 0 ? "+" : ""}${mileagePercent}% from average
+CONDITION GRADE: ${grade}/5 — ${conditionLabel}
+
+VEHICLE HISTORY:
+- Previous owners: ${histOwners}
+- Accidents reported: ${histAccidents}
+- Title status: ${histTitleStatus}${histFrameDamage ? "\n- FRAME / STRUCTURAL DAMAGE REPORTED" : ""}${histAirbagDeploy ? "\n- AIRBAG(S) DEPLOYED" : ""}${histFloodDamage ? "\n- FLOOD DAMAGE REPORTED" : ""}
+
+=== WHOLESALE VALUATION METHODOLOGY (MMR-STYLE) ===
+
+STEP 1 — BASE DEPRECIATION FROM MSRP:
+- Year 1: lose 22-28% of MSRP (avg 24%)
+- Year 2: lose additional 14-18% (cumulative ~38-42%)
+- Year 3: lose additional 11-14% (cumulative ~48-54%)
+- Year 4: lose additional 8-11% (cumulative ~56-63%)
+- Year 5: lose additional 7-9% (cumulative ~62-71%)
+- Years 6-10: lose 4-7% per year
+- Years 10+: lose 3-4% per year, floor at 8-12% of original MSRP
+- WHOLESALE values are typically 18-28% BELOW retail/private-party asking prices
+
+STEP 2 — MILEAGE ADJUSTMENT (per-mile depreciation):
+- Average depreciation: $0.11/mile for ICE, $0.27/mile for EV
+- Segment rates per 1,000 miles ABOVE expected:
+  * Compact/sedan: -$125 to -$175 per 1,000 excess miles
+  * Midsize sedan: -$150 to -$200 per 1,000 excess miles
+  * Full-size/luxury sedan: -$200 to -$325 per 1,000 excess miles
+  * Compact SUV: -$150 to -$225 per 1,000 excess miles
+  * Midsize/Full SUV: -$175 to -$275 per 1,000 excess miles
+  * Pickup truck: -$150 to -$250 per 1,000 excess miles
+  * Sports car: -$225 to -$375 per 1,000 excess miles
+- Below-average mileage: add 60-75% of the above rates per 1,000 miles below expected
+- HARD CAP: Any vehicle over 200,000 miles wholesale max is $2,400-$6,750
+
+STEP 3 — CONDITION GRADE ADJUSTMENT:
+${conditionAdj}
+
+STEP 4 — VEHICLE HISTORY ADJUSTMENT (AutoCheck-style):
+- 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%
+- 1 accident: -12%. 2 accidents: -23%. 3+ accidents: -35%
+- Rebuilt title: -28%. Salvage title: -48%. Lemon/buyback: -38%
+- Frame/structural damage: -32%. Airbag deployment: -18%. Flood damage: -42%
+- These percentages stack (capped at 85% max total history deduction)
+- Apply these BEFORE calculating the three output values
+
+STEP 5 — SEGMENT & MARKET FACTORS:
+- Pickup trucks and body-on-frame SUVs hold value 12-18% better than sedans
+- Luxury vehicles depreciate 28-42% faster than mainstream
+- Japanese brands (Toyota, Honda, Subaru) retain 6-12% more value
+- Korean brands retain 3-7% more than domestic
+- German luxury (BMW, Mercedes, Audi) depreciates fastest after year 3
+- EVs depreciate ~2.4x faster per mile than ICE
+- Diesel trucks command 8-14% premium over gas equivalents
+
+STEP 6 — OUTPUT THREE VALUES:
+1. "wholesale" = What this vehicle would sell for TODAY at a Manheim wholesale auction (the core MMR value)
+2. "retail" = Estimated dealer retail asking price (wholesale + 22-34% dealer markup + reconditioning)
+3. "privateParty" = What a private seller could realistically get (between wholesale and retail, typically wholesale + 11-18%)
+
+Also identify the vehicle's body type, engine info, drivetrain, and other details based on your knowledge.
+
+=== CRITICAL RULES ===
+- Your wholesale value should match what a dealer would actually pay at auction, NOT what they'd sell it for
+- Estimate the original MSRP for the vehicle and start from there.
+- NEVER output round numbers ending in 000 or 500. Use precise values like $14,275 or $8,825 or $22,350. Real auction prices are never round.
+- Be AGGRESSIVE with depreciation. Dealers complain when tools overvalue vehicles. It is MUCH better to be 8% too low than 4% too high.
+- The spread between wholesale and retail should be 22-34% (dealer gross margin + reconditioning)
+
+Respond ONLY with valid JSON (no markdown):
+{"wholesale": 12275, "retail": 16450, "privateParty": 14325, "note": "Brief explanation of key valuation factors", "bodyStyle": "Sedan", "vehicleType": "PASSENGER CAR", "engineType": "2.5L 4-Cylinder", "driveType": "FWD", "transmission": "Automatic", "fuelType": "Gasoline", "cylinders": "4", "displacement": "2.5", "doors": "4", "msrp": 28500}`,
+              },
+              {
+                role: "user",
+                content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5. History: ${histOwners} owner(s), ${histAccidents} accident(s), ${histTitleStatus} title${histFrameDamage ? ", frame damage" : ""}${histAirbagDeploy ? ", airbag deployed" : ""}${histFloodDamage ? ", flood damage" : ""}.`,
+              },
+            ],
+            temperature: 0.15,
+            max_tokens: 350,
+          });
+
+          const content = aiResponse.choices[0]?.message?.content?.trim();
+          if (content) {
+            const parsed = JSON.parse(content);
+            wholesaleValue = parsed.wholesale || null;
+            retailValue = parsed.retail || null;
+            estimatedValueLow = parsed.wholesale || null;
+            estimatedValueHigh = parsed.privateParty || null;
+            valuationNote = parsed.note || null;
+
+            const currentYr = new Date().getFullYear();
+            const vAge = currentYr - parseInt(yearStr);
+            const mileUsed = actualMileage || vAge * 12000;
+
+            res.json({
+              success: true,
+              vin: "",
+              year: yearStr,
+              make: makeStr,
+              model: modelStr,
+              trim: trimStr,
+              bodyStyle: parsed.bodyStyle || null,
+              engineType: parsed.engineType || null,
+              driveType: parsed.driveType || null,
+              transmission: parsed.transmission || null,
+              fuelType: parsed.fuelType || null,
+              cylinders: parsed.cylinders || null,
+              displacement: parsed.displacement ? `${parsed.displacement}L` : null,
+              doors: parsed.doors ? String(parsed.doors) : null,
+              gvwr: null,
+              plantCountry: null,
+              vehicleType: parsed.vehicleType || null,
+              msrp: parsed.msrp ? `$${Number(parsed.msrp).toLocaleString()}` : null,
+              estimatedValueLow,
+              estimatedValueHigh,
+              wholesaleValue,
+              retailValue,
+              valuationNote,
+              conditionGrade: grade,
+              mileageUsed: mileUsed,
+              mileageIsActual: !!actualMileage,
+            });
+            return;
+          }
+        } catch (aiErr: any) {
+          log(`AI valuation failed for MMY lookup: ${aiErr.message}`, "vin");
+        }
+      }
+
+      res.json({
+        success: true,
+        vin: "",
+        year: yearStr,
+        make: makeStr,
+        model: modelStr,
+        trim: trimStr,
+        bodyStyle: null,
+        engineType: null,
+        driveType: null,
+        transmission: null,
+        fuelType: null,
+        cylinders: null,
+        displacement: null,
+        doors: null,
+        gvwr: null,
+        plantCountry: null,
+        vehicleType: nhtsaVehicleType,
+        msrp: null,
+        estimatedValueLow,
+        estimatedValueHigh,
+        wholesaleValue,
+        retailValue,
+        valuationNote: "AI valuation unavailable — vehicle details populated from search inputs only",
+        conditionGrade: grade,
+        mileageUsed: actualMileage || (parseInt(yearStr) ? (new Date().getFullYear() - parseInt(yearStr)) * 12000 : null),
+        mileageIsActual: !!actualMileage,
+      });
+    } catch (error: any) {
+      log(`Vehicle lookup error: ${error.message}`, "vin");
+      res.status(500).json({ message: `Vehicle lookup failed: ${error.message}` });
+    }
+  });
+
   app.post("/api/comparables/search", async (req, res) => {
     try {
       const { make, model, year, area } = req.body;

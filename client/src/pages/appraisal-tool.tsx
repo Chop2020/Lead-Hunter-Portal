@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag } from "lucide-react";
 import { Link } from "wouter";
 
 interface VinDecodeResult {
@@ -157,7 +158,12 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
 
 export default function AppraisalTool() {
   const { toast } = useToast();
+  const [searchTab, setSearchTab] = useState("vin");
   const [vinInput, setVinInput] = useState("");
+  const [mmyYear, setMmyYear] = useState("");
+  const [mmyMake, setMmyMake] = useState("");
+  const [mmyModel, setMmyModel] = useState("");
+  const [mmyTrim, setMmyTrim] = useState("");
   const [mileageInput, setMileageInput] = useState("");
   const [conditionGrade, setConditionGrade] = useState("3");
   const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
@@ -199,6 +205,33 @@ export default function AppraisalTool() {
       } catch {
       }
       toast({ title: "Decode Failed", description: msg, variant: "destructive" });
+    },
+  });
+
+  const mmyMutation = useMutation({
+    mutationFn: async (params: { year: string; make: string; model: string; trim?: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
+      const res = await apiRequest("POST", "/api/vehicle/lookup", params);
+      return res.json() as Promise<VinDecodeResult>;
+    },
+    onSuccess: (data) => {
+      setDecoded(data);
+      setCheckedItems(new Set());
+      setComparables([]);
+      toast({
+        title: "Vehicle Found",
+        description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
+      });
+    },
+    onError: (error: Error) => {
+      setDecoded(null);
+      let msg = "Lookup failed - Please check your inputs and try again";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {
+      }
+      toast({ title: "Lookup Failed", description: msg, variant: "destructive" });
     },
   });
 
@@ -254,6 +287,37 @@ export default function AppraisalTool() {
         floodDamage: hasFloodDamage,
       } : undefined,
     });
+  };
+
+  const handleMmySearch = () => {
+    if (!mmyYear.trim() || !mmyMake.trim() || !mmyModel.trim()) {
+      toast({ title: "Missing Fields", description: "Year, make, and model are required.", variant: "destructive" });
+      return;
+    }
+    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+    const owners = parseInt(numOwners) || 1;
+    const accidents = parseInt(numAccidents) || 0;
+    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+    mmyMutation.mutate({
+      year: mmyYear.trim(),
+      make: mmyMake.trim(),
+      model: mmyModel.trim(),
+      trim: mmyTrim.trim() || undefined,
+      mileage: mileage && mileage > 0 ? mileage : undefined,
+      conditionGrade: parseInt(conditionGrade) || 3,
+      vehicleHistory: hasHistory ? {
+        owners,
+        accidents,
+        titleStatus,
+        frameDamage: hasFrameDamage,
+        airbagDeploy: hasAirbagDeploy,
+        floodDamage: hasFloodDamage,
+      } : undefined,
+    });
+  };
+
+  const handleMmyKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") handleMmySearch();
   };
 
   const handleSearchComps = () => {
@@ -417,89 +481,187 @@ export default function AppraisalTool() {
               Appraisal Tool
             </h1>
             <p className="text-sm text-muted-foreground">
-              Decode a VIN to auto-fill vehicle details and estimate value
+              Search by VIN or Make / Model / Year to estimate value
             </p>
           </div>
         </div>
 
         <Card className="overflow-visible">
           <div className="p-6 space-y-6">
-            <div className="space-y-3">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Vehicle Identification Number (VIN)
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    data-testid="input-vin"
-                    placeholder="Enter 17-character VIN"
-                    value={vinInput}
-                    onChange={(e) => setVinInput(e.target.value.toUpperCase())}
-                    onKeyDown={handleKeyDown}
-                    className="pl-9 font-mono text-sm tracking-wider"
-                    maxLength={17}
-                    disabled={decodeMutation.isPending}
-                  />
-                </div>
-                <Button
-                  data-testid="button-decode-vin"
-                  onClick={handleDecode}
-                  disabled={decodeMutation.isPending}
-                >
-                  {decodeMutation.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Search className="w-4 h-4" />
-                  )}
-                  <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    Odometer (optional)
-                  </label>
-                  <div className="relative">
-                    <Gauge className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Tabs value={searchTab} onValueChange={setSearchTab}>
+              <TabsList className="w-full" data-testid="tabs-search-mode">
+                <TabsTrigger value="vin" className="flex-1 gap-1.5" data-testid="tab-vin-search">
+                  <Hash className="w-3.5 h-3.5" />
+                  VIN Search
+                </TabsTrigger>
+                <TabsTrigger value="mmy" className="flex-1 gap-1.5" data-testid="tab-mmy-search">
+                  <Car className="w-3.5 h-3.5" />
+                  Make / Model / Year
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="vin" className="mt-4 space-y-3">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Vehicle Identification Number (VIN)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                     <Input
-                      data-testid="input-mileage"
-                      placeholder="e.g. 85000"
-                      value={mileageInput}
-                      onChange={(e) => setMileageInput(e.target.value.replace(/[^0-9]/g, ""))}
+                      data-testid="input-vin"
+                      placeholder="Enter 17-character VIN"
+                      value={vinInput}
+                      onChange={(e) => setVinInput(e.target.value.toUpperCase())}
                       onKeyDown={handleKeyDown}
-                      className="pl-9 text-sm"
+                      className="pl-9 font-mono text-sm tracking-wider"
+                      maxLength={17}
                       disabled={decodeMutation.isPending}
                     />
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Actual odometer reading. If blank, estimates ~12k/yr.
-                  </p>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    Condition Grade
-                  </label>
-                  <Select
-                    value={conditionGrade}
-                    onValueChange={setConditionGrade}
+                  <Button
+                    data-testid="button-decode-vin"
+                    onClick={handleDecode}
                     disabled={decodeMutation.isPending}
                   >
-                    <SelectTrigger data-testid="select-condition-grade">
-                      <SelectValue placeholder="Select grade" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="1">1 — Rough</SelectItem>
-                      <SelectItem value="2">2 — Below Average</SelectItem>
-                      <SelectItem value="3">3 — Average</SelectItem>
-                      <SelectItem value="4">4 — Clean</SelectItem>
-                      <SelectItem value="5">5 — Outstanding</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">
-                    MMR-style 1-5 scale. Affects wholesale value.
-                  </p>
+                    {decodeMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
+                  </Button>
                 </div>
+              </TabsContent>
+
+              <TabsContent value="mmy" className="mt-4 space-y-3">
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Year
+                    </label>
+                    <div className="relative">
+                      <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        data-testid="input-mmy-year"
+                        placeholder="e.g. 2019"
+                        value={mmyYear}
+                        onChange={(e) => setMmyYear(e.target.value.replace(/[^0-9]/g, ""))}
+                        onKeyDown={handleMmyKeyDown}
+                        className="pl-9 text-sm"
+                        maxLength={4}
+                        disabled={mmyMutation.isPending}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Make
+                    </label>
+                    <Input
+                      data-testid="input-mmy-make"
+                      placeholder="e.g. Toyota"
+                      value={mmyMake}
+                      onChange={(e) => setMmyMake(e.target.value)}
+                      onKeyDown={handleMmyKeyDown}
+                      className="text-sm"
+                      disabled={mmyMutation.isPending}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Model
+                    </label>
+                    <Input
+                      data-testid="input-mmy-model"
+                      placeholder="e.g. Camry"
+                      value={mmyModel}
+                      onChange={(e) => setMmyModel(e.target.value)}
+                      onKeyDown={handleMmyKeyDown}
+                      className="text-sm"
+                      disabled={mmyMutation.isPending}
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <div className="flex-1 space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Trim (optional)
+                    </label>
+                    <div className="relative">
+                      <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        data-testid="input-mmy-trim"
+                        placeholder="e.g. SE, XLE, Limited"
+                        value={mmyTrim}
+                        onChange={(e) => setMmyTrim(e.target.value)}
+                        onKeyDown={handleMmyKeyDown}
+                        className="pl-9 text-sm"
+                        disabled={mmyMutation.isPending}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-end">
+                    <Button
+                      data-testid="button-mmy-search"
+                      onClick={handleMmySearch}
+                      disabled={mmyMutation.isPending}
+                    >
+                      {mmyMutation.isPending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Search className="w-4 h-4" />
+                      )}
+                      <span>{mmyMutation.isPending ? "Looking up..." : "Search"}</span>
+                    </Button>
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Odometer (optional)
+                </label>
+                <div className="relative">
+                  <Gauge className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    data-testid="input-mileage"
+                    placeholder="e.g. 85000"
+                    value={mileageInput}
+                    onChange={(e) => setMileageInput(e.target.value.replace(/[^0-9]/g, ""))}
+                    onKeyDown={searchTab === "vin" ? handleKeyDown : handleMmyKeyDown}
+                    className="pl-9 text-sm"
+                    disabled={decodeMutation.isPending || mmyMutation.isPending}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Actual odometer reading. If blank, estimates ~12k/yr.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Condition Grade
+                </label>
+                <Select
+                  value={conditionGrade}
+                  onValueChange={setConditionGrade}
+                  disabled={decodeMutation.isPending || mmyMutation.isPending}
+                >
+                  <SelectTrigger data-testid="select-condition-grade">
+                    <SelectValue placeholder="Select grade" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">1 — Rough</SelectItem>
+                    <SelectItem value="2">2 — Below Average</SelectItem>
+                    <SelectItem value="3">3 — Average</SelectItem>
+                    <SelectItem value="4">4 — Clean</SelectItem>
+                    <SelectItem value="5">5 — Outstanding</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  MMR-style 1-5 scale. Affects wholesale value.
+                </p>
               </div>
             </div>
 
