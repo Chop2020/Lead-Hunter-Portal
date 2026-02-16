@@ -687,13 +687,21 @@ export async function registerRoutes(
 
   app.post("/api/vin/decode", async (req, res) => {
     try {
-      const { vin, mileage, conditionGrade } = req.body;
+      const { vin, mileage, conditionGrade, vehicleHistory } = req.body;
       if (!vin || typeof vin !== "string") {
         res.status(400).json({ message: "VIN is required" });
         return;
       }
       const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
       const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? conditionGrade : 3;
+
+      const history = vehicleHistory && typeof vehicleHistory === "object" ? vehicleHistory : null;
+      const histOwners = history?.owners && typeof history.owners === "number" ? history.owners : 1;
+      const histAccidents = history?.accidents && typeof history.accidents === "number" ? history.accidents : 0;
+      const histTitleStatus = history?.titleStatus && typeof history.titleStatus === "string" ? history.titleStatus : "clean";
+      const histFrameDamage = !!history?.frameDamage;
+      const histAirbagDeploy = !!history?.airbagDeploy;
+      const histFloodDamage = !!history?.floodDamage;
 
       const cleaned = vin.trim().toUpperCase();
       const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -838,6 +846,11 @@ EXPECTED MILEAGE: ~${expectedMileage.toLocaleString()} miles (12k/year avg)
 MILEAGE DEVIATION: ${mileagePercent >= 0 ? "+" : ""}${mileagePercent}% from average
 CONDITION GRADE: ${grade}/5 — ${conditionLabel}
 
+VEHICLE HISTORY:
+- Previous owners: ${histOwners}
+- Accidents reported: ${histAccidents}
+- Title status: ${histTitleStatus}${histFrameDamage ? "\n- FRAME / STRUCTURAL DAMAGE REPORTED" : ""}${histAirbagDeploy ? "\n- AIRBAG(S) DEPLOYED" : ""}${histFloodDamage ? "\n- FLOOD DAMAGE REPORTED" : ""}
+
 === WHOLESALE VALUATION METHODOLOGY (MMR-STYLE) ===
 
 STEP 1 — BASE DEPRECIATION FROM MSRP:
@@ -866,7 +879,15 @@ STEP 2 — MILEAGE ADJUSTMENT (per-mile depreciation):
 STEP 3 — CONDITION GRADE ADJUSTMENT:
 ${conditionAdj}
 
-STEP 4 — SEGMENT & MARKET FACTORS:
+STEP 4 — VEHICLE HISTORY ADJUSTMENT (AutoCheck-style):
+- 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%
+- 1 accident: -12%. 2 accidents: -23%. 3+ accidents: -35%
+- Rebuilt title: -28%. Salvage title: -48%. Lemon/buyback: -38%
+- Frame/structural damage: -32%. Airbag deployment: -18%. Flood damage: -42%
+- These percentages stack (capped at 85% max total history deduction)
+- Apply these BEFORE calculating the three output values
+
+STEP 5 — SEGMENT & MARKET FACTORS:
 - Pickup trucks and body-on-frame SUVs hold value 12-18% better than sedans
 - Luxury vehicles depreciate 28-42% faster than mainstream
 - Japanese brands (Toyota, Honda, Subaru) retain 6-12% more value
@@ -875,7 +896,7 @@ STEP 4 — SEGMENT & MARKET FACTORS:
 - EVs depreciate ~2.4x faster per mile than ICE
 - Diesel trucks command 8-14% premium over gas equivalents
 
-STEP 5 — OUTPUT THREE VALUES:
+STEP 6 — OUTPUT THREE VALUES:
 1. "wholesale" = What this vehicle would sell for TODAY at a Manheim wholesale auction (the core MMR value)
 2. "retail" = Estimated dealer retail asking price (wholesale + 22-34% dealer markup + reconditioning)
 3. "privateParty" = What a private seller could realistically get (between wholesale and retail, typically wholesale + 11-18%)
@@ -892,7 +913,7 @@ Respond ONLY with valid JSON (no markdown):
               },
               {
                 role: "user",
-                content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5.`,
+                content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5. History: ${histOwners} owner(s), ${histAccidents} accident(s), ${histTitleStatus} title${histFrameDamage ? ", frame damage" : ""}${histAirbagDeploy ? ", airbag deployed" : ""}${histFloodDamage ? ", flood damage" : ""}.`,
               },
             ],
             temperature: 0.15,

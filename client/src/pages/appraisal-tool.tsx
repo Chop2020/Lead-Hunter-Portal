@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3 } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning } from "lucide-react";
 import { Link } from "wouter";
 
 interface VinDecodeResult {
@@ -165,11 +165,18 @@ export default function AppraisalTool() {
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
   const [compArea, setCompArea] = useState("newyork");
   const [comparables, setComparables] = useState<ComparableResult[]>([]);
+  const [numOwners, setNumOwners] = useState("1");
+  const [numAccidents, setNumAccidents] = useState("0");
+  const [titleStatus, setTitleStatus] = useState("clean");
+  const [hasFrameDamage, setHasFrameDamage] = useState(false);
+  const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
+  const [hasFloodDamage, setHasFloodDamage] = useState(false);
 
   const decodeMutation = useMutation({
-    mutationFn: async ({ vin, mileage, conditionGrade: cg }: { vin: string; mileage?: number; conditionGrade: number }) => {
+    mutationFn: async ({ vin, mileage, conditionGrade: cg, vehicleHistory }: { vin: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
       const body: any = { vin, conditionGrade: cg };
       if (mileage) body.mileage = mileage;
+      if (vehicleHistory) body.vehicleHistory = vehicleHistory;
       const res = await apiRequest("POST", "/api/vin/decode", body);
       return res.json() as Promise<VinDecodeResult>;
     },
@@ -231,7 +238,22 @@ export default function AppraisalTool() {
       return;
     }
     const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
-    decodeMutation.mutate({ vin: cleaned, mileage: mileage && mileage > 0 ? mileage : undefined, conditionGrade: parseInt(conditionGrade) || 3 });
+    const owners = parseInt(numOwners) || 1;
+    const accidents = parseInt(numAccidents) || 0;
+    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+    decodeMutation.mutate({
+      vin: cleaned,
+      mileage: mileage && mileage > 0 ? mileage : undefined,
+      conditionGrade: parseInt(conditionGrade) || 3,
+      vehicleHistory: hasHistory ? {
+        owners,
+        accidents,
+        titleStatus,
+        frameDamage: hasFrameDamage,
+        airbagDeploy: hasAirbagDeploy,
+        floodDamage: hasFloodDamage,
+      } : undefined,
+    });
   };
 
   const handleSearchComps = () => {
@@ -266,7 +288,7 @@ export default function AppraisalTool() {
 
   const multiplier = getVehicleMultiplier(decoded?.vehicleType || null, decoded?.bodyStyle || null);
 
-  const { totalDeductions, adjustedLow, adjustedHigh, adjustedRetail, deductionDetails } = useMemo(() => {
+  const { totalRepairDeductions, deductionDetails } = useMemo(() => {
     let total = 0;
     const details: { label: string; cost: number }[] = [];
     const checkedArray = Array.from(checkedItems);
@@ -278,14 +300,67 @@ export default function AppraisalTool() {
         details.push({ label: item.label, cost: adjusted });
       }
     });
+    return { totalRepairDeductions: total, deductionDetails: details };
+  }, [checkedItems, multiplier]);
+
+  const historyDeductions = useMemo(() => {
+    const items: { label: string; pct: number }[] = [];
+    let totalPct = 0;
+
+    const owners = parseInt(numOwners) || 1;
+    if (owners === 2) { items.push({ label: "2 previous owners", pct: 3 }); totalPct += 3; }
+    else if (owners === 3) { items.push({ label: "3 previous owners", pct: 7 }); totalPct += 7; }
+    else if (owners >= 4) { items.push({ label: `${owners} previous owners`, pct: 12 }); totalPct += 12; }
+
+    const accidents = parseInt(numAccidents) || 0;
+    if (accidents === 1) { items.push({ label: "1 accident reported", pct: 12 }); totalPct += 12; }
+    else if (accidents === 2) { items.push({ label: "2 accidents reported", pct: 23 }); totalPct += 23; }
+    else if (accidents >= 3) { items.push({ label: `${accidents} accidents reported`, pct: 35 }); totalPct += 35; }
+
+    if (titleStatus === "rebuilt") { items.push({ label: "Rebuilt title", pct: 28 }); totalPct += 28; }
+    else if (titleStatus === "salvage") { items.push({ label: "Salvage title", pct: 48 }); totalPct += 48; }
+    else if (titleStatus === "lemon") { items.push({ label: "Lemon / buyback title", pct: 38 }); totalPct += 38; }
+
+    if (hasFrameDamage) { items.push({ label: "Frame / structural damage", pct: 32 }); totalPct += 32; }
+    if (hasAirbagDeploy) { items.push({ label: "Airbag(s) deployed", pct: 18 }); totalPct += 18; }
+    if (hasFloodDamage) { items.push({ label: "Flood damage reported", pct: 42 }); totalPct += 42; }
+
+    const cappedPct = Math.min(totalPct, 85);
+
     const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
     const ppVal = decoded?.estimatedValueHigh;
     const rtVal = decoded?.retailValue;
-    const low = wsVal ? Math.max(0, wsVal - total) : null;
-    const high = ppVal ? Math.max(0, ppVal - total) : null;
-    const adjustedRetail = rtVal ? Math.max(0, rtVal - total) : null;
-    return { totalDeductions: total, adjustedLow: low, adjustedHigh: high, adjustedRetail, deductionDetails: details };
-  }, [checkedItems, decoded, multiplier]);
+    const historyDollar = wsVal ? Math.round(wsVal * cappedPct / 100) : 0;
+    const historyDollarPP = ppVal ? Math.round(ppVal * cappedPct / 100) : 0;
+    const historyDollarRetail = rtVal ? Math.round(rtVal * cappedPct / 100) : 0;
+
+    return {
+      items,
+      totalPct: cappedPct,
+      wholesaleDeduction: historyDollar,
+      privateDeduction: historyDollarPP,
+      retailDeduction: historyDollarRetail,
+    };
+  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded]);
+
+  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
+    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = decoded?.estimatedValueHigh;
+    const rtVal = decoded?.retailValue;
+
+    const repairTotal = totalRepairDeductions;
+    const histWs = historyDeductions.wholesaleDeduction;
+    const histPP = historyDeductions.privateDeduction;
+    const histRt = historyDeductions.retailDeduction;
+
+    const totalWs = repairTotal + histWs;
+    const totalPP = repairTotal + histPP;
+    const totalRt = repairTotal + histRt;
+    const low = wsVal ? Math.max(0, wsVal - totalWs) : null;
+    const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
+    const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
+    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
+  }, [decoded, totalRepairDeductions, historyDeductions]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -708,6 +783,162 @@ export default function AppraisalTool() {
             <Card className="overflow-visible">
               <div className="p-6 space-y-5">
                 <div className="flex items-center gap-2 pb-1 border-b">
+                  <ShieldAlert className="w-4 h-4 text-red-500" />
+                  <span className="text-sm font-medium">Vehicle History Report</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Enter details from the vehicle's AutoCheck, Carfax, or other history report. Each factor applies a percentage-based deduction to all valuation tiers.
+                </p>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                      <Users className="w-3 h-3" />
+                      Previous Owners
+                    </label>
+                    <Select value={numOwners} onValueChange={setNumOwners}>
+                      <SelectTrigger data-testid="select-num-owners">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1 owner (no deduction)</SelectItem>
+                        <SelectItem value="2">2 owners (-3%)</SelectItem>
+                        <SelectItem value="3">3 owners (-7%)</SelectItem>
+                        <SelectItem value="4">4 owners (-12%)</SelectItem>
+                        <SelectItem value="5">5+ owners (-12%)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      Accidents Reported
+                    </label>
+                    <Select value={numAccidents} onValueChange={setNumAccidents}>
+                      <SelectTrigger data-testid="select-num-accidents">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0">0 accidents (no deduction)</SelectItem>
+                        <SelectItem value="1">1 accident (-12%)</SelectItem>
+                        <SelectItem value="2">2 accidents (-23%)</SelectItem>
+                        <SelectItem value="3">3+ accidents (-35%)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                    <FileWarning className="w-3 h-3" />
+                    Title Status
+                  </label>
+                  <Select value={titleStatus} onValueChange={setTitleStatus}>
+                    <SelectTrigger data-testid="select-title-status">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="clean">Clean title (no deduction)</SelectItem>
+                      <SelectItem value="rebuilt">Rebuilt title (-28%)</SelectItem>
+                      <SelectItem value="salvage">Salvage title (-48%)</SelectItem>
+                      <SelectItem value="lemon">Lemon / buyback (-38%)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Damage Flags
+                  </label>
+                  <div className="space-y-1.5">
+                    <label
+                      data-testid="checkbox-frame-damage"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasFrameDamage}
+                        onCheckedChange={(v) => setHasFrameDamage(!!v)}
+                      />
+                      <span className="text-sm flex-1">Frame / structural damage reported</span>
+                      <span className="text-sm font-mono text-red-500">-32%</span>
+                    </label>
+                    <label
+                      data-testid="checkbox-airbag-deploy"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasAirbagDeploy}
+                        onCheckedChange={(v) => setHasAirbagDeploy(!!v)}
+                      />
+                      <span className="text-sm flex-1">Airbag(s) deployed</span>
+                      <span className="text-sm font-mono text-red-500">-18%</span>
+                    </label>
+                    <label
+                      data-testid="checkbox-flood-damage"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasFloodDamage}
+                        onCheckedChange={(v) => setHasFloodDamage(!!v)}
+                      />
+                      <span className="text-sm flex-1">Flood damage reported</span>
+                      <span className="text-sm font-mono text-red-500">-42%</span>
+                    </label>
+                  </div>
+                </div>
+
+                {historyDeductions.items.length > 0 && (
+                  <div className="border-t pt-4 space-y-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        History Deduction Breakdown
+                      </label>
+                      <div className="space-y-0.5">
+                        {historyDeductions.items.map((d, i) => (
+                          <div key={i} className="flex items-center justify-between gap-4 text-xs">
+                            <span className="text-muted-foreground">{d.label}</span>
+                            <span className="font-mono text-red-500">-{d.pct}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2 border-y">
+                      <span className="text-sm font-medium">Total History Deduction</span>
+                      <span data-testid="text-history-total-pct" className="text-base font-semibold font-mono text-red-500">
+                        -{historyDeductions.totalPct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Wholesale</label>
+                        <div data-testid="text-history-deduct-wholesale" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.wholesaleDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Private Party</label>
+                        <div data-testid="text-history-deduct-private" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.privateDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Retail</label>
+                        <div data-testid="text-history-deduct-retail" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.retailDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Deduction percentages are based on industry-standard AutoCheck Score impact factors. Total capped at 85%.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Card>
+
+            <Card className="overflow-visible">
+              <div className="p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
                   <Wrench className="w-4 h-4 text-orange-500" />
                   <span className="text-sm font-medium">Condition Adjustments</span>
                   {multiplier !== 1.0 && (
@@ -789,50 +1020,61 @@ export default function AppraisalTool() {
                   )}
 
                   <div className="flex items-center justify-between gap-4 py-2 border-y">
-                    <span className="text-sm font-medium">Total Deductions</span>
-                    <span data-testid="text-total-deductions" className="text-base font-semibold font-mono text-orange-500">
-                      {totalDeductions > 0 ? `-$${totalDeductions.toLocaleString()}` : "$0"}
+                    <span className="text-sm font-medium">Repair Deductions</span>
+                    <span data-testid="text-repair-deductions" className="text-base font-semibold font-mono text-orange-500">
+                      {totalRepairDeductions > 0 ? `-$${totalRepairDeductions.toLocaleString()}` : "$0"}
                     </span>
                   </div>
+                  {historyDeductions.wholesaleDeduction > 0 && (
+                    <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                      <span>+ History deduction (wholesale)</span>
+                      <span className="font-mono text-red-500">-${historyDeductions.wholesaleDeduction.toLocaleString()}</span>
+                    </div>
+                  )}
 
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Adj. Wholesale
-                      </label>
-                      <div
-                        data-testid="text-adjusted-wholesale"
-                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-amber-500 bg-muted/50"}`}
-                      >
-                        ${(adjustedLow ?? 0).toLocaleString()}
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Final Adjusted Values (repairs {historyDeductions.totalPct > 0 ? "+ history" : ""})
+                    </label>
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Wholesale
+                        </label>
+                        <div
+                          data-testid="text-adjusted-wholesale"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalWholesaleDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-amber-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedLow ?? 0).toLocaleString()}
+                        </div>
                       </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Adj. Private Party
-                      </label>
-                      <div
-                        data-testid="text-adjusted-private"
-                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
-                      >
-                        ${(adjustedHigh ?? 0).toLocaleString()}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Private Party
+                        </label>
+                        <div
+                          data-testid="text-adjusted-private"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalPrivateDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-green-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedHigh ?? 0).toLocaleString()}
+                        </div>
                       </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Adj. Retail
-                      </label>
-                      <div
-                        data-testid="text-adjusted-retail"
-                        className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-blue-500 bg-muted/50"}`}
-                      >
-                        ${(adjustedRetail ?? 0).toLocaleString()}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Retail
+                        </label>
+                        <div
+                          data-testid="text-adjusted-retail"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalRetailDeductions > 0 ? "text-orange-500 bg-orange-500/5" : "text-blue-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedRetail ?? 0).toLocaleString()}
+                        </div>
                       </div>
                     </div>
                   </div>
 
                   <p className="text-xs text-muted-foreground">
-                    Repair cost estimates are averages.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""} Actual costs may vary by region and shop.
+                    Repair cost estimates are averages.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""}{historyDeductions.totalPct > 0 ? ` History deduction of ${historyDeductions.totalPct}% applied to all tiers.` : ""} Actual costs may vary by region and shop.
                   </p>
                 </div>
               </div>

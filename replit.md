@@ -90,10 +90,11 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 ## VIN Decoder (Appraisal Tool)
 
 - **Route**: `/appraisal` — Appraisal Tool page with VIN decoder, AI valuation, condition adjustments, and local market comparisons
-- **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), decodes via NHTSA API (with optional n8n fallback), returns 15+ vehicle fields + AI-estimated market value range. Accepts optional `mileage` parameter for actual odometer reading.
+- **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), decodes via NHTSA API (with optional n8n fallback), returns 15+ vehicle fields + AI-estimated market value range. Accepts optional `mileage`, `conditionGrade` (1-5), and `vehicleHistory` object (owners, accidents, titleStatus, frameDamage, airbagDeploy, floodDamage).
 - **API**: `POST /api/comparables/search` — Uses Apify cheerio-scraper to search Craigslist for similar vehicles by make/model/year in a selected metro area. Returns up to 15 listings with titles, prices, locations, and URLs.
 - **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; optional n8n endpoint that decodes VINs (falls back to NHTSA direct)
 - **Flow**: User enters VIN + optional mileage → decode → auto-fill 15+ fields + MSRP + AI value range → search local comparables → check condition items → see adjusted resale value
+- **Vehicle History (AutoCheck-style)**: Input owners count (1-5+), accidents (0-3+), title status (clean/rebuilt/salvage/lemon), frame damage, airbag deployment, flood damage. Each factor applies percentage-based deductions: 2 owners -3%, 3 owners -7%, 4+ owners -12%; 1 accident -12%, 2 accidents -23%, 3+ -35%; salvage title -48%, rebuilt -28%, lemon -38%; frame damage -32%, airbag deploy -18%, flood -42%. Total capped at 85%. History sent to AI prompt for initial valuation and also applied client-side to adjusted values.
 - **Condition Adjustments**: 40+ repair/reconditioning items in 6 categories with vehicle-type cost multipliers (truck 1.2x, SUV 1.15x, etc.) deducted from valuation
 - **Local Comparisons**: Search 30 major US metro areas on Craigslist for similar owner listings; displays lowest/average/highest asking prices and individual listing details
 
