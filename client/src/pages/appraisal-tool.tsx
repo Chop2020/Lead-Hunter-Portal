@@ -11,12 +11,21 @@ import { Link } from "wouter";
 interface VinDecodeResult {
   success: boolean;
   vin: string;
-  year: number | null;
+  year: string | null;
   make: string | null;
   model: string | null;
   trim: string | null;
   bodyStyle: string | null;
   engineType: string | null;
+  driveType: string | null;
+  transmission: string | null;
+  fuelType: string | null;
+  cylinders: string | null;
+  displacement: string | null;
+  doors: string | null;
+  gvwr: string | null;
+  plantCountry: string | null;
+  vehicleType: string | null;
 }
 
 export default function AppraisalTool() {
@@ -81,13 +90,28 @@ export default function AppraisalTool() {
     }
   };
 
-  const fields = [
-    { label: "Year", value: decoded?.year != null ? String(decoded.year) : "" },
+  const primaryFields = [
+    { label: "Year", value: decoded?.year || "" },
     { label: "Make", value: decoded?.make || "" },
     { label: "Model", value: decoded?.model || "" },
     { label: "Trim", value: decoded?.trim || "" },
     { label: "Body Style", value: decoded?.bodyStyle || "" },
+    { label: "Vehicle Type", value: decoded?.vehicleType || "" },
+  ];
+
+  const engineFields = [
     { label: "Engine Type", value: decoded?.engineType || "" },
+    { label: "Cylinders", value: decoded?.cylinders || "" },
+    { label: "Displacement", value: decoded?.displacement || "" },
+    { label: "Fuel Type", value: decoded?.fuelType || "" },
+    { label: "Transmission", value: decoded?.transmission || "" },
+    { label: "Drivetrain", value: decoded?.driveType || "" },
+  ];
+
+  const additionalFields = [
+    { label: "Doors", value: decoded?.doors || "" },
+    { label: "GVWR", value: decoded?.gvwr || "" },
+    { label: "Country of Manufacture", value: decoded?.plantCountry || "" },
   ];
 
   return (
@@ -148,18 +172,17 @@ export default function AppraisalTool() {
               </p>
             </div>
 
-            <div className={`space-y-4 transition-opacity duration-300 ${decoded ? "opacity-100" : "opacity-40"}`}>
+            <div className={`space-y-5 transition-opacity duration-300 ${decoded ? "opacity-100" : "opacity-40"}`}>
               <div className="flex items-center gap-2 pb-1 border-b">
-                <span className="text-sm font-medium">Decoded Vehicle Info</span>
+                <span className="text-sm font-medium">Vehicle Identification</span>
                 {decoded && (
                   <span className="text-xs text-muted-foreground">
                     VIN: {decoded.vin}
                   </span>
                 )}
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                {fields.map((field) => (
+              <div className="grid grid-cols-3 gap-4">
+                {primaryFields.map((field) => (
                   <div key={field.label} className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       {field.label}
@@ -169,7 +192,47 @@ export default function AppraisalTool() {
                       value={field.value}
                       readOnly
                       className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? "Not available" : "Awaiting VIN decode"}
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <span className="text-sm font-medium">Powertrain</span>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                {engineFields.map((field) => (
+                  <div key={field.label} className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {field.label}
+                    </label>
+                    <Input
+                      data-testid={`input-decoded-${field.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={field.value}
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <span className="text-sm font-medium">Additional Details</span>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                {additionalFields.map((field) => (
+                  <div key={field.label} className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {field.label}
+                    </label>
+                    <Input
+                      data-testid={`input-decoded-${field.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={field.value}
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
                     />
                   </div>
                 ))}

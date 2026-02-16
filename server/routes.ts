@@ -751,12 +751,28 @@ export async function registerRoutes(
         }
       }
 
-      const year = data.ModelYear || data.year || data.Year || null;
-      const make = data.Make || data.make || null;
-      const model = data.Model || data.model || null;
-      const trim = data.Trim || data.trim || null;
-      const bodyStyle = data.BodyClass || data.body_style || data.bodyStyle || data.BodyStyle || data.body_type || null;
-      const engineType = data.EngineModel || data.FuelTypePrimary || data.engine_type || data.engineType || data.EngineType || data.engine || data.Engine || null;
+      const pick = (...vals: any[]): string | null => {
+        for (const v of vals) {
+          if (v != null && String(v).trim() !== "") return String(v).trim();
+        }
+        return null;
+      };
+
+      const year = pick(data.ModelYear, data.year, data.Year);
+      const make = pick(data.Make, data.make);
+      const model = pick(data.Model, data.model);
+      const trim = pick(data.Trim, data.trim);
+      const bodyStyle = pick(data.BodyClass, data.body_style, data.bodyStyle, data.BodyStyle, data.body_type);
+      const engineType = pick(data.EngineModel, data.FuelTypePrimary, data.engine_type, data.engineType, data.EngineType, data.engine, data.Engine);
+      const driveType = pick(data.DriveType, data.drive_type, data.driveType);
+      const transmission = pick(data.TransmissionStyle, data.transmission, data.Transmission);
+      const fuelType = pick(data.FuelTypePrimary, data.fuel_type, data.fuelType, data.FuelType);
+      const cylinders = pick(data.EngineCylinders, data.cylinders, data.Cylinders);
+      const displacement = pick(data.DisplacementL, data.EngineDisplacement, data.displacement);
+      const doors = pick(data.Doors, data.doors);
+      const gvwr = pick(data.GVWR, data.gvwr);
+      const plantCountry = pick(data.PlantCountry, data.plant_country);
+      const vehicleType = pick(data.VehicleType, data.vehicle_type);
 
       log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}`, "vin");
 
@@ -769,6 +785,15 @@ export async function registerRoutes(
         trim,
         bodyStyle,
         engineType,
+        driveType,
+        transmission,
+        fuelType,
+        cylinders,
+        displacement: displacement ? `${displacement}L` : null,
+        doors,
+        gvwr,
+        plantCountry,
+        vehicleType,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");
