@@ -156,21 +156,6 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
   return 1.0;
 }
 
-function useIsMobileOrTablet() {
-  const [isMobile, setIsMobile] = useState(false);
-  useEffect(() => {
-    const check = () => {
-      const hasTouchScreen = "ontouchstart" in window || navigator.maxTouchPoints > 0;
-      const isSmallScreen = window.innerWidth <= 1024;
-      setIsMobile(hasTouchScreen && isSmallScreen);
-    };
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
-  return isMobile;
-}
-
 function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
   const scannerRef = useRef<HTMLDivElement>(null);
   const html5QrCodeRef = useRef<any>(null);
@@ -270,7 +255,6 @@ export default function AppraisalTool() {
   const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
   const [hasFloodDamage, setHasFloodDamage] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
-  const isMobileOrTablet = useIsMobileOrTablet();
 
   const handleScanResult = useCallback((scannedVin: string) => {
     setVinInput(scannedVin);
@@ -621,17 +605,16 @@ export default function AppraisalTool() {
                       disabled={decodeMutation.isPending}
                     />
                   </div>
-                  {isMobileOrTablet && (
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      onClick={() => setShowScanner(true)}
-                      disabled={decodeMutation.isPending}
-                      data-testid="button-scan-vin"
-                    >
-                      <Camera className="w-4 h-4" />
-                    </Button>
-                  )}
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    onClick={() => setShowScanner(true)}
+                    disabled={decodeMutation.isPending}
+                    className="lg:hidden"
+                    data-testid="button-scan-vin"
+                  >
+                    <Camera className="w-4 h-4" />
+                  </Button>
                   <Button
                     data-testid="button-decode-vin"
                     onClick={handleDecode}

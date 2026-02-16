@@ -117,4 +117,5 @@ All pages use responsive Tailwind CSS classes for mobile-first design:
 - Grid layouts: `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3` (collapse on small screens)
 - Card internal padding: `p-4 sm:p-6`
 - Touch-friendly: delete buttons always visible on mobile (hidden behind hover on desktop)
+- VIN barcode/QR scanner: Camera scan button on Appraisal Tool VIN input, hidden on desktop (lg:hidden), uses html5-qrcode library
 - Viewport meta tag configured in `client/index.html`
