@@ -108,3 +108,13 @@ The app supports a two-step n8n workflow architecture:
 3. **Fallback** — If no n8n AI webhook URL is configured, the app falls back to built-in server-side AI analysis using `server/ai-analysis.ts` (requires OPENAI_API_KEY secret).
 
 n8n AI Agent workflow template: `client/public/n8n-ai-agent-workflow.json`
+
+## Mobile-Friendly Design
+
+All pages use responsive Tailwind CSS classes for mobile-first design:
+- Container padding: `px-3 sm:px-4 py-4 sm:py-8`
+- Page titles: `text-xl sm:text-2xl`
+- Grid layouts: `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3` (collapse on small screens)
+- Card internal padding: `p-4 sm:p-6`
+- Touch-friendly: delete buttons always visible on mobile (hidden behind hover on desktop)
+- Viewport meta tag configured in `client/index.html`
