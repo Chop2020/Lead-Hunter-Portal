@@ -700,37 +700,54 @@ export async function registerRoutes(
         return;
       }
 
-      const webhookUrl = await storage.getSetting("vin_decoder_webhook_url");
-      if (!webhookUrl) {
-        res.status(400).json({ message: "VIN Decoder webhook URL not configured. Go to Settings to add it." });
-        return;
+      const rawWebhookUrl = await storage.getSetting("vin_decoder_webhook_url");
+      const n8nWebhookUrl = rawWebhookUrl && rawWebhookUrl.trim() ? rawWebhookUrl.trim() : null;
+
+      let data: any = null;
+
+      if (n8nWebhookUrl) {
+        log(`Decoding VIN: ${cleaned} via n8n: ${n8nWebhookUrl}`, "vin");
+        try {
+          const n8nResponse = await fetch(n8nWebhookUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ vin: cleaned }),
+          });
+          if (!n8nResponse.ok) {
+            throw new Error(`n8n responded with status ${n8nResponse.status}`);
+          }
+          const rawData = await n8nResponse.json();
+          data = rawData;
+          if (data.Results && Array.isArray(data.Results) && data.Results.length > 0) {
+            data = data.Results[0];
+          }
+          if (Array.isArray(data) && data.length > 0) {
+            const firstItem = data[0];
+            if (firstItem.Results && Array.isArray(firstItem.Results)) {
+              data = firstItem.Results[0];
+            } else {
+              data = firstItem;
+            }
+          }
+          log(`VIN decoded via n8n for ${cleaned}`, "vin");
+        } catch (n8nErr: any) {
+          log(`n8n VIN decode failed (${n8nErr.message}), falling back to NHTSA direct`, "vin");
+          data = null;
+        }
       }
 
-      log(`Decoding VIN: ${cleaned} via ${webhookUrl}`, "vin");
-
-      const n8nResponse = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vin: cleaned }),
-      });
-
-      if (!n8nResponse.ok) {
-        throw new Error(`n8n responded with status ${n8nResponse.status}`);
-      }
-
-      const rawData = await n8nResponse.json();
-      log(`VIN decode raw result for ${cleaned}: ${JSON.stringify(rawData).substring(0, 500)}`, "vin");
-
-      let data = rawData;
-      if (data.Results && Array.isArray(data.Results) && data.Results.length > 0) {
-        data = data.Results[0];
-      }
-      if (Array.isArray(data) && data.length > 0) {
-        const firstItem = data[0];
-        if (firstItem.Results && Array.isArray(firstItem.Results)) {
-          data = firstItem.Results[0];
+      if (!data) {
+        log(`Decoding VIN: ${cleaned} via NHTSA API directly`, "vin");
+        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleaned}?format=json`;
+        const nhtsaResponse = await fetch(nhtsaUrl);
+        if (!nhtsaResponse.ok) {
+          throw new Error(`NHTSA API responded with status ${nhtsaResponse.status}`);
+        }
+        const nhtsaData = await nhtsaResponse.json();
+        if (nhtsaData.Results && Array.isArray(nhtsaData.Results) && nhtsaData.Results.length > 0) {
+          data = nhtsaData.Results[0];
         } else {
-          data = firstItem;
+          throw new Error("No results returned from NHTSA API");
         }
       }
 
