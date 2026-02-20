@@ -32,7 +32,7 @@ Preferred communication style: Simple, everyday language.
 - **HTTP Server**: Node's `http.createServer` wrapping Express, enabling WebSocket upgrades on the same port
 - **WebSocket**: `ws` library for real-time scrape progress broadcasting to connected clients
 - **API Pattern**: REST endpoints under `/api/` prefix; JSON request/response
-- **Apify Integration**: Uses `apify-client` to run `apify/cheerio-scraper` actor against Craigslist car-by-owner listings. Falls back to simulated scrape if APIFY_API_TOKEN is not set
+- **Apify Integration**: Uses `apify-client` to run `apify/cheerio-scraper` actor against Craigslist car-by-owner listings. Requires APIFY_API_TOKEN secret
 - **HOT Lead Classification**: Keyword analysis ("must sell", "obo", "price reduced", etc.) and price threshold (<$5000) to identify motivated sellers
 - **Server-side AI Analysis**: When leads arrive without AI scores, the server runs background OpenAI GPT-4o-mini analysis in batches of 5, scoring seller motivation (0-100) with reasoning. Runs asynchronously so webhook responds instantly. Requires OPENAI_API_KEY secret.
 - **Build**: Production build uses esbuild for the server and Vite for the client; outputs to `dist/`
@@ -53,8 +53,8 @@ Preferred communication style: Simple, everyday language.
 - **Schema push**: Use `npm run db:push` (runs `drizzle-kit push`) to sync schema to database
 - **Tables**:
   - `users` — id (UUID, auto-generated), username (unique), password
-  - `scrapes` — id (serial), target_area, search_radius, performed_by, hot_leads_found, total_listings, status, created_at
-  - `leads` — id (serial), scrape_id, title, price, mileage, year, make, model, trim, vin, exterior_color, interior_color, engine, transmission, drive_type, fuel_type, dealer_name, dealer_phone, dealer_address, listing_url, image_url, is_hot, motivation_score, ai_reasoning, agent_status (enum: Analyzing/Completed/Flagged), created_at
+  - `scrapes` — id (serial), target_area, search_radius, performed_by, hot_leads_found, total_listings, status, sources (text, comma-separated: "craigslist", "facebook"), created_at
+  - `leads` — id (serial), scrape_id, title, price, mileage, year, make, model, trim, vin, exterior_color, interior_color, engine, transmission, drive_type, fuel_type, dealer_name, dealer_phone, dealer_address, listing_url, image_url, source (text: "craigslist" or "facebook"), is_hot, motivation_score, ai_reasoning, agent_status (enum: Analyzing/Completed/Flagged), created_at
   - `ai_activity_log` — id (serial), lead_id, lead_title, motivation_score, decision, created_at
   - `audit_logs` — id (serial), message (text), level (enum: Info/Success/Warning), created_at
 
@@ -93,21 +93,22 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 - **API**: `POST /api/vin/decode` — Validates VIN (17 chars, A-HJ-NPR-Z0-9), decodes via NHTSA API (with optional n8n fallback), returns 15+ vehicle fields + AI-estimated market value range. Accepts optional `mileage`, `conditionGrade` (1-5), and `vehicleHistory` object (owners, accidents, titleStatus, frameDamage, airbagDeploy, floodDamage).
 - **API**: `POST /api/vehicle/lookup` — Make/Model/Year search: validates year range, cross-references NHTSA `GetModelsForMakeYear` for vehicle type, then uses OpenAI GPT-4o-mini for MMR-style valuation + vehicle detail inference. Returns same `VinDecodeResult` shape as VIN decode. Accepts same optional `mileage`, `conditionGrade`, `vehicleHistory` params.
 - **API**: `POST /api/comparables/search` — Uses Apify cheerio-scraper to search Craigslist for similar vehicles by make/model/year in a selected metro area. Returns up to 15 listings with titles, prices, locations, and URLs.
-- **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; optional n8n endpoint that decodes VINs (falls back to NHTSA direct)
+- **Setting**: `vin_decoder_webhook_url` — Configurable in Settings page; optional external endpoint that decodes VINs (falls back to NHTSA direct)
 - **Flow**: User enters VIN + optional mileage → decode → auto-fill 15+ fields + MSRP + AI value range → search local comparables → check condition items → see adjusted resale value
 - **Vehicle History (AutoCheck-style)**: Input owners count (1-5+), accidents (0-3+), title status (clean/rebuilt/salvage/lemon), frame damage, airbag deployment, flood damage. Each factor applies percentage-based deductions: 2 owners -3%, 3 owners -7%, 4+ owners -12%; 1 accident -12%, 2 accidents -23%, 3+ -35%; salvage title -48%, rebuilt -28%, lemon -38%; frame damage -32%, airbag deploy -18%, flood -42%. Total capped at 85%. History sent to AI prompt for initial valuation and also applied client-side to adjusted values.
 - **Condition Adjustments**: 40+ repair/reconditioning items in 6 categories with vehicle-type cost multipliers (truck 1.2x, SUV 1.15x, etc.) deducted from valuation
 - **Local Comparisons**: Search 30 major US metro areas on Craigslist for similar owner listings; displays lowest/average/highest asking prices and individual listing details
 
-## Two-Step n8n Flow (AI Analysis)
+## Direct Apify Scraping (No n8n)
 
-The app supports a two-step n8n workflow architecture:
+The app scrapes directly via Apify — no external workflow tools needed:
 
-1. **Workflow 1 (Scraper)** — n8n scrapes Craigslist listings via Apify and sends raw leads to `/api/webhook/n8n`. This responds instantly.
-2. **Workflow 2 (AI Agent, optional)** — After leads are saved, if `n8n_ai_webhook_url` is configured in Settings, the app sends leads to a second n8n workflow containing an AI Agent (OpenAI). That workflow analyzes each lead for seller motivation and sends scored results back to `/api/webhook/n8n-ai`.
-3. **Fallback** — If no n8n AI webhook URL is configured, the app falls back to built-in server-side AI analysis using `server/ai-analysis.ts` (requires OPENAI_API_KEY secret).
+1. **Craigslist** — Uses `apify/cheerio-scraper` actor to scrape car-by-owner listings for the target area
+2. **Facebook Marketplace** — Uses `apify/facebook-marketplace-scraper` actor (if available)
+3. **AI Analysis** — After leads are saved, built-in server-side AI analysis runs via `server/ai-analysis.ts` using OpenAI GPT-4o-mini (requires OPENAI_API_KEY secret). Leads are analyzed in batches of 5 for seller motivation scoring.
+4. **Background Processing** — Scrapes run in background with WebSocket progress updates. The `/api/scrapes/launch` endpoint returns immediately with a scrape ID.
 
-n8n AI Agent workflow template: `client/public/n8n-ai-agent-workflow.json`
+Required secret: `APIFY_API_TOKEN` for Apify API access.
 
 ## Mobile-Friendly Design
 
