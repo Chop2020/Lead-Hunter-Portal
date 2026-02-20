@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download } from "lucide-react";
 import { Link } from "wouter";
 
 interface NhtsaRecall {
@@ -653,20 +653,49 @@ export default function AppraisalTool() {
         <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
       )}
       <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
-        <div className="flex items-center gap-4">
-          <Link href="/">
-            <Button size="icon" variant="ghost" data-testid="button-back-home">
-              <ArrowLeft className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <Link href="/">
+              <Button size="icon" variant="ghost" data-testid="button-back-home">
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+            </Link>
+            <div className="space-y-1">
+              <h1 data-testid="text-appraisal-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
+                <Car className="w-6 h-6 text-primary" />
+                Appraisal Tool
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Search by VIN or Make / Model / Year to estimate value
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 print:hidden">
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="button-print-appraisal"
+              onClick={() => window.print()}
+            >
+              <Printer className="w-4 h-4 mr-1.5" />
+              <span className="hidden sm:inline">Print</span>
             </Button>
-          </Link>
-          <div className="space-y-1">
-            <h1 data-testid="text-appraisal-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <Car className="w-6 h-6 text-primary" />
-              Appraisal Tool
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Search by VIN or Make / Model / Year to estimate value
-            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="button-download-pdf"
+              onClick={() => {
+                const title = decoded
+                  ? `${decoded.year || ""} ${decoded.make || ""} ${decoded.model || ""} Appraisal`.trim()
+                  : "Vehicle Appraisal";
+                document.title = title;
+                window.print();
+                setTimeout(() => { document.title = "Appraisal Tool | Lead Hunter"; }, 1000);
+              }}
+            >
+              <Download className="w-4 h-4 mr-1.5" />
+              <span className="hidden sm:inline">Save PDF</span>
+            </Button>
           </div>
         </div>
 

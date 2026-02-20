@@ -286,3 +286,24 @@
     inset: -1px;
   }
 }
+
+@media print {
+  body {
+    background: white !important;
+    color: black !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print\:hidden {
+    display: none !important;
+  }
+  nav, .sidebar, header:has(nav) {
+    display: none !important;
+  }
+  .min-h-screen {
+    min-height: auto !important;
+  }
+  * {
+    box-shadow: none !important;
+  }
+}
