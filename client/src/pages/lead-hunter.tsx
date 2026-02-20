@@ -18,6 +18,7 @@ import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
 import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { AuditFeed } from "@/components/audit-feed";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Crosshair, Loader2, MapPin, Radius, Settings, Car } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
@@ -25,6 +26,7 @@ import type { Scrape } from "@shared/schema";
 export default function LeadHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("25");
+  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean }>({ craigslist: true, facebook: false });
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
   const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
@@ -105,9 +107,14 @@ export default function LeadHunter() {
 
   const launchMutation = useMutation({
     mutationFn: async () => {
+      const selectedSources = [
+        ...(sources.craigslist ? ["craigslist"] : []),
+        ...(sources.facebook ? ["facebook"] : []),
+      ];
       const res = await apiRequest("POST", "/api/scrapes/launch", {
         targetArea,
         searchRadius: parseInt(searchRadius),
+        sources: selectedSources,
       });
       return res.json();
     },
@@ -127,6 +134,14 @@ export default function LeadHunter() {
   });
 
   const handleLaunch = () => {
+    if (!sources.craigslist && !sources.facebook) {
+      toast({
+        title: "Source Required",
+        description: "Select at least one marketplace source to search.",
+        variant: "destructive",
+      });
+      return;
+    }
     if (!targetArea.trim()) {
       toast({
         title: "Target Area Required",
@@ -138,8 +153,9 @@ export default function LeadHunter() {
     setLogs([]);
     setSelectedScrapeId(null);
     setIsHunting(true);
+    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook Marketplace"].filter(Boolean).join(" + ");
     addLog(`Initializing scraper for ${targetArea}...`, "searching");
-    addLog(`Search radius: ${searchRadius} miles`, "info");
+    addLog(`Sources: ${sourceNames} | Radius: ${searchRadius} miles`, "info");
     launchMutation.mutate();
   };
 
@@ -242,6 +258,30 @@ export default function LeadHunter() {
                         </SelectContent>
                       </Select>
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Sources
+                  </label>
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-craigslist">
+                      <Checkbox
+                        checked={sources.craigslist}
+                        onCheckedChange={(checked) => setSources(s => ({ ...s, craigslist: !!checked }))}
+                        disabled={isHunting}
+                      />
+                      <span className="text-sm">Craigslist</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-facebook">
+                      <Checkbox
+                        checked={sources.facebook}
+                        onCheckedChange={(checked) => setSources(s => ({ ...s, facebook: !!checked }))}
+                        disabled={isHunting}
+                      />
+                      <span className="text-sm">Facebook Marketplace</span>
+                    </label>
                   </div>
                 </div>
 

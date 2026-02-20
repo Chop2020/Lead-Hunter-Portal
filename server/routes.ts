@@ -382,6 +382,8 @@ export async function registerRoutes(
     try {
       const parsed = insertScrapeSchema.pick({ targetArea: true, searchRadius: true }).parse(req.body);
       const leadType = req.body.leadType || "cars";
+      const requestedSources: string[] = Array.isArray(req.body.sources) ? req.body.sources : ["craigslist"];
+      const sourcesStr = requestedSources.join(",");
 
       const webhookUrl = await storage.getSetting("n8n_webhook_url");
       if (!webhookUrl) {
@@ -401,6 +403,7 @@ export async function registerRoutes(
         status: "running",
         hotLeadsFound: 0,
         totalListings: 0,
+        sources: sourcesStr,
       });
 
       broadcastToClients({
@@ -420,6 +423,7 @@ export async function registerRoutes(
             area: parsed.targetArea,
             radius: parsed.searchRadius,
             lead_type: leadType,
+            sources: requestedSources,
             callback_url: callbackUrl,
           }),
         });
@@ -542,6 +546,7 @@ export async function registerRoutes(
             dealerAddress: item.dealer_address || item.dealerAddress || null,
             listingUrl: item.listing_url || item.listingUrl || item.url || null,
             imageUrl: item.image_url || item.imageUrl || null,
+            source: item.source || null,
             isHot: (isHot || (motivationScore != null && motivationScore > 85)) ? 1 : 0,
             motivationScore: motivationScore,
             aiReasoning: aiReasoning,

@@ -76,6 +76,11 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrape
                 <MapPin className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                 <span className="text-sm font-medium truncate">{scrape.targetArea}</span>
                 <span className="text-xs text-muted-foreground">{scrape.searchRadius} mi</span>
+                {scrape.sources && scrape.sources.split(",").map((src) => (
+                  <Badge key={src} variant="outline" className="text-[10px] px-1.5 py-0">
+                    {src === "facebook" ? "FB" : src === "craigslist" ? "CL" : src}
+                  </Badge>
+                ))}
               </div>
               <div className="flex items-center gap-3 mt-1 flex-wrap">
                 <span className="flex items-center gap-1 text-xs text-muted-foreground">

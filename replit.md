@@ -1,6 +1,6 @@
 # Overview
 
-This is a **Lead Hunter** application — a car dealership lead scraping tool that allows users to specify a target area and search radius, then scrapes Craigslist car-by-owner listings using Apify's cheerio-scraper. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, classifies HOT leads using keyword analysis and price thresholds, maintains a status log, and stores all scraped car listings in a PostgreSQL database. Users can select individual leads via checkboxes and export them to a Google Sheet with full listing details and date added.
+This is a **Lead Hunter** application — a car dealership lead scraping tool that allows users to specify a target area, search radius, and marketplace sources (Craigslist and/or Facebook Marketplace), then scrapes car-by-owner listings using Apify scrapers via n8n workflows. The app displays real-time scrape progress via WebSocket updates, shows a radar animation during active scrapes, classifies HOT leads using keyword analysis and price thresholds, maintains a status log, and stores all scraped car listings in a PostgreSQL database. Users can select individual leads via checkboxes and export them to a Google Sheet with full listing details and date added. Leads can be sent directly to the Appraisal Tool via "Send to Appraisal" buttons, pre-filling vehicle data and showing the original asking price alongside MMR wholesale valuation for instant deal analysis.
 
 # User Preferences
 

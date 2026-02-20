@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import type { Lead } from "@shared/schema";
+import { useLocation } from "wouter";
 import {
   Flame,
   ExternalLink,
@@ -24,6 +25,7 @@ import {
   Brain,
   Zap,
   ArrowLeft,
+  ClipboardCheck,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -77,6 +79,21 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
+
+  const sendToAppraisal = (lead: Lead) => {
+    const params = new URLSearchParams();
+    if (lead.year) params.set("year", String(lead.year));
+    if (lead.make) params.set("make", lead.make);
+    if (lead.model) params.set("model", lead.model);
+    if (lead.trim) params.set("trim", lead.trim);
+    if (lead.mileage) params.set("mileage", String(lead.mileage));
+    if (lead.price) params.set("askingPrice", String(lead.price));
+    if (lead.listingUrl) params.set("listingUrl", lead.listingUrl);
+    if (lead.title) params.set("title", lead.title);
+    if (lead.vin) params.set("vin", lead.vin);
+    setLocation(`/appraisal?${params.toString()}`);
+  };
 
   const { data: leads = [], isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/scrapes", scrapeId, "leads"],
@@ -239,18 +256,32 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
               </div>
             )}
 
-            {detailLead.listingUrl && (
-              <a
-                href={detailLead.listingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-sm text-primary"
-                data-testid="link-detail-listing"
-              >
-                View Original Listing
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {detailLead.listingUrl && (
+                <a
+                  href={detailLead.listingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-sm text-primary"
+                  data-testid="link-detail-listing"
+                >
+                  View Original Listing
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+              {(detailLead.year || detailLead.make || detailLead.model) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => sendToAppraisal(detailLead)}
+                  data-testid="button-send-to-appraisal"
+                  className="text-xs"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
+                  Send to Appraisal
+                </Button>
+              )}
+            </div>
 
             {(detailLead.aiReasoning || detailLead.motivationScore != null) && (
               <div className="space-y-2" data-testid="ai-insights-section">
@@ -369,6 +400,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     selected={selectedIds.has(lead.id)}
                     onToggle={() => toggleSelect(lead.id)}
                     onClick={() => setDetailLead(lead)}
+                    onSendToAppraisal={() => sendToAppraisal(lead)}
                   />
                 ))}
               </div>
@@ -391,6 +423,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     selected={selectedIds.has(lead.id)}
                     onToggle={() => toggleSelect(lead.id)}
                     onClick={() => setDetailLead(lead)}
+                    onSendToAppraisal={() => sendToAppraisal(lead)}
                   />
                 ))}
               </div>
@@ -402,7 +435,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   );
 }
 
-function LeadCard({ lead, selected, onToggle, onClick }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void }) {
+function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void; onSendToAppraisal: () => void }) {
   return (
     <div
       className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""}`}
@@ -430,6 +463,11 @@ function LeadCard({ lead, selected, onToggle, onClick }: { lead: Lead; selected:
               <Badge className="bg-emerald-600 text-white text-xs shrink-0" data-testid={`badge-high-intent-${lead.id}`}>
                 <Zap className="w-3 h-3 mr-0.5" />
                 High Intent
+              </Badge>
+            )}
+            {lead.source && lead.source !== "craigslist" && (
+              <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
+                {lead.source === "facebook" ? "FB Marketplace" : lead.source}
               </Badge>
             )}
           </div>
@@ -488,8 +526,8 @@ function LeadCard({ lead, selected, onToggle, onClick }: { lead: Lead; selected:
         </div>
       )}
 
-      {lead.listingUrl && (
-        <div className="pl-6">
+      <div className="flex items-center gap-3 pl-6 flex-wrap">
+        {lead.listingUrl && (
           <a
             href={lead.listingUrl}
             target="_blank"
@@ -501,8 +539,18 @@ function LeadCard({ lead, selected, onToggle, onClick }: { lead: Lead; selected:
             View Listing
             <ExternalLink className="w-3 h-3" />
           </a>
-        </div>
-      )}
+        )}
+        {(lead.year || lead.make || lead.model) && (
+          <button
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+            data-testid={`button-appraise-${lead.id}`}
+            onClick={(e) => { e.stopPropagation(); onSendToAppraisal(); }}
+          >
+            <ClipboardCheck className="w-3 h-3" />
+            Appraise
+          </button>
+        )}
+      </div>
     </div>
   );
 }

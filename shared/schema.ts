@@ -27,6 +27,7 @@ export const scrapes = pgTable("scrapes", {
   hotLeadsFound: integer("hot_leads_found").notNull().default(0),
   totalListings: integer("total_listings").notNull().default(0),
   status: text("status").notNull().default("pending"),
+  sources: text("sources").notNull().default("craigslist"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -60,6 +61,7 @@ export const leads = pgTable("leads", {
   dealerAddress: text("dealer_address"),
   listingUrl: text("listing_url"),
   imageUrl: text("image_url"),
+  source: text("source").default("craigslist"),
   isHot: integer("is_hot").notNull().default(0),
   motivationScore: integer("motivation_score"),
   aiReasoning: text("ai_reasoning"),

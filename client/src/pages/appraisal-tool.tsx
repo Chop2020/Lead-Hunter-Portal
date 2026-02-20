@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck } from "lucide-react";
 import { Link } from "wouter";
 
 interface NhtsaRecall {
@@ -310,6 +310,48 @@ export default function AppraisalTool() {
   const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
   const [hasFloodDamage, setHasFloodDamage] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
+  const [leadAskingPrice, setLeadAskingPrice] = useState<number | null>(null);
+  const [leadListingUrl, setLeadListingUrl] = useState<string | null>(null);
+  const [leadTitle, setLeadTitle] = useState<string | null>(null);
+  const [prefillApplied, setPrefillApplied] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const year = params.get("year");
+    const make = params.get("make");
+    const model = params.get("model");
+    const trim = params.get("trim");
+    const mileage = params.get("mileage");
+    const askingPrice = params.get("askingPrice");
+    const listingUrl = params.get("listingUrl");
+    const title = params.get("title");
+    const vin = params.get("vin");
+
+    if (vin) {
+      setSearchTab("vin");
+      setVinInput(vin);
+      if (mileage) setMileageInput(mileage);
+      if (askingPrice) setLeadAskingPrice(parseInt(askingPrice));
+      if (listingUrl) setLeadListingUrl(listingUrl);
+      if (title) setLeadTitle(title);
+      setPrefillApplied(true);
+    } else if (year || make || model) {
+      setSearchTab("mmy");
+      if (year) setMmyYear(year);
+      if (make) setMmyMake(make);
+      if (model) setMmyModel(model);
+      if (trim) setMmyTrim(trim);
+      if (mileage) setMileageInput(mileage);
+      if (askingPrice) setLeadAskingPrice(parseInt(askingPrice));
+      if (listingUrl) setLeadListingUrl(listingUrl);
+      if (title) setLeadTitle(title);
+      setPrefillApplied(true);
+    }
+
+    if (year || make || model || vin) {
+      window.history.replaceState({}, "", "/appraisal");
+    }
+  }, []);
 
   const handleScanResult = useCallback((scannedVin: string) => {
     setVinInput(scannedVin);
@@ -628,6 +670,22 @@ export default function AppraisalTool() {
           </div>
         </div>
 
+        {prefillApplied && (
+          <div data-testid="lead-prefill-banner" className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-sm">
+              <ClipboardCheck className="w-4 h-4 text-primary shrink-0" />
+              <span>
+                <span className="font-medium">Sent from Lead Hunter</span>
+                {leadTitle && <span className="text-muted-foreground"> — {leadTitle}</span>}
+                {leadAskingPrice && <span className="text-muted-foreground"> — Asking ${leadAskingPrice.toLocaleString()}</span>}
+              </span>
+            </div>
+            <Button size="sm" variant="ghost" className="text-xs shrink-0" onClick={() => { setPrefillApplied(false); setLeadAskingPrice(null); setLeadListingUrl(null); setLeadTitle(null); }}>
+              <X className="w-3 h-3 mr-1" /> Dismiss
+            </Button>
+          </div>
+        )}
+
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-6">
             <Tabs value={searchTab} onValueChange={setSearchTab}>
@@ -918,6 +976,50 @@ export default function AppraisalTool() {
                 <DollarSign className="w-4 h-4 text-green-500" />
                 <span className="text-sm font-medium">MMR-Style Valuation</span>
               </div>
+
+              {leadAskingPrice && decoded && hasValuation && (() => {
+                const wholesale = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+                const spread = leadAskingPrice - wholesale;
+                const spreadPct = wholesale > 0 ? Math.round((spread / wholesale) * 100) : 0;
+                const isGoodDeal = spread < 0;
+                const isFairDeal = spreadPct >= 0 && spreadPct <= 15;
+                return (
+                  <div data-testid="lead-price-comparison" className={`rounded-lg border-2 p-4 space-y-2 ${isGoodDeal ? "border-emerald-500/50 bg-emerald-500/5" : isFairDeal ? "border-amber-500/50 bg-amber-500/5" : "border-red-500/30 bg-red-500/5"}`}>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <Tag className="w-4 h-4 text-muted-foreground" />
+                        <span className="text-sm font-medium">Lead Hunter Price Analysis</span>
+                      </div>
+                      {leadListingUrl && (
+                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-primary">
+                          View Listing <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                    {leadTitle && <p className="text-xs text-muted-foreground truncate">{leadTitle}</p>}
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Asking Price</p>
+                        <p className="text-base font-bold" data-testid="text-asking-price">${leadAskingPrice.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Wholesale</p>
+                        <p className="text-base font-bold text-amber-500">${wholesale.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Spread</p>
+                        <p className={`text-base font-bold ${isGoodDeal ? "text-emerald-500" : isFairDeal ? "text-amber-500" : "text-red-500"}`} data-testid="text-spread">
+                          {spread >= 0 ? "+" : "-"}${Math.abs(spread).toLocaleString()} ({spreadPct >= 0 ? "+" : ""}{spreadPct}%)
+                        </p>
+                      </div>
+                    </div>
+                    <p className={`text-xs font-medium ${isGoodDeal ? "text-emerald-400" : isFairDeal ? "text-amber-400" : "text-red-400"}`}>
+                      {isGoodDeal ? "Below wholesale — strong buy opportunity" : isFairDeal ? "Near wholesale — reasonable deal" : spreadPct <= 30 ? "Above wholesale — negotiate down" : "Significantly above wholesale — overpriced"}
+                    </p>
+                  </div>
+                );
+              })()}
+
               {hasValuation ? (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
