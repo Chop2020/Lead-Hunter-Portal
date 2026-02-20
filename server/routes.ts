@@ -774,6 +774,48 @@ export async function registerRoutes(
     }
   });
 
+  const getConditionLabel = (g: number): string => {
+    if (g <= 1.0) return "Rough — significant mechanical/cosmetic issues, may not pass inspection";
+    if (g <= 1.5) return "Rough to Below Average — major wear, significant reconditioning needed";
+    if (g <= 2.0) return "Below Average — noticeable wear, minor mechanical issues, cosmetic damage";
+    if (g <= 2.5) return "Below Average to Average — moderate wear, some cosmetic/mechanical concerns";
+    if (g <= 3.0) return "Average — normal wear for age/miles, runs and drives, no major issues";
+    if (g <= 3.5) return "Average to Clean — slightly above average, minor wear only";
+    if (g <= 4.0) return "Clean — above average condition, well maintained, minimal wear";
+    if (g <= 4.5) return "Clean to Outstanding — very well maintained, near-excellent condition";
+    return "Outstanding — exceptional condition, like new, no visible wear";
+  };
+
+  const getConditionAdjustment = (g: number): string => {
+    if (g <= 1.0) return "Deduct 36-42% from baseline wholesale value. Bottom-dollar auction vehicle.";
+    if (g < 2.0) {
+      const pctLow = Math.round(36 - (g - 1.0) * (36 - 22));
+      const pctHigh = Math.round(42 - (g - 1.0) * (42 - 28));
+      return `Deduct ${pctLow}-${pctHigh}% from baseline wholesale value. Condition ${g}/5 means significant reconditioning cost.`;
+    }
+    if (g <= 2.0) return "Deduct 22-28% from baseline wholesale value. Below-average condition.";
+    if (g < 3.0) {
+      const pctLow = Math.round(22 - (g - 2.0) * 22);
+      const pctHigh = Math.round(28 - (g - 2.0) * 28);
+      if (pctLow <= 0) return "Approximately baseline wholesale value with minimal deduction.";
+      return `Deduct ${pctLow}-${pctHigh}% from baseline wholesale value. Condition ${g}/5 is between below-average and average.`;
+    }
+    if (g <= 3.0) return "Use baseline wholesale value (no condition adjustment). This is the standard MMR grade 3.0 value.";
+    if (g < 4.0) {
+      const pctLow = Math.round((g - 3.0) * 8);
+      const pctHigh = Math.round((g - 3.0) * 14);
+      if (pctLow <= 0) return "Approximately baseline wholesale value with minimal premium.";
+      return `Add ${pctLow}-${pctHigh}% to baseline wholesale value. Condition ${g}/5 is above average.`;
+    }
+    if (g <= 4.0) return "Add 4-8% to baseline wholesale value. Clean, well-maintained.";
+    if (g < 5.0) {
+      const pctLow = Math.round(4 + (g - 4.0) * (14 - 4));
+      const pctHigh = Math.round(8 + (g - 4.0) * (18 - 8));
+      return `Add ${pctLow}-${pctHigh}% to baseline wholesale value. Condition ${g}/5 is excellent.`;
+    }
+    return "Add 10-18% to baseline wholesale value. Exceptional condition commands top premium.";
+  };
+
   app.post("/api/vin/decode", async (req, res) => {
     try {
       const { vin, mileage, conditionGrade, vehicleHistory } = req.body;
@@ -782,7 +824,7 @@ export async function registerRoutes(
         return;
       }
       const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
-      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? conditionGrade : 3;
+      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? Math.round(conditionGrade * 10) / 10 : 3;
 
       const history = vehicleHistory && typeof vehicleHistory === "object" ? vehicleHistory : null;
       const histOwners = history?.owners && typeof history.owners === "number" ? history.owners : 1;
@@ -888,23 +930,8 @@ export async function registerRoutes(
       let wholesaleValue: number | null = null;
       let retailValue: number | null = null;
 
-      const conditionLabels: Record<number, string> = {
-        1: "Rough — significant mechanical/cosmetic issues, may not pass inspection",
-        2: "Below Average — noticeable wear, minor mechanical issues, cosmetic damage",
-        3: "Average — normal wear for age/miles, runs and drives, no major issues",
-        4: "Clean — above average condition, well maintained, minimal wear",
-        5: "Outstanding — exceptional condition, like new, no visible wear",
-      };
-      const conditionLabel = conditionLabels[grade] || conditionLabels[3];
-
-      const conditionAdjustments: Record<number, string> = {
-        1: "Deduct 30-42% from baseline wholesale value. These vehicles sell at auction for bottom-dollar — mechanical/cosmetic issues make them risky buys.",
-        2: "Deduct 15-22% from baseline wholesale value. Below-average condition means higher reconditioning cost for the buyer.",
-        3: "Use baseline wholesale value (no condition adjustment). This is the standard MMR grade 3 value.",
-        4: "Add 4-8% to baseline wholesale value. Clean, well-maintained vehicles get a modest premium.",
-        5: "Add 8-14% to baseline wholesale value. Exceptional condition commands a premium at auction.",
-      };
-      const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
+      const conditionLabel = getConditionLabel(grade);
+      const conditionAdj = getConditionAdjustment(grade);
 
       if (year && make && model && process.env.OPENAI_API_KEY) {
         try {
@@ -971,8 +998,19 @@ STEP 2 — MILEAGE ADJUSTMENT:
 - Low-mile credit is CAPPED at +8% of base value maximum regardless of how far below expected
 - HARD CAP: Over 200k miles = wholesale max $1,800-$5,500
 
-STEP 3 — CONDITION GRADE ADJUSTMENT:
+STEP 3 — CONDITION GRADE ADJUSTMENT (THIS IS CRITICAL — MUST APPLY):
+The condition grade is ${grade}/5. This MUST noticeably change the wholesale value.
 ${conditionAdj}
+EXAMPLE: If a vehicle's Grade 3 baseline wholesale is $8,000:
+- Grade 1.0 → ~$4,960-$5,120 (deduct 36-42%)
+- Grade 2.0 → ~$6,240-$6,800 (deduct 15-22%)
+- Grade 2.5 → ~$7,120-$7,400 (deduct ~8-11%)
+- Grade 3.0 → $8,000 (baseline, no adjustment)
+- Grade 3.5 → ~$8,320-$8,560 (add ~4-7%)
+- Grade 4.0 → ~$8,320-$8,640 (add 4-8%)
+- Grade 4.5 → ~$8,720-$9,040 (add 9-13%)
+- Grade 5.0 → ~$8,800-$9,440 (add 10-18%)
+The benchmarks below are ALL for Grade 3. You MUST adjust from those benchmarks based on the actual grade ${grade}.
 
 STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%
@@ -1094,7 +1132,7 @@ Respond ONLY with valid JSON (no markdown):
       }
 
       const actualMileage = mileage && typeof mileage === "number" && mileage > 0 ? mileage : null;
-      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? conditionGrade : 3;
+      const grade = conditionGrade && typeof conditionGrade === "number" && conditionGrade >= 1 && conditionGrade <= 5 ? Math.round(conditionGrade * 10) / 10 : 3;
 
       const history = vehicleHistory && typeof vehicleHistory === "object" ? vehicleHistory : null;
       const histOwners = history?.owners && typeof history.owners === "number" ? history.owners : 1;
@@ -1144,23 +1182,8 @@ Respond ONLY with valid JSON (no markdown):
       let wholesaleValue: number | null = null;
       let retailValue: number | null = null;
 
-      const conditionLabels: Record<number, string> = {
-        1: "Rough — significant mechanical/cosmetic issues, may not pass inspection",
-        2: "Below Average — noticeable wear, minor mechanical issues, cosmetic damage",
-        3: "Average — normal wear for age/miles, runs and drives, no major issues",
-        4: "Clean — above average condition, well maintained, minimal wear",
-        5: "Outstanding — exceptional condition, like new, no visible wear",
-      };
-      const conditionLabel = conditionLabels[grade] || conditionLabels[3];
-
-      const conditionAdjustments: Record<number, string> = {
-        1: "Deduct 30-42% from baseline wholesale value. These vehicles sell at auction for bottom-dollar — mechanical/cosmetic issues make them risky buys.",
-        2: "Deduct 15-22% from baseline wholesale value. Below-average condition means higher reconditioning cost for the buyer.",
-        3: "Use baseline wholesale value (no condition adjustment). This is the standard MMR grade 3 value.",
-        4: "Add 4-8% to baseline wholesale value. Clean, well-maintained vehicles get a modest premium.",
-        5: "Add 8-14% to baseline wholesale value. Exceptional condition commands a premium at auction.",
-      };
-      const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
+      const conditionLabel = getConditionLabel(grade);
+      const conditionAdj = getConditionAdjustment(grade);
 
       if (process.env.OPENAI_API_KEY) {
         try {
@@ -1221,8 +1244,19 @@ STEP 2 — MILEAGE ADJUSTMENT:
 - Low-mile credit is CAPPED at +8% of base value maximum regardless of how far below expected
 - HARD CAP: Over 200k miles = wholesale max $1,800-$5,500
 
-STEP 3 — CONDITION GRADE ADJUSTMENT:
+STEP 3 — CONDITION GRADE ADJUSTMENT (THIS IS CRITICAL — MUST APPLY):
+The condition grade is ${grade}/5. This MUST noticeably change the wholesale value.
 ${conditionAdj}
+EXAMPLE: If a vehicle's Grade 3 baseline wholesale is $8,000:
+- Grade 1.0 → ~$4,960-$5,120 (deduct 36-42%)
+- Grade 2.0 → ~$6,240-$6,800 (deduct 15-22%)
+- Grade 2.5 → ~$7,120-$7,400 (deduct ~8-11%)
+- Grade 3.0 → $8,000 (baseline, no adjustment)
+- Grade 3.5 → ~$8,320-$8,560 (add ~4-7%)
+- Grade 4.0 → ~$8,320-$8,640 (add 4-8%)
+- Grade 4.5 → ~$8,720-$9,040 (add 9-13%)
+- Grade 5.0 → ~$8,800-$9,440 (add 10-18%)
+The benchmarks below are ALL for Grade 3. You MUST adjust from those benchmarks based on the actual grade ${grade}.
 
 STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%

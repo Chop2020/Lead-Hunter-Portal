@@ -297,7 +297,7 @@ export default function AppraisalTool() {
   const [mmyModel, setMmyModel] = useState("");
   const [mmyTrim, setMmyTrim] = useState("");
   const [mileageInput, setMileageInput] = useState("");
-  const [conditionGrade, setConditionGrade] = useState("3");
+  const [conditionGrade, setConditionGrade] = useState("3.0");
   const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
@@ -416,7 +416,7 @@ export default function AppraisalTool() {
     decodeMutation.mutate({
       vin: cleaned,
       mileage: mileage && mileage > 0 ? mileage : undefined,
-      conditionGrade: parseInt(conditionGrade) || 3,
+      conditionGrade: parseFloat(conditionGrade) || 3,
       vehicleHistory: hasHistory ? {
         owners,
         accidents,
@@ -443,7 +443,7 @@ export default function AppraisalTool() {
       model: mmyModel.trim(),
       trim: mmyTrim.trim() || undefined,
       mileage: mileage && mileage > 0 ? mileage : undefined,
-      conditionGrade: parseInt(conditionGrade) || 3,
+      conditionGrade: parseFloat(conditionGrade) || 3,
       vehicleHistory: hasHistory ? {
         owners,
         accidents,
@@ -795,25 +795,56 @@ export default function AppraisalTool() {
                 <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                   Condition Grade
                 </label>
-                <Select
-                  value={conditionGrade}
-                  onValueChange={setConditionGrade}
-                  disabled={decodeMutation.isPending || mmyMutation.isPending}
-                >
-                  <SelectTrigger data-testid="select-condition-grade">
-                    <SelectValue placeholder="Select grade" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">1 — Rough</SelectItem>
-                    <SelectItem value="2">2 — Below Average</SelectItem>
-                    <SelectItem value="3">3 — Average</SelectItem>
-                    <SelectItem value="4">4 — Clean</SelectItem>
-                    <SelectItem value="5">5 — Outstanding</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  MMR-style 1-5 scale. Affects wholesale value.
-                </p>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3">
+                    <Input
+                      data-testid="input-condition-grade"
+                      type="number"
+                      min="1.0"
+                      max="5.0"
+                      step="0.1"
+                      value={conditionGrade}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "") { setConditionGrade(""); return; }
+                        const num = parseFloat(val);
+                        if (!isNaN(num) && num >= 0 && num <= 6) setConditionGrade(val);
+                      }}
+                      onBlur={() => {
+                        const num = parseFloat(conditionGrade);
+                        if (isNaN(num) || num < 1) setConditionGrade("1.0");
+                        else if (num > 5) setConditionGrade("5.0");
+                        else setConditionGrade(Math.round(num * 10) / 10 + "");
+                      }}
+                      disabled={decodeMutation.isPending || mmyMutation.isPending}
+                      className="w-20 text-center font-mono"
+                    />
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">
+                      {parseFloat(conditionGrade) <= 1.5 ? "Rough" :
+                       parseFloat(conditionGrade) <= 2.5 ? "Below Avg" :
+                       parseFloat(conditionGrade) <= 3.5 ? "Average" :
+                       parseFloat(conditionGrade) <= 4.5 ? "Clean" : "Outstanding"}
+                    </span>
+                  </div>
+                  <input
+                    data-testid="slider-condition-grade"
+                    type="range"
+                    min="1.0"
+                    max="5.0"
+                    step="0.1"
+                    value={conditionGrade || "3.0"}
+                    onChange={(e) => setConditionGrade(e.target.value)}
+                    disabled={decodeMutation.isPending || mmyMutation.isPending}
+                    className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-primary"
+                  />
+                  <div className="flex justify-between text-[10px] text-muted-foreground">
+                    <span>1.0 Rough</span>
+                    <span>2.0</span>
+                    <span>3.0 Avg</span>
+                    <span>4.0</span>
+                    <span>5.0 Outstanding</span>
+                  </div>
+                </div>
               </div>
             </div>
 
