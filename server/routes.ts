@@ -898,11 +898,11 @@ export async function registerRoutes(
       const conditionLabel = conditionLabels[grade] || conditionLabels[3];
 
       const conditionAdjustments: Record<number, string> = {
-        1: "Deduct 24-34% from baseline wholesale value. These vehicles often sell at auction for bottom-dollar.",
-        2: "Deduct 9-16% from baseline wholesale value.",
-        3: "Use baseline wholesale value (no condition adjustment).",
-        4: "Add 4-9% to baseline wholesale value.",
-        5: "Add 9-16% to baseline wholesale value.",
+        1: "Deduct 30-42% from baseline wholesale value. These vehicles sell at auction for bottom-dollar — mechanical/cosmetic issues make them risky buys.",
+        2: "Deduct 15-22% from baseline wholesale value. Below-average condition means higher reconditioning cost for the buyer.",
+        3: "Use baseline wholesale value (no condition adjustment). This is the standard MMR grade 3 value.",
+        4: "Add 4-8% to baseline wholesale value. Clean, well-maintained vehicles get a modest premium.",
+        5: "Add 8-14% to baseline wholesale value. Exceptional condition commands a premium at auction.",
       };
       const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
 
@@ -932,7 +932,7 @@ export async function registerRoutes(
             messages: [
               {
                 role: "system",
-                content: `You are a wholesale vehicle valuation algorithm modeled after Manheim MMR (Manheim Market Report) — the gold standard for wholesale auction pricing. You produce WHOLESALE AUCTION values, NOT retail or private-party values.
+                content: `You are a wholesale vehicle valuation algorithm that produces values matching Manheim MMR (Manheim Market Report) — the industry standard for wholesale auction pricing. Your values must be realistic WHOLESALE AUCTION prices, NOT retail, NOT private-party, NOT what a dealer would list it for.
 
 VEHICLE: ${vehicleDesc}
 AGE: ${vehicleAge} years old
@@ -946,73 +946,89 @@ VEHICLE HISTORY:
 - Accidents reported: ${histAccidents}
 - Title status: ${histTitleStatus}${histFrameDamage ? "\n- FRAME / STRUCTURAL DAMAGE REPORTED" : ""}${histAirbagDeploy ? "\n- AIRBAG(S) DEPLOYED" : ""}${histFloodDamage ? "\n- FLOOD DAMAGE REPORTED" : ""}
 
-=== WHOLESALE VALUATION METHODOLOGY (MMR-STYLE) ===
+=== WHOLESALE VALUATION METHODOLOGY ===
 
-STEP 1 — BASE DEPRECIATION FROM MSRP:
-- Year 1: lose 22-28% of MSRP (avg 24%)
-- Year 2: lose additional 14-18% (cumulative ~38-42%)
-- Year 3: lose additional 11-14% (cumulative ~48-54%)
-- Year 4: lose additional 8-11% (cumulative ~56-63%)
-- Year 5: lose additional 7-9% (cumulative ~62-71%)
-- Years 6-10: lose 4-7% per year
-- Years 10+: lose 3-4% per year, floor at 8-12% of original MSRP
-- WHOLESALE values are typically 18-28% BELOW retail/private-party asking prices
+STEP 1 — REMAINING VALUE AS % OF ORIGINAL MSRP (wholesale, grade 3 baseline):
+These are the WHOLESALE percentages — what % of original MSRP the vehicle is worth at auction:
+- Year 1: 68-72% of MSRP
+- Year 2: 55-60% of MSRP
+- Year 3: 44-50% of MSRP
+- Year 4: 36-42% of MSRP
+- Year 5: 30-36% of MSRP
+- Year 6: 25-31% of MSRP
+- Year 7: 21-27% of MSRP
+- Year 8: 18-23% of MSRP
+- Year 9: 15-20% of MSRP
+- Year 10: 13-17% of MSRP
+- Year 11: 11-15% of MSRP
+- Year 12: 9-13% of MSRP
+- Year 13+: 7-11% of MSRP (floor ~5% of MSRP or $1,500 whichever is higher)
+IMPORTANT: These percentages already reflect WHOLESALE pricing. Do NOT apply an additional wholesale discount.
 
-STEP 2 — MILEAGE ADJUSTMENT (per-mile depreciation):
-- Average depreciation: $0.11/mile for ICE, $0.27/mile for EV
-- Segment rates per 1,000 miles ABOVE expected:
-  * Compact/sedan: -$125 to -$175 per 1,000 excess miles
-  * Midsize sedan: -$150 to -$200 per 1,000 excess miles
-  * Full-size/luxury sedan: -$200 to -$325 per 1,000 excess miles
-  * Compact SUV: -$150 to -$225 per 1,000 excess miles
-  * Midsize/Full SUV: -$175 to -$275 per 1,000 excess miles
-  * Pickup truck: -$150 to -$250 per 1,000 excess miles
-  * Sports car: -$225 to -$375 per 1,000 excess miles
-- Below-average mileage: add 60-75% of the above rates per 1,000 miles below expected
-- HARD CAP: Any vehicle over 200,000 miles wholesale max is $2,400-$6,750
+STEP 2 — MILEAGE ADJUSTMENT:
+- Above expected miles: deduct $0.08-$0.14 per excess mile (higher for luxury/sports)
+- Below expected miles: add ONLY $0.03-$0.06 per mile below expected (low-mile credit is SMALL — old vehicles with low miles still depreciate heavily by age alone)
+- Low-mile credit is CAPPED at +8% of base value maximum regardless of how far below expected
+- HARD CAP: Over 200k miles = wholesale max $1,800-$5,500
 
 STEP 3 — CONDITION GRADE ADJUSTMENT:
 ${conditionAdj}
 
-STEP 4 — VEHICLE HISTORY ADJUSTMENT (AutoCheck-style):
+STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%
 - 1 accident: -12%. 2 accidents: -23%. 3+ accidents: -35%
 - Rebuilt title: -28%. Salvage title: -48%. Lemon/buyback: -38%
 - Frame/structural damage: -32%. Airbag deployment: -18%. Flood damage: -42%
-- These percentages stack (capped at 85% max total history deduction)
-- Apply these BEFORE calculating the three output values
+- These stack (capped at 85% max total)
 
-STEP 5 — SEGMENT & MARKET FACTORS:
-- Pickup trucks and body-on-frame SUVs hold value 12-18% better than sedans
-- Luxury vehicles depreciate 28-42% faster than mainstream
-- Japanese brands (Toyota, Honda, Subaru) retain 6-12% more value
-- Korean brands retain 3-7% more than domestic
-- German luxury (BMW, Mercedes, Audi) depreciates fastest after year 3
-- EVs depreciate ~2.4x faster per mile than ICE
-- Diesel trucks command 8-14% premium over gas equivalents
+STEP 5 — SEGMENT FACTORS:
+- Trucks/body-on-frame SUVs: use the HIGHER end of the % range above
+- Luxury (BMW, Mercedes, Audi, Lexus): use LOWER end, they depreciate faster
+- Japanese mainstream (Toyota, Honda): use higher end, +5-8% retention bonus
+- Korean (Hyundai, Kia): roughly average, no adjustment
+- Domestic (Ford, Chevy, Dodge sedans): use lower end
+- EVs: depreciate 2x faster, use lower end minus additional 10-15%
 
-STEP 6 — OUTPUT THREE VALUES:
-1. "wholesale" = What this vehicle would sell for TODAY at a Manheim wholesale auction (the core MMR value)
-2. "retail" = Estimated dealer retail asking price (wholesale + 22-34% dealer markup + reconditioning)
-3. "privateParty" = What a private seller could realistically get (between wholesale and retail, typically wholesale + 11-18%)
+=== MMR CALIBRATION BENCHMARKS (Grade 3, clean title, average miles) ===
+Use these REAL MMR values to calibrate your output:
+- 2021 Toyota Camry LE (35k mi): wholesale ~$17,500-$19,200
+- 2020 Honda CR-V EX (48k mi): wholesale ~$18,800-$20,500
+- 2019 Ford F-150 XLT 4x4 (60k mi): wholesale ~$22,500-$25,800
+- 2018 Chevrolet Equinox LT (72k mi): wholesale ~$10,200-$12,400
+- 2017 Nissan Altima 2.5 S (85k mi): wholesale ~$6,800-$8,200
+- 2016 Hyundai Sonata SE (90k mi): wholesale ~$5,800-$7,200
+- 2015 Honda Civic LX (95k mi): wholesale ~$7,800-$9,400
+- 2014 Mazda CX-5 Touring (80k mi): wholesale ~$6,200-$7,800
+- 2014 Toyota RAV4 XLE (85k mi): wholesale ~$8,200-$10,100
+- 2013 Ford Escape SE (100k mi): wholesale ~$4,200-$5,800
+- 2012 Honda Accord LX (110k mi): wholesale ~$4,500-$6,200
+- 2010 Toyota Camry LE (130k mi): wholesale ~$3,200-$4,800
+- 2008 Honda CR-V EX (150k mi): wholesale ~$2,800-$4,200
+If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history).
+
+STEP 6 — OUTPUT:
+1. "wholesale" = Manheim auction wholesale value (what a dealer pays at auction TODAY)
+2. "retail" = Dealer retail asking price (wholesale + 35-55% markup for older vehicles, 25-40% for newer)
+3. "privateParty" = Private seller price (wholesale + 15-25%)
 
 === CRITICAL RULES ===
-- Your wholesale value should match what a dealer would actually pay at auction, NOT what they'd sell it for
-- If you know the original MSRP, start from there. If not, estimate MSRP for the vehicle.
-- NEVER output round numbers ending in 000 or 500. Use precise values like $14,275 or $8,825 or $22,350. Real auction prices are never round.
-- Be AGGRESSIVE with depreciation. Dealers complain when tools overvalue vehicles. It is MUCH better to be 8% too low than 4% too high.
-- The spread between wholesale and retail should be 22-34% (dealer gross margin + reconditioning)
+- ALWAYS err on the LOW side. It is far better to be $500-$1,000 too low than $500 too high. Dealers will reject your tool if values are inflated.
+- Your wholesale value = what a dealer would ACTUALLY BID at a Manheim auction lane. This is NOT retail, NOT private party.
+- For vehicles 8+ years old: wholesale is almost always under $12,000 unless it's a truck, Toyota/Lexus SUV, or specialty vehicle.
+- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs.
+- NEVER output round numbers ending in 000 or 500. Use precise values like $6,725 or $4,275 or $8,850.
+- Cross-check your answer against the calibration benchmarks above. If your value is more than 20% above a similar benchmark, REDUCE it.
 
 Respond ONLY with valid JSON (no markdown):
-{"wholesale": 12275, "retail": 16450, "privateParty": 14325, "note": "Brief explanation of key valuation factors"}`,
+{"wholesale": 6725, "retail": 10450, "privateParty": 8125, "note": "Brief explanation"}`,
               },
               {
                 role: "user",
                 content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5. History: ${histOwners} owner(s), ${histAccidents} accident(s), ${histTitleStatus} title${histFrameDamage ? ", frame damage" : ""}${histAirbagDeploy ? ", airbag deployed" : ""}${histFloodDamage ? ", flood damage" : ""}.`,
               },
             ],
-            temperature: 0.15,
-            max_tokens: 200,
+            temperature: 0.1,
+            max_tokens: 250,
           });
 
           const content = aiResponse.choices[0]?.message?.content?.trim();
@@ -1138,11 +1154,11 @@ Respond ONLY with valid JSON (no markdown):
       const conditionLabel = conditionLabels[grade] || conditionLabels[3];
 
       const conditionAdjustments: Record<number, string> = {
-        1: "Deduct 24-34% from baseline wholesale value. These vehicles often sell at auction for bottom-dollar.",
-        2: "Deduct 9-16% from baseline wholesale value.",
-        3: "Use baseline wholesale value (no condition adjustment).",
-        4: "Add 4-9% to baseline wholesale value.",
-        5: "Add 9-16% to baseline wholesale value.",
+        1: "Deduct 30-42% from baseline wholesale value. These vehicles sell at auction for bottom-dollar — mechanical/cosmetic issues make them risky buys.",
+        2: "Deduct 15-22% from baseline wholesale value. Below-average condition means higher reconditioning cost for the buyer.",
+        3: "Use baseline wholesale value (no condition adjustment). This is the standard MMR grade 3 value.",
+        4: "Add 4-8% to baseline wholesale value. Clean, well-maintained vehicles get a modest premium.",
+        5: "Add 8-14% to baseline wholesale value. Exceptional condition commands a premium at auction.",
       };
       const conditionAdj = conditionAdjustments[grade] || conditionAdjustments[3];
 
@@ -1166,7 +1182,7 @@ Respond ONLY with valid JSON (no markdown):
             messages: [
               {
                 role: "system",
-                content: `You are a wholesale vehicle valuation algorithm modeled after Manheim MMR (Manheim Market Report) — the gold standard for wholesale auction pricing. You produce WHOLESALE AUCTION values, NOT retail or private-party values.
+                content: `You are a wholesale vehicle valuation algorithm that produces values matching Manheim MMR (Manheim Market Report) — the industry standard for wholesale auction pricing. Your values must be realistic WHOLESALE AUCTION prices, NOT retail, NOT private-party, NOT what a dealer would list it for.
 
 VEHICLE: ${vehicleDesc}
 AGE: ${vehicleAge} years old
@@ -1180,75 +1196,91 @@ VEHICLE HISTORY:
 - Accidents reported: ${histAccidents}
 - Title status: ${histTitleStatus}${histFrameDamage ? "\n- FRAME / STRUCTURAL DAMAGE REPORTED" : ""}${histAirbagDeploy ? "\n- AIRBAG(S) DEPLOYED" : ""}${histFloodDamage ? "\n- FLOOD DAMAGE REPORTED" : ""}
 
-=== WHOLESALE VALUATION METHODOLOGY (MMR-STYLE) ===
+=== WHOLESALE VALUATION METHODOLOGY ===
 
-STEP 1 — BASE DEPRECIATION FROM MSRP:
-- Year 1: lose 22-28% of MSRP (avg 24%)
-- Year 2: lose additional 14-18% (cumulative ~38-42%)
-- Year 3: lose additional 11-14% (cumulative ~48-54%)
-- Year 4: lose additional 8-11% (cumulative ~56-63%)
-- Year 5: lose additional 7-9% (cumulative ~62-71%)
-- Years 6-10: lose 4-7% per year
-- Years 10+: lose 3-4% per year, floor at 8-12% of original MSRP
-- WHOLESALE values are typically 18-28% BELOW retail/private-party asking prices
+STEP 1 — REMAINING VALUE AS % OF ORIGINAL MSRP (wholesale, grade 3 baseline):
+These are the WHOLESALE percentages — what % of original MSRP the vehicle is worth at auction:
+- Year 1: 68-72% of MSRP
+- Year 2: 55-60% of MSRP
+- Year 3: 44-50% of MSRP
+- Year 4: 36-42% of MSRP
+- Year 5: 30-36% of MSRP
+- Year 6: 25-31% of MSRP
+- Year 7: 21-27% of MSRP
+- Year 8: 18-23% of MSRP
+- Year 9: 15-20% of MSRP
+- Year 10: 13-17% of MSRP
+- Year 11: 11-15% of MSRP
+- Year 12: 9-13% of MSRP
+- Year 13+: 7-11% of MSRP (floor ~5% of MSRP or $1,500 whichever is higher)
+IMPORTANT: These percentages already reflect WHOLESALE pricing. Do NOT apply an additional wholesale discount.
 
-STEP 2 — MILEAGE ADJUSTMENT (per-mile depreciation):
-- Average depreciation: $0.11/mile for ICE, $0.27/mile for EV
-- Segment rates per 1,000 miles ABOVE expected:
-  * Compact/sedan: -$125 to -$175 per 1,000 excess miles
-  * Midsize sedan: -$150 to -$200 per 1,000 excess miles
-  * Full-size/luxury sedan: -$200 to -$325 per 1,000 excess miles
-  * Compact SUV: -$150 to -$225 per 1,000 excess miles
-  * Midsize/Full SUV: -$175 to -$275 per 1,000 excess miles
-  * Pickup truck: -$150 to -$250 per 1,000 excess miles
-  * Sports car: -$225 to -$375 per 1,000 excess miles
-- Below-average mileage: add 60-75% of the above rates per 1,000 miles below expected
-- HARD CAP: Any vehicle over 200,000 miles wholesale max is $2,400-$6,750
+STEP 2 — MILEAGE ADJUSTMENT:
+- Above expected miles: deduct $0.08-$0.14 per excess mile (higher for luxury/sports)
+- Below expected miles: add ONLY $0.03-$0.06 per mile below expected (low-mile credit is SMALL — old vehicles with low miles still depreciate heavily by age alone)
+- Low-mile credit is CAPPED at +8% of base value maximum regardless of how far below expected
+- HARD CAP: Over 200k miles = wholesale max $1,800-$5,500
 
 STEP 3 — CONDITION GRADE ADJUSTMENT:
 ${conditionAdj}
 
-STEP 4 — VEHICLE HISTORY ADJUSTMENT (AutoCheck-style):
+STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - 1 owner: no deduction. 2 owners: -3%. 3 owners: -7%. 4+ owners: -12%
 - 1 accident: -12%. 2 accidents: -23%. 3+ accidents: -35%
 - Rebuilt title: -28%. Salvage title: -48%. Lemon/buyback: -38%
 - Frame/structural damage: -32%. Airbag deployment: -18%. Flood damage: -42%
-- These percentages stack (capped at 85% max total history deduction)
-- Apply these BEFORE calculating the three output values
+- These stack (capped at 85% max total)
 
-STEP 5 — SEGMENT & MARKET FACTORS:
-- Pickup trucks and body-on-frame SUVs hold value 12-18% better than sedans
-- Luxury vehicles depreciate 28-42% faster than mainstream
-- Japanese brands (Toyota, Honda, Subaru) retain 6-12% more value
-- Korean brands retain 3-7% more than domestic
-- German luxury (BMW, Mercedes, Audi) depreciates fastest after year 3
-- EVs depreciate ~2.4x faster per mile than ICE
-- Diesel trucks command 8-14% premium over gas equivalents
+STEP 5 — SEGMENT FACTORS:
+- Trucks/body-on-frame SUVs: use the HIGHER end of the % range above
+- Luxury (BMW, Mercedes, Audi, Lexus): use LOWER end, they depreciate faster
+- Japanese mainstream (Toyota, Honda): use higher end, +5-8% retention bonus
+- Korean (Hyundai, Kia): roughly average, no adjustment
+- Domestic (Ford, Chevy, Dodge sedans): use lower end
+- EVs: depreciate 2x faster, use lower end minus additional 10-15%
 
-STEP 6 — OUTPUT THREE VALUES:
-1. "wholesale" = What this vehicle would sell for TODAY at a Manheim wholesale auction (the core MMR value)
-2. "retail" = Estimated dealer retail asking price (wholesale + 22-34% dealer markup + reconditioning)
-3. "privateParty" = What a private seller could realistically get (between wholesale and retail, typically wholesale + 11-18%)
+=== MMR CALIBRATION BENCHMARKS (Grade 3, clean title, average miles) ===
+Use these REAL MMR values to calibrate your output:
+- 2021 Toyota Camry LE (35k mi): wholesale ~$17,500-$19,200
+- 2020 Honda CR-V EX (48k mi): wholesale ~$18,800-$20,500
+- 2019 Ford F-150 XLT 4x4 (60k mi): wholesale ~$22,500-$25,800
+- 2018 Chevrolet Equinox LT (72k mi): wholesale ~$10,200-$12,400
+- 2017 Nissan Altima 2.5 S (85k mi): wholesale ~$6,800-$8,200
+- 2016 Hyundai Sonata SE (90k mi): wholesale ~$5,800-$7,200
+- 2015 Honda Civic LX (95k mi): wholesale ~$7,800-$9,400
+- 2014 Mazda CX-5 Touring (80k mi): wholesale ~$6,200-$7,800
+- 2014 Toyota RAV4 XLE (85k mi): wholesale ~$8,200-$10,100
+- 2013 Ford Escape SE (100k mi): wholesale ~$4,200-$5,800
+- 2012 Honda Accord LX (110k mi): wholesale ~$4,500-$6,200
+- 2010 Toyota Camry LE (130k mi): wholesale ~$3,200-$4,800
+- 2008 Honda CR-V EX (150k mi): wholesale ~$2,800-$4,200
+If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history).
 
 Also identify the vehicle's body type, engine info, drivetrain, and other details based on your knowledge.
 
+STEP 6 — OUTPUT:
+1. "wholesale" = Manheim auction wholesale value (what a dealer pays at auction TODAY)
+2. "retail" = Dealer retail asking price (wholesale + 35-55% markup for older vehicles, 25-40% for newer)
+3. "privateParty" = Private seller price (wholesale + 15-25%)
+
 === CRITICAL RULES ===
-- Your wholesale value should match what a dealer would actually pay at auction, NOT what they'd sell it for
-- Estimate the original MSRP for the vehicle and start from there.
-- NEVER output round numbers ending in 000 or 500. Use precise values like $14,275 or $8,825 or $22,350. Real auction prices are never round.
-- Be AGGRESSIVE with depreciation. Dealers complain when tools overvalue vehicles. It is MUCH better to be 8% too low than 4% too high.
-- The spread between wholesale and retail should be 22-34% (dealer gross margin + reconditioning)
+- ALWAYS err on the LOW side. It is far better to be $500-$1,000 too low than $500 too high. Dealers will reject your tool if values are inflated.
+- Your wholesale value = what a dealer would ACTUALLY BID at a Manheim auction lane. This is NOT retail, NOT private party.
+- For vehicles 8+ years old: wholesale is almost always under $12,000 unless it's a truck, Toyota/Lexus SUV, or specialty vehicle.
+- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs.
+- NEVER output round numbers ending in 000 or 500. Use precise values like $6,725 or $4,275 or $8,850.
+- Cross-check your answer against the calibration benchmarks above. If your value is more than 20% above a similar benchmark, REDUCE it.
 
 Respond ONLY with valid JSON (no markdown):
-{"wholesale": 12275, "retail": 16450, "privateParty": 14325, "note": "Brief explanation of key valuation factors", "bodyStyle": "Sedan", "vehicleType": "PASSENGER CAR", "engineType": "2.5L 4-Cylinder", "driveType": "FWD", "transmission": "Automatic", "fuelType": "Gasoline", "cylinders": "4", "displacement": "2.5", "doors": "4", "msrp": 28500}`,
+{"wholesale": 6725, "retail": 10450, "privateParty": 8125, "note": "Brief explanation", "bodyStyle": "SUV", "vehicleType": "PASSENGER CAR", "engineType": "2.5L 4-Cylinder", "driveType": "AWD", "transmission": "Automatic", "fuelType": "Gasoline", "cylinders": "4", "displacement": "2.5", "doors": "4", "msrp": 25000}`,
               },
               {
                 role: "user",
                 content: `Calculate the wholesale auction value (MMR-style) for: ${vehicleDesc}. Mileage: ${mileageForValuation.toLocaleString()} (${mileageSource}). Condition: Grade ${grade}/5. History: ${histOwners} owner(s), ${histAccidents} accident(s), ${histTitleStatus} title${histFrameDamage ? ", frame damage" : ""}${histAirbagDeploy ? ", airbag deployed" : ""}${histFloodDamage ? ", flood damage" : ""}.`,
               },
             ],
-            temperature: 0.15,
-            max_tokens: 350,
+            temperature: 0.1,
+            max_tokens: 400,
           });
 
           const content = aiResponse.choices[0]?.message?.content?.trim();
