@@ -363,7 +363,7 @@ async function runDirectApifyScrape(
       });
 
       try {
-        const areaSlug = area.toLowerCase().replace(/[^a-z]/g, "").replace(/\s+/g, "");
+        const areaSlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "").replace(/[^a-z]/g, "");
         const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=`;
 
         const input = {
@@ -456,14 +456,14 @@ async function runDirectApifyScrape(
       });
 
       try {
+        const citySlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "-");
+        const fbSearchUrl = `https://www.facebook.com/marketplace/${citySlug}/vehicles?sortBy=creation_time_descend`;
         const fbInput = {
-          searchQuery: "car",
-          location: area,
+          startUrls: [{ url: fbSearchUrl }],
           maxItems: 50,
-          category: "vehicles",
         };
 
-        log(`Starting Facebook Marketplace Apify scrape for ${area}...`, "scraper");
+        log(`Starting Facebook Marketplace Apify scrape for ${area} with URL: ${fbSearchUrl}`, "scraper");
         const fbRun = await client.actor("apify/facebook-marketplace-scraper").call(fbInput, { waitSecs: 120 });
         const { items: fbItems } = await client.dataset(fbRun.defaultDatasetId).listItems();
 
