@@ -174,10 +174,27 @@ export default function LeadHunter() {
   });
 
   const handleScrapeClick = (scrape: Scrape) => {
-    if (scrape.status === "completed" && scrape.totalListings > 0) {
+    if (scrape.status === "completed") {
       setSelectedScrapeId(scrape.id);
       setSelectedScrapeArea(scrape.targetArea);
     }
+  };
+
+  const stopMutation = useMutation({
+    mutationFn: async (scrapeId: number) => {
+      const res = await apiRequest("POST", `/api/scrapes/${scrapeId}/stop`);
+      return res.json();
+    },
+    onSuccess: () => {
+      setIsHunting(false);
+      activeScrapeIdRef.current = null;
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+      toast({ title: "Search stopped", description: "Any results found so far are now available to view." });
+    },
+  });
+
+  const handleScrapeStop = (scrapeId: number) => {
+    stopMutation.mutate(scrapeId);
   };
 
   const handleScrapeDelete = (scrapeId: number) => {
@@ -337,6 +354,7 @@ export default function LeadHunter() {
                   isLoading={scrapesLoading}
                   onScrapeClick={handleScrapeClick}
                   onScrapeDelete={handleScrapeDelete}
+                  onScrapeStop={handleScrapeStop}
                   selectedScrapeId={selectedScrapeId}
                 />
               </div>

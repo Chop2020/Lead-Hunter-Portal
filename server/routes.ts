@@ -773,6 +773,31 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/scrapes/:id/stop", async (req, res) => {
+    try {
+      const scrapeId = parseInt(req.params.id);
+      if (isNaN(scrapeId)) {
+        res.status(400).json({ message: "Invalid scrape ID" });
+        return;
+      }
+      const scrape = await storage.getScrapeById(scrapeId);
+      if (!scrape) {
+        res.status(404).json({ message: "Scrape not found" });
+        return;
+      }
+      const leads = await storage.getLeadsByScrapeId(scrapeId);
+      const hotCount = leads.filter((l) => l.isHot).length;
+      await storage.updateScrape(scrapeId, {
+        status: "completed",
+        totalListings: leads.length,
+        hotLeadsFound: hotCount,
+      });
+      res.json({ success: true, totalListings: leads.length, hotLeadsFound: hotCount });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.delete("/api/scrapes/:id", async (req, res) => {
     try {
       const scrapeId = parseInt(req.params.id);

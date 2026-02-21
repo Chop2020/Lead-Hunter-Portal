@@ -2,13 +2,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Scrape } from "@shared/schema";
-import { MapPin, Clock, Flame, BarChart3, Eye, X, Loader2 } from "lucide-react";
+import { MapPin, Clock, Flame, BarChart3, Eye, X, Loader2, Square } from "lucide-react";
 
 interface ScrapeHistoryTableProps {
   scrapes: Scrape[];
   isLoading: boolean;
   onScrapeClick?: (scrape: Scrape) => void;
   onScrapeDelete?: (scrapeId: number) => void;
+  onScrapeStop?: (scrapeId: number) => void;
   selectedScrapeId?: number | null;
 }
 
@@ -39,7 +40,7 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge variant="secondary" className="text-[10px]">{status}</Badge>;
 }
 
-export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrapeDelete, selectedScrapeId }: ScrapeHistoryTableProps) {
+export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrapeDelete, onScrapeStop, selectedScrapeId }: ScrapeHistoryTableProps) {
   if (isLoading) {
     return (
       <div className="space-y-3 p-4">
@@ -63,7 +64,7 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrape
   return (
     <div className="space-y-2 p-3" data-testid="scrape-history-list">
       {scrapes.map((scrape) => {
-        const isClickable = scrape.status === "completed" && scrape.totalListings > 0;
+        const isClickable = scrape.status === "completed";
         const isSelected = selectedScrapeId === scrape.id;
 
         return (
@@ -133,6 +134,20 @@ export function ScrapeHistoryTable({ scrapes, isLoading, onScrapeClick, onScrape
                 </div>
                 <div className="flex items-center gap-1.5">
                   <StatusBadge status={scrape.status} />
+                  {scrape.status === "running" && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      data-testid={`button-stop-scrape-${scrape.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onScrapeStop?.(scrape.id);
+                      }}
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                      Stop
+                    </Button>
+                  )}
                   {isClickable && (
                     <Button
                       size="sm"
