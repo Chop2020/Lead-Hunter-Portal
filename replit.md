@@ -104,9 +104,11 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 The app scrapes directly via Apify — no external workflow tools needed:
 
 1. **Craigslist** — Uses `apify/cheerio-scraper` actor to scrape car-by-owner listings for the target area
-2. **Facebook Marketplace** — Uses `apify/facebook-marketplace-scraper` actor (if available)
-3. **AI Analysis** — After leads are saved, built-in server-side AI analysis runs via `server/ai-analysis.ts` using OpenAI GPT-4o-mini (requires OPENAI_API_KEY secret). Leads are analyzed in batches of 5 for seller motivation scoring.
-4. **Background Processing** — Scrapes run in background with WebSocket progress updates. The `/api/scrapes/launch` endpoint returns immediately with a scrape ID.
+2. **Facebook Marketplace** — Uses `apify/facebook-marketplace-scraper` actor with startUrls pointing to marketplace vehicle category pages
+3. **Reddit** — Uses `trudax/reddit-scraper` actor to search car-selling subreddits and posts by area, filtering for sale-related keywords
+4. **OfferUp** — Uses `igolaizola/offerup-scraper` actor with zip code lookup for the target area
+5. **AI Analysis** — After leads are saved, built-in server-side AI analysis runs via `server/ai-analysis.ts` using OpenAI GPT-4o-mini (requires OPENAI_API_KEY secret). Leads are analyzed in batches of 5 for seller motivation scoring.
+6. **Background Processing** — Scrapes run in background with WebSocket progress updates. The `/api/scrapes/launch` endpoint returns immediately with a scrape ID.
 
 Required secret: `APIFY_API_TOKEN` for Apify API access.
 

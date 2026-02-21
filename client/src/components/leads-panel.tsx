@@ -465,9 +465,9 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal }: { le
                 High Intent
               </Badge>
             )}
-            {lead.source && lead.source !== "craigslist" && (
+            {lead.source && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
-                {lead.source === "facebook" ? "FB Marketplace" : lead.source}
+                {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source}
               </Badge>
             )}
           </div>

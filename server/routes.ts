@@ -337,6 +337,46 @@ async function processIncomingLeads(
   return { insertedLeads, hotLeadCount };
 }
 
+const AREA_ZIP_MAP: Record<string, string> = {
+  "lakeland": "33801", "tampa": "33602", "orlando": "32801", "miami": "33101",
+  "jacksonville": "32099", "tallahassee": "32301", "fort lauderdale": "33301",
+  "st petersburg": "33701", "gainesville": "32601", "sarasota": "34236",
+  "naples": "34102", "pensacola": "32501", "daytona beach": "32114",
+  "ocala": "34471", "clearwater": "33755", "kissimmee": "34741",
+  "atlanta": "30301", "houston": "77001", "dallas": "75201", "austin": "78701",
+  "san antonio": "78201", "phoenix": "85001", "los angeles": "90001",
+  "san diego": "92101", "denver": "80201", "seattle": "98101",
+  "portland": "97201", "nashville": "37201", "charlotte": "28201",
+  "raleigh": "27601", "columbus": "43085", "detroit": "48201",
+  "chicago": "60601", "new york": "10001", "boston": "02101",
+  "philadelphia": "19101", "las vegas": "89101", "memphis": "38101",
+  "new orleans": "70112", "kansas city": "64101", "indianapolis": "46201",
+  "milwaukee": "53201", "minneapolis": "55401", "st louis": "63101",
+  "cleveland": "44101", "pittsburgh": "15201", "cincinnati": "45201",
+  "san francisco": "94101", "sacramento": "95814", "richmond": "23219",
+  "baltimore": "21201", "salt lake city": "84101", "oklahoma city": "73101",
+  "louisville": "40201", "birmingham": "35201", "charleston": "29401",
+};
+
+async function getZipCodeForArea(area: string): Promise<string> {
+  const cityName = area.toLowerCase().replace(/,.*$/, "").trim();
+  if (AREA_ZIP_MAP[cityName]) {
+    return AREA_ZIP_MAP[cityName];
+  }
+  try {
+    const res = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(area.replace(/,\s*/, "/"))}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.places && data.places[0]) {
+        return data.places[0]["post code"];
+      }
+    }
+  } catch {}
+  const zipMatch = area.match(/\b(\d{5})\b/);
+  if (zipMatch) return zipMatch[1];
+  return "33801";
+}
+
 async function runDirectApifyScrape(
   scrapeId: number,
   area: string,
@@ -493,6 +533,135 @@ async function runDirectApifyScrape(
           type: "scrape_update",
           scrapeId,
           message: `Facebook Marketplace scrape error: ${fbErr.message}`,
+          logType: "warning",
+          status: "running",
+        });
+      }
+    }
+
+    if (sources.includes("reddit")) {
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `Searching Reddit for car listings in ${area}...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      try {
+        const cityName = area.replace(/,.*$/, "").trim();
+        const redditInput = {
+          searches: [
+            `${cityName} car for sale`,
+            `${cityName} selling car`,
+            `${cityName} vehicle for sale`,
+          ],
+          maxItems: 50,
+          maxPostCount: 30,
+          sort: "New",
+          time: "month",
+          proxy: {
+            useApifyProxy: true,
+          },
+        };
+
+        log(`Starting Reddit Apify scrape for ${area}...`, "scraper");
+        const redditRun = await client.actor("trudax/reddit-scraper").call(redditInput, { waitSecs: 120 });
+        const { items: redditItems } = await client.dataset(redditRun.defaultDatasetId).listItems();
+
+        const redditLeads = redditItems
+          .filter((item: any) => {
+            const text = ((item.title || "") + " " + (item.body || item.selftext || "")).toLowerCase();
+            return text.includes("sale") || text.includes("sell") || text.includes("$") || text.includes("obo") || text.includes("price");
+          })
+          .map((item: any) => {
+            const bodyText = (item.body || item.selftext || "").substring(0, 500);
+            const priceMatch = bodyText.match(/\$[\d,]+/);
+            const postUrl = item.permalink ? `https://www.reddit.com${item.permalink}` : (item.url || null);
+
+            return {
+              title: item.title || "Untitled",
+              price: priceMatch ? priceMatch[0] : null,
+              url: postUrl,
+              listing_url: postUrl,
+              image_url: item.thumbnail && item.thumbnail !== "self" && item.thumbnail !== "default" ? item.thumbnail : null,
+              location: item.subreddit ? `r/${item.subreddit}` : area,
+              source: "reddit",
+            };
+          });
+
+        allLeads.push(...redditLeads);
+
+        log(`Reddit scrape returned ${redditLeads.length} listings`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Reddit: found ${redditLeads.length} listings related to ${area}`,
+          logType: "info",
+          status: "running",
+        });
+      } catch (redditErr: any) {
+        log(`Reddit scrape error: ${redditErr.message}`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Reddit scrape error: ${redditErr.message}`,
+          logType: "warning",
+          status: "running",
+        });
+      }
+    }
+
+    if (sources.includes("offerup")) {
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `Searching OfferUp in ${area}...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      try {
+        const offerupInput = {
+          query: "car for sale",
+          zipCode: await getZipCodeForArea(area),
+          fetchDetails: false,
+          proxyConfiguration: {
+            useApifyProxy: true,
+            apifyProxyGroups: ["RESIDENTIAL"],
+          },
+        };
+
+        log(`Starting OfferUp Apify scrape for ${area}...`, "scraper");
+        const offerupRun = await client.actor("igolaizola/offerup-scraper").call(offerupInput, { waitSecs: 120 });
+        const { items: offerupItems } = await client.dataset(offerupRun.defaultDatasetId).listItems();
+
+        const offerupLeads = offerupItems.map((item: any) => ({
+          title: item.title || item.name || "Untitled",
+          price: item.price || item.amount || null,
+          url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
+          listing_url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
+          image_url: item.image || item.imageUrl || item.photo || (item.images && item.images[0]) || null,
+          location: item.location || item.locationName || area,
+          source: "offerup",
+        }));
+
+        allLeads.push(...offerupLeads);
+
+        log(`OfferUp scrape returned ${offerupLeads.length} listings`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `OfferUp: found ${offerupLeads.length} listings in ${area}`,
+          logType: "info",
+          status: "running",
+        });
+      } catch (offerupErr: any) {
+        log(`OfferUp scrape error: ${offerupErr.message}`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `OfferUp scrape error: ${offerupErr.message}`,
           logType: "warning",
           status: "running",
         });

@@ -26,7 +26,7 @@ import type { Scrape } from "@shared/schema";
 export default function LeadHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("25");
-  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean }>({ craigslist: true, facebook: false });
+  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; reddit: boolean; offerup: boolean }>({ craigslist: true, facebook: false, reddit: false, offerup: false });
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
   const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
@@ -110,6 +110,8 @@ export default function LeadHunter() {
       const selectedSources = [
         ...(sources.craigslist ? ["craigslist"] : []),
         ...(sources.facebook ? ["facebook"] : []),
+        ...(sources.reddit ? ["reddit"] : []),
+        ...(sources.offerup ? ["offerup"] : []),
       ];
       const res = await apiRequest("POST", "/api/scrapes/launch", {
         targetArea,
@@ -134,7 +136,7 @@ export default function LeadHunter() {
   });
 
   const handleLaunch = () => {
-    if (!sources.craigslist && !sources.facebook) {
+    if (!sources.craigslist && !sources.facebook && !sources.reddit && !sources.offerup) {
       toast({
         title: "Source Required",
         description: "Select at least one marketplace source to search.",
@@ -153,7 +155,7 @@ export default function LeadHunter() {
     setLogs([]);
     setSelectedScrapeId(null);
     setIsHunting(true);
-    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook Marketplace"].filter(Boolean).join(" + ");
+    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook Marketplace", sources.reddit && "Reddit", sources.offerup && "OfferUp"].filter(Boolean).join(" + ");
     addLog(`Initializing scraper for ${targetArea}...`, "searching");
     addLog(`Sources: ${sourceNames} | Radius: ${searchRadius} miles`, "info");
     launchMutation.mutate();
@@ -281,6 +283,22 @@ export default function LeadHunter() {
                         disabled={isHunting}
                       />
                       <span className="text-sm">Facebook Marketplace</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-reddit">
+                      <Checkbox
+                        checked={sources.reddit}
+                        onCheckedChange={(checked) => setSources(s => ({ ...s, reddit: !!checked }))}
+                        disabled={isHunting}
+                      />
+                      <span className="text-sm">Reddit</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-offerup">
+                      <Checkbox
+                        checked={sources.offerup}
+                        onCheckedChange={(checked) => setSources(s => ({ ...s, offerup: !!checked }))}
+                        disabled={isHunting}
+                      />
+                      <span className="text-sm">OfferUp</span>
                     </label>
                   </div>
                 </div>
