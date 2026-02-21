@@ -325,16 +325,21 @@ export default function LeadHunter() {
             </Card>
 
             <Card>
-              <div className="px-4 py-3 border-b">
-                <h2 className="text-sm font-medium">Scrape History</h2>
+              <div className="px-4 py-3 border-b flex items-center justify-between">
+                <h2 className="text-sm font-medium">Previous Searches</h2>
+                {scrapes.length > 0 && (
+                  <span className="text-xs text-muted-foreground">{scrapes.length} searches</span>
+                )}
               </div>
-              <ScrapeHistoryTable
-                scrapes={scrapes}
-                isLoading={scrapesLoading}
-                onScrapeClick={handleScrapeClick}
-                onScrapeDelete={handleScrapeDelete}
-                selectedScrapeId={selectedScrapeId}
-              />
+              <div className="max-h-[400px] overflow-y-auto">
+                <ScrapeHistoryTable
+                  scrapes={scrapes}
+                  isLoading={scrapesLoading}
+                  onScrapeClick={handleScrapeClick}
+                  onScrapeDelete={handleScrapeDelete}
+                  selectedScrapeId={selectedScrapeId}
+                />
+              </div>
             </Card>
           </div>
 
