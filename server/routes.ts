@@ -2161,5 +2161,198 @@ Respond ONLY with valid JSON (no markdown):
     }
   });
 
+  // =============================================
+  // Classic Car Market Valuator
+  // =============================================
+  app.post("/api/classic-valuator", async (req, res) => {
+    try {
+      const validAreas = ["newyork", "losangeles", "chicago", "houston", "phoenix", "philadelphia", "dallas", "atlanta", "miami", "detroit", "seattle", "denver", "nashville", "portland", "lasvegas", "austin", "charlotte", "sandiego", "sfbay", "tampa"];
+      const schema = z.object({
+        year: z.coerce.number().min(1885).max(2005),
+        make: z.string().min(1),
+        model: z.string().min(1),
+        trim: z.string().optional().default(""),
+        conditionGrade: z.coerce.number().min(1).max(5),
+        area: z.string().optional().default("newyork").refine(v => validAreas.includes(v), { message: "Invalid metro area" }),
+      });
+
+      const parsed = schema.parse(req.body);
+      const conditionLabels: Record<number, string> = {
+        1: "Concours (Show Quality)",
+        2: "Excellent",
+        3: "Good (Driver Quality)",
+        4: "Fair",
+        5: "Project / Parts Car",
+      };
+      const conditionLabel = conditionLabels[parsed.conditionGrade] || "Unknown";
+      const vehicleStr = `${parsed.year} ${parsed.make} ${parsed.model}${parsed.trim ? " " + parsed.trim : ""}`;
+
+      log(`Classic Valuator: Appraising ${vehicleStr}, Condition ${parsed.conditionGrade} (${conditionLabel})`, "vin");
+
+      // Run OpenAI valuation and Craigslist comps in parallel
+      const openaiKey = process.env.OPENAI_API_KEY;
+      const apifyToken = process.env.APIFY_API_TOKEN;
+
+      // 1. OpenAI auction-based valuation
+      let valuation: any = null;
+      if (openaiKey) {
+        try {
+          const OpenAI = (await import("openai")).default;
+          const openai = new OpenAI({ apiKey: openaiKey });
+
+          const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, and Hagerty valuation guides.
+
+Appraise this vehicle: ${vehicleStr}
+Condition Grade: ${parsed.conditionGrade} (${conditionLabel})
+
+Provide a JSON response with these fields:
+{
+  "baseAuctionAverage": <number - average recent auction result in USD for this model in Good/driver condition, based on your knowledge of real auction results>,
+  "adjustedValue": <number - value adjusted for the specified condition grade>,
+  "rangeLow": <number - low end of the value range for this condition>,
+  "rangeHigh": <number - high end of the value range for this condition>,
+  "confidence": <number 1-100 - how confident you are in this estimate>,
+  "marketHeat": <"Rising" | "Stable" | "Cooling" - based on whether recent sales trend higher, flat, or lower than historical average>,
+  "marketHeatReason": <string - brief explanation of the market trend>,
+  "conditionMultiplier": <number - the multiplier applied (e.g. 1.4 for Concours, 1.0 for Good, 0.4 for Project)>,
+  "notableAuctionResults": [
+    {"venue": "<auction house>", "price": <number>, "date": "<approximate date>", "notes": "<brief note about the sale>"}
+  ],
+  "appraisalNarrative": <string - 2-3 sentence professional appraisal narrative explaining the value, desirability factors, and market position>,
+  "era": <string - e.g. "Pre-War", "1950s", "Muscle Era (1960s-70s)", "1980s", "Modern Classic (1990s-2000s)">,
+  "desirabilityFactors": [<string array of what makes this car valuable or not, e.g. "Iconic muscle car", "Strong collector following", "Limited production">],
+  "investmentOutlook": <"Strong Buy" | "Buy" | "Hold" | "Sell" - investment recommendation>
+}
+
+Condition Multiplier Guidelines:
+- Grade 1 (Concours): 1.35-1.50x base (show-winning, frame-off restoration or exceptional original)
+- Grade 2 (Excellent): 1.10-1.25x base (well-maintained, minor cosmetic wear only)
+- Grade 3 (Good): 1.00x base (solid driver, everything works, normal wear)
+- Grade 4 (Fair): 0.65-0.80x base (runs/drives, needs cosmetic/mechanical attention)
+- Grade 5 (Project): 0.30-0.50x base (needs major restoration, may not run)
+
+Use your knowledge of REAL auction data. If you don't have good data on this specific model, lower your confidence score accordingly. Return ONLY valid JSON.`;
+
+          const response = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [{ role: "user", content: prompt }],
+            temperature: 0.3,
+            max_tokens: 1500,
+          });
+
+          const content = response.choices[0]?.message?.content || "";
+          const jsonMatch = content.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            valuation = JSON.parse(jsonMatch[0]);
+          }
+        } catch (aiErr: any) {
+          log(`Classic Valuator AI error: ${aiErr.message}`, "vin");
+        }
+      }
+
+      // 2. Craigslist comparable listings via Apify
+      let comps: any[] = [];
+      if (apifyToken) {
+        try {
+          const { ApifyClient } = await import("apify-client");
+          const client = new ApifyClient({ token: apifyToken });
+          const searchQuery = `${parsed.make} ${parsed.model}`.trim();
+          const searchArea = parsed.area;
+
+          const startUrls = [
+            `https://${searchArea}.craigslist.org/search/cta?query=${encodeURIComponent(searchQuery)}`,
+            `https://${searchArea}.craigslist.org/search/cto?query=${encodeURIComponent(searchQuery)}`,
+          ];
+
+          const input = {
+            startUrls: startUrls.map(url => ({ url })),
+            pageFunction: `async function pageFunction(context) {
+              const { $, request } = context;
+              const results = [];
+              const seenTitles = new Set();
+              $('li.cl-static-search-result, li.cl-search-result, .result-row, .cl-search-result-item, li[data-pid]').each((i, el) => {
+                if (results.length >= 15) return false;
+                const $el = $(el);
+                const title = ($el.find('.titlestring').text() || $el.find('.posting-title .label').text() || $el.find('.result-title').text() || $el.find('a .label').text() || $el.find('a').first().text()).trim();
+                const price = ($el.find('.priceinfo').text() || $el.find('.result-price').text() || $el.find('.price').text()).trim();
+                const link = $el.find('a').attr('href') || '';
+                const location = ($el.find('.meta .subreddit').text() || $el.find('.result-hood').text() || $el.find('.meta').text() || $el.find('.location').text()).trim();
+                if (title && title.length > 3 && !seenTitles.has(title)) {
+                  seenTitles.add(title);
+                  results.push({
+                    title,
+                    price: price || 'No price listed',
+                    url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                    location: location || '${searchArea}',
+                  });
+                }
+              });
+              return results;
+            }`,
+            maxPagesPerCrawl: 2,
+            maxConcurrency: 1,
+          };
+
+          const run = await client.actor("apify/cheerio-scraper").call(input, { waitSecs: 60 });
+          const { items } = await client.dataset(run.defaultDatasetId).listItems();
+
+          for (const item of items) {
+            if (Array.isArray(item)) {
+              comps.push(...item);
+            } else if (item.title) {
+              comps.push(item);
+            }
+          }
+
+          comps = comps.slice(0, 10).map(c => ({
+            title: c.title || "Untitled",
+            price: c.price || "No price",
+            url: c.url || "",
+            location: c.location || searchArea,
+          }));
+
+          log(`Classic Valuator: Found ${comps.length} comparable listings for ${vehicleStr}`, "vin");
+        } catch (compErr: any) {
+          log(`Classic Valuator comps error: ${compErr.message}`, "vin");
+        }
+      }
+
+      // Parse prices from comps for market analysis
+      const compPrices = comps
+        .map(c => {
+          const match = (c.price || "").replace(/,/g, "").match(/(\d+)/);
+          return match ? parseInt(match[1]) : null;
+        })
+        .filter((p): p is number => p !== null && p > 500);
+
+      const avgCompPrice = compPrices.length > 0 ? Math.round(compPrices.reduce((a, b) => a + b, 0) / compPrices.length) : null;
+      const lowestComp = compPrices.length > 0 ? Math.min(...compPrices) : null;
+      const highestComp = compPrices.length > 0 ? Math.max(...compPrices) : null;
+
+      res.json({
+        success: true,
+        vehicle: vehicleStr,
+        year: parsed.year,
+        make: parsed.make,
+        model: parsed.model,
+        trim: parsed.trim,
+        conditionGrade: parsed.conditionGrade,
+        conditionLabel,
+        valuation,
+        comparables: {
+          listings: comps,
+          count: comps.length,
+          avgPrice: avgCompPrice,
+          lowestPrice: lowestComp,
+          highestPrice: highestComp,
+          area: parsed.area,
+        },
+      });
+    } catch (error: any) {
+      log(`Classic Valuator error: ${error.message}`, "vin");
+      res.status(500).json({ message: `Valuation failed: ${error.message}` });
+    }
+  });
+
   return httpServer;
 }

@@ -35,6 +35,7 @@ import {
   TrendingUp,
   Star,
   ArrowLeft,
+  Gavel,
 } from "lucide-react";
 import { Link } from "wouter";
 import type { ClassicScrape, ClassicLead } from "@shared/schema";
@@ -378,6 +379,11 @@ export default function ClassicHunter() {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <Link href="/classic-valuator">
+              <Button size="sm" variant="ghost" data-testid="button-valuator">
+                <Gavel className="w-4 h-4 mr-1" /> Valuator
+              </Button>
+            </Link>
             <Link href="/">
               <Button size="sm" variant="ghost" data-testid="button-lead-hunter">
                 <Crosshair className="w-4 h-4 mr-1" /> Lead Hunter

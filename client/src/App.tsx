@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import LeadHunter from "@/pages/lead-hunter";
 import ClassicHunter from "@/pages/classic-hunter";
+import ClassicValuator from "@/pages/classic-valuator";
 import Settings from "@/pages/settings";
 import AppraisalTool from "@/pages/appraisal-tool";
 import { useEffect } from "react";
@@ -15,6 +16,7 @@ function Router() {
     <Switch>
       <Route path="/" component={LeadHunter} />
       <Route path="/classics" component={ClassicHunter} />
+      <Route path="/classic-valuator" component={ClassicValuator} />
       <Route path="/settings" component={Settings} />
       <Route path="/appraisal" component={AppraisalTool} />
       <Route component={NotFound} />
