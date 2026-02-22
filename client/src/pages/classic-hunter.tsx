@@ -201,7 +201,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
                       )}
                       {lead.source && (
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                          {lead.source === "craigslist" ? "CL" : lead.source === "facebook" ? "FB" : lead.source}
+                          {lead.source === "craigslist" ? "CL" : lead.source === "facebook" ? "FB" : lead.source === "hemmings" ? "Hemmings" : lead.source === "classiccars" ? "CC.com" : lead.source === "copart" ? "Copart" : lead.source === "bat" ? "BaT" : lead.source === "carsandbids" ? "C&B" : lead.source}
                         </Badge>
                       )}
                     </div>
@@ -232,7 +232,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
 export default function ClassicHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("50");
-  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean }>({ craigslist: true, facebook: false });
+  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; hemmings: boolean; classiccars: boolean; copart: boolean; bat: boolean; carsandbids: boolean }>({ craigslist: true, facebook: false, hemmings: false, classiccars: false, copart: false, bat: false, carsandbids: false });
   const [searchKeywords, setSearchKeywords] = useState("");
   const [era, setEra] = useState("all");
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -295,6 +295,11 @@ export default function ClassicHunter() {
       const selectedSources = [
         ...(sources.craigslist ? ["craigslist"] : []),
         ...(sources.facebook ? ["facebook"] : []),
+        ...(sources.hemmings ? ["hemmings"] : []),
+        ...(sources.classiccars ? ["classiccars"] : []),
+        ...(sources.copart ? ["copart"] : []),
+        ...(sources.bat ? ["bat"] : []),
+        ...(sources.carsandbids ? ["carsandbids"] : []),
       ];
       const res = await apiRequest("POST", "/api/classic/scrapes/launch", {
         targetArea,
@@ -338,7 +343,8 @@ export default function ClassicHunter() {
   });
 
   const handleLaunch = () => {
-    if (!sources.craigslist && !sources.facebook) {
+    const anySourceSelected = sources.craigslist || sources.facebook || sources.hemmings || sources.classiccars || sources.copart || sources.bat || sources.carsandbids;
+    if (!anySourceSelected) {
       toast({ title: "Source Required", description: "Select at least one source to search.", variant: "destructive" });
       return;
     }
@@ -349,7 +355,7 @@ export default function ClassicHunter() {
     setLogs([]);
     setSelectedScrapeId(null);
     setIsHunting(true);
-    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook"].filter(Boolean).join(" + ");
+    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook", sources.hemmings && "Hemmings", sources.classiccars && "ClassicCars.com", sources.copart && "Copart", sources.bat && "Bring a Trailer", sources.carsandbids && "Cars & Bids"].filter(Boolean).join(" + ");
     addLog(`Initializing classic car search for ${targetArea}...`, "searching");
     addLog(`Sources: ${sourceNames} | Radius: ${searchRadius} mi | Era: ${era === "all" ? "All Eras" : era}`, "info");
     if (searchKeywords) addLog(`Keywords: ${searchKeywords}`, "info");
@@ -461,7 +467,7 @@ export default function ClassicHunter() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sources</label>
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Marketplaces</label>
                   <div className="flex flex-col gap-2">
                     <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-craigslist">
                       <Checkbox checked={sources.craigslist} onCheckedChange={(checked) => setSources(s => ({ ...s, craigslist: !!checked }))} disabled={isHunting} />
@@ -470,6 +476,32 @@ export default function ClassicHunter() {
                     <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-facebook">
                       <Checkbox checked={sources.facebook} onCheckedChange={(checked) => setSources(s => ({ ...s, facebook: !!checked }))} disabled={isHunting} />
                       <span className="text-sm">Facebook Marketplace</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hemmings">
+                      <Checkbox checked={sources.hemmings} onCheckedChange={(checked) => setSources(s => ({ ...s, hemmings: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">Hemmings</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-classiccars">
+                      <Checkbox checked={sources.classiccars} onCheckedChange={(checked) => setSources(s => ({ ...s, classiccars: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">ClassicCars.com</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Auctions</label>
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-bat">
+                      <Checkbox checked={sources.bat} onCheckedChange={(checked) => setSources(s => ({ ...s, bat: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">Bring a Trailer</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-carsandbids">
+                      <Checkbox checked={sources.carsandbids} onCheckedChange={(checked) => setSources(s => ({ ...s, carsandbids: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">Cars & Bids</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-copart">
+                      <Checkbox checked={sources.copart} onCheckedChange={(checked) => setSources(s => ({ ...s, copart: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">Copart</span>
                     </label>
                   </div>
                 </div>

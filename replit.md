@@ -116,6 +116,11 @@ The app scrapes directly via Apify — no external workflow tools needed:
 2. **Facebook Marketplace** — Uses `apify/facebook-marketplace-scraper` actor with startUrls pointing to marketplace vehicle category pages
 3. **Reddit** — Uses `trudax/reddit-scraper` actor to search car-selling subreddits and posts by area, filtering for sale-related keywords
 4. **OfferUp** — Uses `igolaizola/offerup-scraper` actor with zip code lookup for the target area
+5. **Hemmings** — Uses `ecomscrape/hemmings-cars-search-scraper` actor for classic/vintage car marketplace listings (Classic Hunter only)
+6. **ClassicCars.com** — Uses `ecomscrape/classiccars-com-search-scraper` actor for collector vehicle marketplace (Classic Hunter only)
+7. **Copart** — Uses `parseforge/copart-public-search-scraper` actor for salvage/auction vehicles with bid data (Classic Hunter only)
+8. **Bring a Trailer** — Uses `parseforge/bringatrailer-auctions-scraper` actor for enthusiast car auction listings (Classic Hunter only)
+9. **Cars & Bids** — Uses `ivanvs/cars-and-bids-scraper` actor for modern enthusiast auction listings (Classic Hunter only)
 5. **AI Analysis** — After leads are saved, built-in server-side AI analysis runs via `server/ai-analysis.ts` using OpenAI GPT-4o-mini (requires OPENAI_API_KEY secret). Leads are analyzed in batches of 5 for seller motivation scoring.
 6. **Background Processing** — Scrapes run in background with WebSocket progress updates. The `/api/scrapes/launch` endpoint returns immediately with a scrape ID.
 

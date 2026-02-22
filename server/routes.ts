@@ -1968,6 +1968,285 @@ Respond ONLY with valid JSON (no markdown):
         }
       }
 
+      // Hemmings.com scraping
+      if (sources.includes("hemmings")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Hemmings for classic cars...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const hemmingsSearch = customTerms[0] || "classic car";
+          const hemmingsInput = {
+            startUrls: [
+              { url: `https://www.hemmings.com/classifieds/cars-trucks-for-sale?q=${encodeURIComponent(hemmingsSearch)}` }
+            ],
+            maxItems: 30,
+          };
+
+          const hemmingsRun = await client.actor("ecomscrape/hemmings-cars-search-scraper").call(hemmingsInput, { waitSecs: 120 });
+          const { items: hemmingsItems } = await client.dataset(hemmingsRun.defaultDatasetId).listItems();
+
+          const hemmingsLeads = hemmingsItems.map((item: any) => ({
+            title: item.title || item.name || item.heading || "Untitled",
+            price: item.price || item.askingPrice || item.formattedPrice || null,
+            url: item.url || item.link || item.detailUrl || null,
+            listing_url: item.url || item.link || item.detailUrl || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            location: item.location || item.sellerLocation || item.dealerLocation || area,
+            source: "hemmings",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.mileage || null,
+          }));
+
+          allLeads.push(...hemmingsLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Hemmings returned ${hemmingsLeads.length} classic car listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (hemErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Hemmings error: ${hemErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      // ClassicCars.com scraping
+      if (sources.includes("classiccars")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching ClassicCars.com for listings...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const ccSearch = customTerms[0] || "classic";
+          const ccInput = {
+            startUrls: [
+              { url: `https://classiccars.com/listings/find/all-years/${encodeURIComponent(ccSearch)}` }
+            ],
+            maxItems: 30,
+          };
+
+          const ccRun = await client.actor("ecomscrape/classiccars-com-search-scraper").call(ccInput, { waitSecs: 120 });
+          const { items: ccItems } = await client.dataset(ccRun.defaultDatasetId).listItems();
+
+          const ccLeads = ccItems.map((item: any) => ({
+            title: item.title || item.name || item.heading || "Untitled",
+            price: item.price || item.askingPrice || item.formattedPrice || null,
+            url: item.url || item.link || item.detailUrl || null,
+            listing_url: item.url || item.link || item.detailUrl || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            location: item.location || item.dealerLocation || item.sellerLocation || area,
+            source: "classiccars",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.mileage || item.odometer || null,
+          }));
+
+          allLeads.push(...ccLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `ClassicCars.com returned ${ccLeads.length} listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (ccErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `ClassicCars.com error: ${ccErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      // Copart auction scraping
+      if (sources.includes("copart")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Copart auctions for classic vehicles...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const copartSearch = customTerms[0] || "classic";
+          const copartInput = {
+            startUrls: [
+              { url: `https://www.copart.com/lotSearchResults/?free=true&query=${encodeURIComponent(copartSearch)}` }
+            ],
+            maxItems: 25,
+          };
+
+          const copartRun = await client.actor("parseforge/copart-public-search-scraper").call(copartInput, { waitSecs: 120 });
+          const { items: copartItems } = await client.dataset(copartRun.defaultDatasetId).listItems();
+
+          const copartLeads = copartItems.map((item: any) => ({
+            title: item.title || item.lotTitle || item.name || `${item.year || ""} ${item.make || ""} ${item.model || ""}`.trim() || "Untitled",
+            price: item.currentBid || item.buyItNowPrice || item.price || null,
+            url: item.url || item.lotUrl || item.link || null,
+            listing_url: item.url || item.lotUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.lotImage || null,
+            location: item.location || item.yardName || item.yardCity || area,
+            source: "copart",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.odometer || item.mileage || null,
+          }));
+
+          allLeads.push(...copartLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Copart returned ${copartLeads.length} auction listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (copartErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Copart error: ${copartErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      // Bring a Trailer auction scraping
+      if (sources.includes("bat")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Bring a Trailer auctions...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const batSearch = customTerms[0] || "";
+          const batUrl = batSearch
+            ? `https://bringatrailer.com/auctions/?search=${encodeURIComponent(batSearch)}`
+            : `https://bringatrailer.com/auctions/`;
+          const batInput = {
+            startUrls: [{ url: batUrl }],
+            maxItems: 25,
+          };
+
+          const batRun = await client.actor("parseforge/bringatrailer-auctions-scraper").call(batInput, { waitSecs: 120 });
+          const { items: batItems } = await client.dataset(batRun.defaultDatasetId).listItems();
+
+          const batLeads = batItems.map((item: any) => ({
+            title: item.title || item.name || item.auctionTitle || "Untitled",
+            price: item.currentBid || item.highBid || item.price || item.soldPrice || null,
+            url: item.url || item.auctionUrl || item.link || null,
+            listing_url: item.url || item.auctionUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            location: item.location || item.sellerLocation || "",
+            source: "bat",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.mileage || item.odometer || null,
+          }));
+
+          allLeads.push(...batLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Bring a Trailer returned ${batLeads.length} auction listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (batErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Bring a Trailer error: ${batErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      // Cars & Bids auction scraping
+      if (sources.includes("carsandbids")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Cars & Bids auctions...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const cabInput = {
+            urls: [{ url: "https://carsandbids.com/" }],
+            onlyLiveAuctions: false,
+            maxNumberOfResults: 25,
+          };
+
+          const cabRun = await client.actor("ivanvs/cars-and-bids-scraper").call(cabInput, { waitSecs: 120 });
+          const { items: cabItems } = await client.dataset(cabRun.defaultDatasetId).listItems();
+
+          const cabLeads = cabItems.map((item: any) => ({
+            title: item.title || item.name || item.carTitle || "Untitled",
+            price: item.currentBid || item.price || item.highestBid || item.soldPrice || null,
+            url: item.url || item.auctionUrl || item.link || null,
+            listing_url: item.url || item.auctionUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            location: item.location || item.sellerLocation || "",
+            source: "carsandbids",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.mileage || item.odometer || null,
+          }));
+
+          allLeads.push(...cabLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Cars & Bids returned ${cabLeads.length} auction listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (cabErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Cars & Bids error: ${cabErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
       const seenTitles = new Set<string>();
       const dedupedLeads = allLeads.filter(item => {
         const key = (item.title || "").toLowerCase().trim();
@@ -2003,22 +2282,23 @@ Respond ONLY with valid JSON (no markdown):
         const parsed = parseTitleForVehicleInfo(title);
         const isHot = classifyClassicHotLead(title, price);
         if (isHot) hotCount++;
-        const detectedEra = detectEra(title, parsed.year);
+        const itemYear = item.year ? parseInt(item.year) : null;
+        const detectedEra = detectEra(title, itemYear || parsed.year);
 
         return {
           scrapeId,
           title,
           price,
-          year: parsed.year,
-          make: parsed.make,
-          model: parsed.model,
+          year: itemYear || parsed.year,
+          make: item.make || parsed.make,
+          model: item.model || parsed.model,
           trim: null as string | null,
           bodyStyle: null as string | null,
           engine: null as string | null,
           transmission: null as string | null,
           exteriorColor: null as string | null,
-          mileage: null as number | null,
-          vin: null as string | null,
+          mileage: item.mileage ? (parseInt(String(item.mileage).replace(/[^0-9]/g, "")) || null) : null,
+          vin: item.vin || null,
           listingUrl: item.listing_url || item.url || null,
           imageUrl: item.image_url || item.imageUrl || null,
           source: item.source || "craigslist",
