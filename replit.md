@@ -99,14 +99,19 @@ The `IStorage` interface in `server/storage.ts` defines the data access contract
 - **Condition Adjustments**: 40+ repair/reconditioning items in 6 categories with vehicle-type cost multipliers (truck 1.2x, SUV 1.15x, etc.) deducted from valuation
 - **Local Comparisons**: Search 30 major US metro areas on Craigslist for similar owner listings; displays lowest/average/highest asking prices and individual listing details
 
-## Classic Car Market Valuator
+## Classic Valuation Tool (Auction-Based)
 
-- **Route**: `/classic-valuator` — Standalone auction-based valuation tool for classic/vintage vehicles
-- **API**: `POST /api/classic-valuator` — Accepts {year, make, model, trim?, conditionGrade (1-5), area?}. Uses OpenAI GPT-4o-mini for auction-based valuation (Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, Hagerty knowledge) + Apify Craigslist scraping for current comparable listings. Returns estimated value, range, condition multiplier, market heat indicator, confidence score, notable auction results, desirability factors, investment outlook, and comparable listings with prices.
+- **Route**: `/classic-valuator` — Auction-based valuation tool for classic/vintage vehicles, mirrors Appraisal Tool structure with VIN/MMY tabs
+- **API**: `POST /api/classic-valuator` — Accepts {year, make, model, trim?, conditionGrade (1-5), mileage?, area?}. Uses OpenAI GPT-4o-mini for auction-based valuation (Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, Hagerty knowledge) + Apify Craigslist scraping for current comparable listings. Returns estimated value, range, condition multiplier, market heat indicator, confidence score, notable auction results, desirability factors, investment outlook, appraisal narrative, and comparable listings with prices.
+- **VIN Decode**: Uses NHTSA API via `POST /api/vin/decode` for vehicle identification, then auto-triggers classic valuation for pricing
+- **MMY Search**: Directly calls `/api/classic-valuator` for combined identification + auction-based pricing
 - **Condition Tiers**: 1=Concours (1.35-1.50x), 2=Excellent (1.10-1.25x), 3=Good (1.00x baseline), 4=Fair (0.65-0.80x), 5=Project (0.30-0.50x)
 - **Market Heat**: Rising/Stable/Cooling based on recent sales trends vs historical average
+- **Appraisal Certificate**: Rich display with fair market value, value range, market heat badge, confidence bar, notable auction results, desirability factors, investment outlook, and appraisal narrative
+- **Classic Condition Items**: 35 restoration-specific items across 6 categories (Chrome & Trim, Paint & Body, Interior, Mechanical, Glass & Weather, Wheels & Tires)
+- **Send from Classic Hunter**: URL param prefill with asking price comparison banner
 - **No DB storage**: Valuations are transient (not persisted to database)
-- **Frontend**: `client/src/pages/classic-valuator.tsx` — Vehicle form, condition grade selector, metro area picker, Appraisal Certificate display with value/range/confidence/auction comps/market heat/investment outlook
+- **Frontend**: `client/src/pages/classic-valuator.tsx`
 
 ## Direct Apify Scraping (No n8n)
 

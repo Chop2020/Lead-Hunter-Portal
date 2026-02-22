@@ -8,7 +8,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings, TrendingUp, Minus, Award, Star, Shield } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { Link } from "wouter";
 
 interface NhtsaRecall {
@@ -92,6 +94,40 @@ interface ComparablesResponse {
   area: string;
   results: ComparableResult[];
   count: number;
+}
+
+interface ClassicValuationResponse {
+  success: boolean;
+  vehicle: string;
+  year: number;
+  make: string;
+  model: string;
+  trim: string;
+  conditionGrade: number;
+  conditionLabel: string;
+  valuation: {
+    baseAuctionAverage: number;
+    adjustedValue: number;
+    rangeLow: number;
+    rangeHigh: number;
+    confidence: number;
+    marketHeat: "Rising" | "Stable" | "Cooling";
+    marketHeatReason: string;
+    conditionMultiplier: number;
+    notableAuctionResults: Array<{venue: string; price: number; date: string; notes: string}>;
+    appraisalNarrative: string;
+    era: string;
+    desirabilityFactors: string[];
+    investmentOutlook: "Strong Buy" | "Buy" | "Hold" | "Sell";
+  } | null;
+  comparables: {
+    listings: Array<{title: string; price: string; url: string; location: string}>;
+    count: number;
+    avgPrice: number | null;
+    lowestPrice: number | null;
+    highestPrice: number | null;
+    area: string;
+  };
 }
 
 interface ConditionItem {
@@ -296,6 +332,7 @@ export default function ClassicValuator() {
   const [mileageInput, setMileageInput] = useState("");
   const [conditionGrade, setConditionGrade] = useState("3.0");
   const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
+  const [classicValuation, setClassicValuation] = useState<ClassicValuationResponse | null>(null);
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
   const [compArea, setCompArea] = useState("newyork");
@@ -356,6 +393,32 @@ export default function ClassicValuator() {
     toast({ title: "VIN Scanned", description: `Captured: ${scannedVin}` });
   }, [toast]);
 
+  const classicValuationMutation = useMutation({
+    mutationFn: async (params: { year: number; make: string; model: string; trim: string; conditionGrade: number; area: string; mileage?: number }) => {
+      const res = await apiRequest("POST", "/api/classic-valuator", params);
+      return res.json() as Promise<ClassicValuationResponse>;
+    },
+    onSuccess: (data) => {
+      setClassicValuation(data);
+      if (data.comparables?.listings) {
+        setComparables(data.comparables.listings);
+      }
+      toast({
+        title: "Classic Valuation Complete",
+        description: data.valuation ? `Fair Market Value: $${data.valuation.adjustedValue.toLocaleString()}` : "Valuation data retrieved.",
+      });
+    },
+    onError: (error: Error) => {
+      let msg = "Classic valuation failed";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {}
+      toast({ title: "Valuation Failed", description: msg, variant: "destructive" });
+    },
+  });
+
   const decodeMutation = useMutation({
     mutationFn: async ({ vin, mileage, conditionGrade: cg, vehicleHistory }: { vin: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
       const body: any = { vin, conditionGrade: cg };
@@ -368,13 +431,27 @@ export default function ClassicValuator() {
       setDecoded(data);
       setCheckedItems(new Set());
       setComparables([]);
+      setClassicValuation(null);
       toast({
         title: "VIN Decoded",
         description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
       });
+      if (data.year && data.make && data.model) {
+        const mil = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+        classicValuationMutation.mutate({
+          year: parseInt(data.year),
+          make: data.make,
+          model: data.model,
+          trim: data.trim || "",
+          conditionGrade: parseFloat(conditionGrade) || 3,
+          area: compArea,
+          mileage: mil && mil > 0 ? mil : undefined,
+        });
+      }
     },
     onError: (error: Error) => {
       setDecoded(null);
+      setClassicValuation(null);
       let msg = "Invalid VIN - Please check and try again";
       try {
         const jsonPart = error.message.substring(error.message.indexOf("{"));
@@ -387,21 +464,61 @@ export default function ClassicValuator() {
   });
 
   const mmyMutation = useMutation({
-    mutationFn: async (params: { year: string; make: string; model: string; trim?: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
-      const res = await apiRequest("POST", "/api/vehicle/lookup", params);
-      return res.json() as Promise<VinDecodeResult>;
+    mutationFn: async (params: { year: string; make: string; model: string; trim?: string; conditionGrade: number; area: string; mileage?: number }) => {
+      const body: any = {
+        year: parseInt(params.year),
+        make: params.make,
+        model: params.model,
+        trim: params.trim || "",
+        conditionGrade: params.conditionGrade,
+        area: params.area,
+      };
+      if (params.mileage) body.mileage = params.mileage;
+      const res = await apiRequest("POST", "/api/classic-valuator", body);
+      return res.json() as Promise<ClassicValuationResponse>;
     },
     onSuccess: (data) => {
-      setDecoded(data);
+      setClassicValuation(data);
+      if (data.comparables?.listings) {
+        setComparables(data.comparables.listings);
+      }
+      setDecoded({
+        success: true,
+        vin: "",
+        year: String(data.year),
+        make: data.make,
+        model: data.model,
+        trim: data.trim || null,
+        bodyStyle: null,
+        engineType: null,
+        driveType: null,
+        transmission: null,
+        fuelType: null,
+        cylinders: null,
+        displacement: null,
+        doors: null,
+        gvwr: null,
+        plantCountry: null,
+        vehicleType: null,
+        msrp: null,
+        estimatedValueLow: data.valuation?.rangeLow || null,
+        estimatedValueHigh: data.valuation?.rangeHigh || null,
+        wholesaleValue: data.valuation?.adjustedValue || null,
+        retailValue: data.valuation?.rangeHigh || null,
+        valuationNote: data.valuation?.appraisalNarrative || null,
+        conditionGrade: data.conditionGrade,
+        mileageUsed: null,
+        mileageIsActual: false,
+      });
       setCheckedItems(new Set());
-      setComparables([]);
       toast({
         title: "Vehicle Found",
-        description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
+        description: data.valuation ? `Fair Market Value: $${data.valuation.adjustedValue.toLocaleString()}` : "Vehicle information retrieved.",
       });
     },
     onError: (error: Error) => {
       setDecoded(null);
+      setClassicValuation(null);
       let msg = "Lookup failed - Please check your inputs and try again";
       try {
         const jsonPart = error.message.substring(error.message.indexOf("{"));
@@ -472,25 +589,16 @@ export default function ClassicValuator() {
       toast({ title: "Missing Fields", description: "Year, make, and model are required.", variant: "destructive" });
       return;
     }
-    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
-    const owners = parseInt(numOwners) || 1;
-    const accidents = parseInt(numAccidents) || 0;
-    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+    setClassicValuation(null);
+    const mil = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
     mmyMutation.mutate({
       year: mmyYear.trim(),
       make: mmyMake.trim(),
       model: mmyModel.trim(),
       trim: mmyTrim.trim() || undefined,
-      mileage: mileage && mileage > 0 ? mileage : undefined,
       conditionGrade: parseFloat(conditionGrade) || 3,
-      vehicleHistory: hasHistory ? {
-        owners,
-        accidents,
-        titleStatus,
-        frameDamage: hasFrameDamage,
-        airbagDeploy: hasAirbagDeploy,
-        floodDamage: hasFloodDamage,
-      } : undefined,
+      area: compArea,
+      mileage: mil && mil > 0 ? mil : undefined,
     });
   };
 
@@ -569,9 +677,9 @@ export default function ClassicValuator() {
 
     const cappedPct = Math.min(totalPct, 85);
 
-    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = decoded?.estimatedValueHigh;
-    const rtVal = decoded?.retailValue;
+    const wsVal = classicValuation?.valuation?.adjustedValue || decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.15) : decoded?.estimatedValueHigh;
+    const rtVal = classicValuation?.valuation?.rangeHigh || decoded?.retailValue;
     const historyDollar = wsVal ? Math.round(wsVal * cappedPct / 100) : 0;
     const historyDollarPP = ppVal ? Math.round(ppVal * cappedPct / 100) : 0;
     const historyDollarRetail = rtVal ? Math.round(rtVal * cappedPct / 100) : 0;
@@ -583,12 +691,12 @@ export default function ClassicValuator() {
       privateDeduction: historyDollarPP,
       retailDeduction: historyDollarRetail,
     };
-  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded]);
+  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded, classicValuation]);
 
   const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
-    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = decoded?.estimatedValueHigh;
-    const rtVal = decoded?.retailValue;
+    const wsVal = classicValuation?.valuation?.adjustedValue || decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.15) : decoded?.estimatedValueHigh;
+    const rtVal = classicValuation?.valuation?.rangeHigh || decoded?.retailValue;
 
     const repairTotal = totalRepairDeductions;
     const histWs = historyDeductions.wholesaleDeduction;
@@ -602,7 +710,7 @@ export default function ClassicValuator() {
     const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
     const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
     return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
-  }, [decoded, totalRepairDeductions, historyDeductions]);
+  }, [decoded, classicValuation, totalRepairDeductions, historyDeductions]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -642,7 +750,7 @@ export default function ClassicValuator() {
     { label: "MSRP (Original)", value: decoded?.msrp || "" },
   ];
 
-  const hasValuation = decoded?.estimatedValueLow && decoded?.estimatedValueHigh;
+  const hasValuation = classicValuation?.valuation || (decoded?.estimatedValueLow && decoded?.estimatedValueHigh);
 
   return (
     <div className="min-h-screen bg-background">
@@ -1011,12 +1119,22 @@ export default function ClassicValuator() {
               <div className="flex items-center gap-2 pb-1 border-b">
                 <Gavel className="w-4 h-4 text-amber-400" />
                 <span className="text-sm font-medium">Auction-Based Valuation</span>
+                {classicValuation?.valuation?.era && (
+                  <Badge variant="secondary" className="ml-auto text-[10px]">{classicValuation.valuation.era}</Badge>
+                )}
               </div>
 
+              {classicValuationMutation.isPending && (
+                <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Running auction-based classic valuation...</span>
+                </div>
+              )}
+
               {leadAskingPrice && decoded && hasValuation && (() => {
-                const wholesale = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
-                const spread = leadAskingPrice - wholesale;
-                const spreadPct = wholesale > 0 ? Math.round((spread / wholesale) * 100) : 0;
+                const adjustedVal = classicValuation?.valuation?.adjustedValue || decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+                const spread = leadAskingPrice - adjustedVal;
+                const spreadPct = adjustedVal > 0 ? Math.round((spread / adjustedVal) * 100) : 0;
                 const isGoodDeal = spread < 0;
                 const isFairDeal = spreadPct >= 0 && spreadPct <= 15;
                 return (
@@ -1039,8 +1157,8 @@ export default function ClassicValuator() {
                         <p className="text-base font-bold" data-testid="classic-text-asking-price">${leadAskingPrice.toLocaleString()}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Wholesale</p>
-                        <p className="text-base font-bold text-amber-500">${wholesale.toLocaleString()}</p>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Fair Market</p>
+                        <p className="text-base font-bold text-amber-500">${adjustedVal.toLocaleString()}</p>
                       </div>
                       <div>
                         <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Spread</p>
@@ -1050,14 +1168,24 @@ export default function ClassicValuator() {
                       </div>
                     </div>
                     <p className={`text-xs font-medium ${isGoodDeal ? "text-emerald-400" : isFairDeal ? "text-amber-400" : "text-red-400"}`}>
-                      {isGoodDeal ? "Below wholesale — strong buy opportunity" : isFairDeal ? "Near wholesale — reasonable deal" : spreadPct <= 30 ? "Above wholesale — negotiate down" : "Significantly above wholesale — overpriced"}
+                      {isGoodDeal ? "Below fair market — strong buy opportunity" : isFairDeal ? "Near fair market — reasonable deal" : spreadPct <= 30 ? "Above fair market — negotiate down" : "Significantly above fair market — overpriced"}
                     </p>
                   </div>
                 );
               })()}
 
-              {hasValuation ? (
-                <div className="space-y-3">
+              {classicValuation?.valuation ? (
+                <div className="space-y-4">
+                  <div className="text-center py-3 rounded-md border bg-muted/30">
+                    <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Fair Market Value</p>
+                    <p className="text-3xl font-bold text-amber-500" data-testid="classic-text-fair-market-value">
+                      ${classicValuation.valuation.adjustedValue.toLocaleString()}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Range: ${classicValuation.valuation.rangeLow.toLocaleString()} — ${classicValuation.valuation.rangeHigh.toLocaleString()}
+                    </p>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -1067,7 +1195,7 @@ export default function ClassicValuator() {
                         data-testid="classic-text-value-wholesale"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-amber-500"
                       >
-                        ${(decoded!.wholesaleValue || decoded!.estimatedValueLow!).toLocaleString()}
+                        ${classicValuation.valuation.adjustedValue.toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
@@ -1078,7 +1206,7 @@ export default function ClassicValuator() {
                         data-testid="classic-text-value-private"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
                       >
-                        ${decoded!.estimatedValueHigh!.toLocaleString()}
+                        ${Math.round(classicValuation.valuation.adjustedValue * 1.15).toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
@@ -1089,26 +1217,162 @@ export default function ClassicValuator() {
                         data-testid="classic-text-value-retail"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-blue-500"
                       >
-                        ${(decoded!.retailValue || Math.round(decoded!.estimatedValueHigh! * 1.22)).toLocaleString()}
+                        ${classicValuation.valuation.rangeHigh.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                    <span data-testid="classic-text-condition-grade-display" className="flex items-center gap-1">
+                      Grade: <span className="font-medium text-foreground">{classicValuation.conditionGrade}/5</span>
+                      {classicValuation.conditionLabel && <span>({classicValuation.conditionLabel})</span>}
+                    </span>
+                    {classicValuation.valuation.conditionMultiplier && (
+                      <span className="flex items-center gap-1">
+                        Multiplier: <span className="font-medium text-foreground">{classicValuation.valuation.conditionMultiplier}x</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">Market:</span>
+                      <Badge
+                        variant="secondary"
+                        className={
+                          classicValuation.valuation.marketHeat === "Rising"
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : classicValuation.valuation.marketHeat === "Stable"
+                            ? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                            : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                        }
+                        data-testid="classic-badge-market-heat"
+                      >
+                        {classicValuation.valuation.marketHeat === "Rising" && <TrendingUp className="w-3 h-3 mr-1" />}
+                        {classicValuation.valuation.marketHeat === "Stable" && <Minus className="w-3 h-3 mr-1" />}
+                        {classicValuation.valuation.marketHeat === "Cooling" && <TrendingUp className="w-3 h-3 mr-1 rotate-180" />}
+                        {classicValuation.valuation.marketHeat}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">Outlook:</span>
+                      <Badge
+                        variant="secondary"
+                        className={
+                          classicValuation.valuation.investmentOutlook === "Strong Buy"
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : classicValuation.valuation.investmentOutlook === "Buy"
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : classicValuation.valuation.investmentOutlook === "Hold"
+                            ? "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400"
+                            : "bg-red-500/10 text-red-600 dark:text-red-400"
+                        }
+                        data-testid="classic-badge-investment-outlook"
+                      >
+                        {classicValuation.valuation.investmentOutlook}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  {classicValuation.valuation.marketHeatReason && (
+                    <p className="text-xs text-muted-foreground">{classicValuation.valuation.marketHeatReason}</p>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Confidence</span>
+                      <span className="text-xs font-mono text-foreground" data-testid="classic-text-confidence">{classicValuation.valuation.confidence}%</span>
+                    </div>
+                    <Progress value={classicValuation.valuation.confidence} className="h-2" />
+                  </div>
+
+                  {classicValuation.valuation.appraisalNarrative && (
+                    <p data-testid="classic-text-valuation-note" className="text-xs text-muted-foreground italic leading-relaxed">
+                      {classicValuation.valuation.appraisalNarrative}
+                    </p>
+                  )}
+
+                  {classicValuation.valuation.desirabilityFactors && classicValuation.valuation.desirabilityFactors.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Desirability Factors</label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {classicValuation.valuation.desirabilityFactors.map((factor, i) => (
+                          <Badge key={i} variant="outline" className="text-[10px]" data-testid={`classic-badge-factor-${i}`}>
+                            <Star className="w-2.5 h-2.5 mr-1 text-amber-400" />
+                            {factor}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {classicValuation.valuation.notableAuctionResults && classicValuation.valuation.notableAuctionResults.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Notable Auction Results</label>
+                      <div className="border rounded-md divide-y max-h-48 overflow-y-auto">
+                        {classicValuation.valuation.notableAuctionResults.map((result, i) => (
+                          <div key={i} className="flex items-center gap-3 px-3 py-2 text-xs" data-testid={`classic-auction-result-${i}`}>
+                            <span className="font-medium whitespace-nowrap">{result.venue}</span>
+                            <span className="font-mono font-semibold text-amber-500 whitespace-nowrap">${result.price.toLocaleString()}</span>
+                            <span className="text-muted-foreground whitespace-nowrap">{result.date}</span>
+                            <span className="text-muted-foreground truncate flex-1">{result.notes}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-xs text-muted-foreground">
+                    Valuations based on auction data from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, and Hagerty price guides.
+                  </p>
+                </div>
+              ) : hasValuation && decoded ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Wholesale (Auction)
+                      </label>
+                      <div
+                        data-testid="classic-text-value-wholesale"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-amber-500"
+                      >
+                        ${(decoded.wholesaleValue || decoded.estimatedValueLow || 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Private Party
+                      </label>
+                      <div
+                        data-testid="classic-text-value-private"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
+                      >
+                        ${(decoded.estimatedValueHigh || 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Dealer/Show Value
+                      </label>
+                      <div
+                        data-testid="classic-text-value-retail"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-blue-500"
+                      >
+                        ${(decoded.retailValue || Math.round((decoded.estimatedValueHigh || 0) * 1.22)).toLocaleString()}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-4 text-xs text-muted-foreground">
                     <span data-testid="classic-text-condition-grade-display" className="flex items-center gap-1">
-                      Grade: <span className="font-medium text-foreground">{decoded!.conditionGrade}/5</span>
-                    </span>
-                    <span className="flex items-center gap-1">
-                      Miles: <span className="font-medium text-foreground">{decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "(actual)" : "(est.)"}</span>
+                      Grade: <span className="font-medium text-foreground">{decoded.conditionGrade}/5</span>
                     </span>
                   </div>
-                  {decoded!.valuationNote && (
+                  {decoded.valuationNote && (
                     <p data-testid="classic-text-valuation-note" className="text-xs text-muted-foreground italic">
-                      {decoded!.valuationNote}
+                      {decoded.valuationNote}
                     </p>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    Wholesale = auction/trade-in value. Private Party = owner-to-buyer sale. Dealer/Show Value = lot price or show-quality premium.
-                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
@@ -1120,7 +1384,7 @@ export default function ClassicValuator() {
                       value=""
                       readOnly
                       className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      placeholder={decoded ? (decodeMutation.isPending || classicValuationMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -1131,7 +1395,7 @@ export default function ClassicValuator() {
                       value=""
                       readOnly
                       className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      placeholder={decoded ? (decodeMutation.isPending || classicValuationMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -1142,7 +1406,7 @@ export default function ClassicValuator() {
                       value=""
                       readOnly
                       className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      placeholder={decoded ? (decodeMutation.isPending || classicValuationMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
                     />
                   </div>
                 </div>
@@ -1160,8 +1424,40 @@ export default function ClassicValuator() {
                   <span className="text-sm font-medium">Local Market Comparisons</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Search Craigslist for {decoded?.make} {decoded?.model} listings (all years) in your area to see what competitors are asking.
+                  {comparables.length > 0
+                    ? `Showing ${comparables.length} comparable listings${classicValuation?.comparables?.area ? ` in ${classicValuation.comparables.area}` : ""}.`
+                    : `Search Craigslist for ${decoded?.make} ${decoded?.model} listings (all years) in your area to see what competitors are asking.`
+                  }
                 </p>
+
+                {classicValuation?.comparables && (classicValuation.comparables.avgPrice || classicValuation.comparables.lowestPrice || classicValuation.comparables.highestPrice) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    {classicValuation.comparables.lowestPrice && (
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
+                        <div data-testid="classic-text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                          ${classicValuation.comparables.lowestPrice.toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+                    {classicValuation.comparables.avgPrice && (
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Average Asking</label>
+                        <div data-testid="classic-text-comp-avg" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                          ${classicValuation.comparables.avgPrice.toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+                    {classicValuation.comparables.highestPrice && (
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Highest Asking</label>
+                        <div data-testid="classic-text-comp-high" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                          ${classicValuation.comparables.highestPrice.toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex gap-2 items-end">
                   <div className="flex-1 space-y-1.5">

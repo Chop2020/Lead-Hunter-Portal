@@ -2446,13 +2446,14 @@ Respond ONLY with valid JSON (no markdown):
   // =============================================
   app.post("/api/classic-valuator", async (req, res) => {
     try {
-      const validAreas = ["newyork", "losangeles", "chicago", "houston", "phoenix", "philadelphia", "dallas", "atlanta", "miami", "detroit", "seattle", "denver", "nashville", "portland", "lasvegas", "austin", "charlotte", "sandiego", "sfbay", "tampa"];
+      const validAreas = ["newyork", "losangeles", "chicago", "houston", "phoenix", "philadelphia", "dallas", "atlanta", "miami", "detroit", "seattle", "denver", "nashville", "portland", "lasvegas", "austin", "charlotte", "sandiego", "sfbay", "tampa", "sanantonio", "boston", "orlando", "minneapolis", "raleigh", "stlouis", "sacramento", "kansascity", "indianapolis", "cleveland"];
       const schema = z.object({
-        year: z.coerce.number().min(1885).max(2005),
+        year: z.coerce.number().min(1885),
         make: z.string().min(1),
         model: z.string().min(1),
         trim: z.string().optional().default(""),
         conditionGrade: z.coerce.number().min(1).max(5),
+        mileage: z.coerce.number().optional(),
         area: z.string().optional().default("newyork").refine(v => validAreas.includes(v), { message: "Invalid metro area" }),
       });
 
@@ -2483,7 +2484,7 @@ Respond ONLY with valid JSON (no markdown):
           const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, and Hagerty valuation guides.
 
 Appraise this vehicle: ${vehicleStr}
-Condition Grade: ${parsed.conditionGrade} (${conditionLabel})
+Condition Grade: ${parsed.conditionGrade} (${conditionLabel})${parsed.mileage ? `\nMileage: ${parsed.mileage.toLocaleString()} miles` : ""}
 
 Provide a JSON response with these fields:
 {
