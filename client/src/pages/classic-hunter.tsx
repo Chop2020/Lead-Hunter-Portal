@@ -629,7 +629,7 @@ export default function ClassicHunter() {
           </div>
 
           <div className="lg:col-span-2 space-y-4">
-            <Card className="flex flex-col" style={{ maxHeight: "280px" }}>
+            <Card className="flex flex-col overflow-hidden" style={{ height: "280px" }}>
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
 
