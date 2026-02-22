@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -185,7 +185,28 @@ export default function ClassicValuator() {
   const [conditionGrade, setConditionGrade] = useState("3");
   const [area, setArea] = useState("newyork");
   const [result, setResult] = useState<ValuationResponse | null>(null);
+  const [prefillApplied, setPrefillApplied] = useState(false);
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (prefillApplied) return;
+    const params = new URLSearchParams(window.location.search);
+    const pYear = params.get("year");
+    const pMake = params.get("make");
+    const pModel = params.get("model");
+    const pTrim = params.get("trim");
+    const pAskingPrice = params.get("askingPrice");
+    if (pYear) setYear(pYear);
+    if (pMake) setMake(pMake);
+    if (pModel) setModel(pModel);
+    if (pTrim) setTrim(pTrim);
+    if (pYear || pMake || pModel) {
+      setPrefillApplied(true);
+      if (pAskingPrice) {
+        toast({ title: "Lead Imported", description: `Asking price: $${parseInt(pAskingPrice).toLocaleString()}. Run valuation to compare.` });
+      }
+    }
+  }, [prefillApplied, toast]);
 
   const valuationMutation = useMutation({
     mutationFn: async () => {

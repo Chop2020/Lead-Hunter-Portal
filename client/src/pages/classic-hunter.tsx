@@ -37,7 +37,7 @@ import {
   ArrowLeft,
   Gavel,
 } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import type { ClassicScrape, ClassicLead } from "@shared/schema";
 
 function formatPrice(price: number | null) {
@@ -78,11 +78,21 @@ function StatusBadge({ status }: { status: string }) {
 
 function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number; targetArea: string; onClose: () => void }) {
   const [detailLead, setDetailLead] = useState<ClassicLead | null>(null);
+  const [, setLocation] = useLocation();
 
   const { data: leads = [], isLoading } = useQuery<ClassicLead[]>({
     queryKey: ["/api/classic/scrapes", scrapeId, "leads"],
     enabled: !!scrapeId,
   });
+
+  const sendToValuation = (lead: ClassicLead) => {
+    const params = new URLSearchParams();
+    if (lead.year) params.set("year", String(lead.year));
+    if (lead.make) params.set("make", lead.make);
+    if (lead.model) params.set("model", lead.model);
+    if (lead.price) params.set("askingPrice", String(lead.price));
+    setLocation(`/classic-valuator?${params.toString()}`);
+  };
 
   if (detailLead) {
     return (
@@ -150,6 +160,17 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
                   <ExternalLink className="w-4 h-4" /> View Original Listing
                 </Button>
               </a>
+            )}
+
+            {(detailLead.year || detailLead.make || detailLead.model) && (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => sendToValuation(detailLead)}
+                data-testid="button-send-to-valuation"
+              >
+                <Gavel className="w-4 h-4" /> Send to Valuation
+              </Button>
             )}
           </div>
         </ScrollArea>
