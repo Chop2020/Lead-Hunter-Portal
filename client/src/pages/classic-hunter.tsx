@@ -91,6 +91,9 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
     if (lead.make) params.set("make", lead.make);
     if (lead.model) params.set("model", lead.model);
     if (lead.price) params.set("askingPrice", String(lead.price));
+    if (lead.title) params.set("title", lead.title);
+    if (lead.listingUrl) params.set("listingUrl", lead.listingUrl);
+    if (lead.mileage) params.set("mileage", String(lead.mileage));
     setLocation(`/classic-valuator?${params.toString()}`);
   };
 

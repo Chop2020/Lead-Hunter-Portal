@@ -1,560 +1,1713 @@
-import { useState, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import {
-  Star,
-  Loader2,
-  Calendar,
-  Car,
-  Tag,
-  Award,
-  TrendingUp,
-  TrendingDown,
-  Minus,
-  Shield,
-  ExternalLink,
-  MapPin,
-  DollarSign,
-  BarChart3,
-  Sparkles,
-  ArrowLeft,
-  Settings,
-  Crosshair,
-  Printer,
-  Gavel,
-  Target,
-  Flame,
-} from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings } from "lucide-react";
 import { Link } from "wouter";
 
-interface AuctionResult {
-  venue: string;
-  price: number;
-  date: string;
-  notes: string;
+interface NhtsaRecall {
+  nhtsaCampaignNumber: string | null;
+  component: string | null;
+  summary: string | null;
+  consequence: string | null;
+  remedy: string | null;
+  reportDate: string | null;
+  manufacturer: string | null;
 }
 
-interface Valuation {
-  baseAuctionAverage: number;
-  adjustedValue: number;
-  rangeLow: number;
-  rangeHigh: number;
-  confidence: number;
-  marketHeat: "Rising" | "Stable" | "Cooling";
-  marketHeatReason: string;
-  conditionMultiplier: number;
-  notableAuctionResults: AuctionResult[];
-  appraisalNarrative: string;
-  era: string;
-  desirabilityFactors: string[];
-  investmentOutlook: "Strong Buy" | "Buy" | "Hold" | "Sell";
+interface NhtsaComplaint {
+  component: string | null;
+  summary: string | null;
+  crash: boolean;
+  fire: boolean;
+  injuries: number;
+  dateOfComplaint: string | null;
+  odiNumber: string | null;
 }
 
-interface Comparable {
+interface NhtsaSafetyRating {
+  overallRating: string | null;
+  frontCrash: string | null;
+  sideCrash: string | null;
+  rollover: string | null;
+}
+
+interface NhtsaHistory {
+  recalls: NhtsaRecall[];
+  recallCount: number;
+  complaints: NhtsaComplaint[];
+  complaintCount: number;
+  crashComplaints: number;
+  fireComplaints: number;
+  totalInjuries: number;
+  safetyRating: NhtsaSafetyRating | null;
+}
+
+interface VinDecodeResult {
+  success: boolean;
+  vin: string;
+  year: string | null;
+  make: string | null;
+  model: string | null;
+  trim: string | null;
+  bodyStyle: string | null;
+  engineType: string | null;
+  driveType: string | null;
+  transmission: string | null;
+  fuelType: string | null;
+  cylinders: string | null;
+  displacement: string | null;
+  doors: string | null;
+  gvwr: string | null;
+  plantCountry: string | null;
+  vehicleType: string | null;
+  msrp: string | null;
+  estimatedValueLow: number | null;
+  estimatedValueHigh: number | null;
+  wholesaleValue: number | null;
+  retailValue: number | null;
+  valuationNote: string | null;
+  conditionGrade: number;
+  mileageUsed: number | null;
+  mileageIsActual: boolean;
+  nhtsaHistory?: NhtsaHistory;
+}
+
+interface ComparableResult {
   title: string;
   price: string;
   url: string;
   location: string;
 }
 
-interface ValuationResponse {
+interface ComparablesResponse {
   success: boolean;
-  vehicle: string;
-  year: number;
-  make: string;
-  model: string;
-  trim: string;
-  conditionGrade: number;
-  conditionLabel: string;
-  valuation: Valuation | null;
-  comparables: {
-    listings: Comparable[];
-    count: number;
-    avgPrice: number | null;
-    lowestPrice: number | null;
-    highestPrice: number | null;
-    area: string;
-  };
+  query: string;
+  area: string;
+  results: ComparableResult[];
+  count: number;
 }
 
-const CONDITION_TIERS = [
-  { grade: 1, label: "Concours", desc: "Show-winning, frame-off restoration or exceptional unrestored original. Perfect paint, chrome, interior. Trailer queen or weekend driver only." },
-  { grade: 2, label: "Excellent", desc: "Well-maintained or professionally restored. Minor cosmetic wear. Drives beautifully. Could show well at local events." },
-  { grade: 3, label: "Good", desc: "Solid daily driver. Everything works. Normal age-appropriate wear on paint, interior, and chrome. Mechanically sound." },
-  { grade: 4, label: "Fair", desc: "Runs and drives but needs cosmetic and/or mechanical attention. Some rust, worn interior, or deferred maintenance." },
-  { grade: 5, label: "Project", desc: "Needs major restoration. May not run or drive. Significant rust, missing parts, or major mechanical issues. Parts car or full rebuild." },
+interface ConditionItem {
+  id: string;
+  label: string;
+  cost: number;
+  category: string;
+}
+
+const CONDITION_ITEMS: ConditionItem[] = [
+  { id: "rechrome_bumpers", label: "Re-chrome bumpers (set)", cost: 2200, category: "Chrome & Trim" },
+  { id: "rechrome_trim", label: "Re-chrome trim pieces", cost: 800, category: "Chrome & Trim" },
+  { id: "stainless_trim", label: "Stainless trim polish/restore", cost: 400, category: "Chrome & Trim" },
+  { id: "emblems_badges", label: "Emblems/badges replacement", cost: 300, category: "Chrome & Trim" },
+
+  { id: "show_repaint", label: "Full show-quality repaint", cost: 8000, category: "Paint & Body" },
+  { id: "driver_repaint", label: "Driver-quality repaint", cost: 4500, category: "Paint & Body" },
+  { id: "panel_repaint", label: "Panel repaint (1-2 panels)", cost: 600, category: "Paint & Body" },
+  { id: "rust_minor", label: "Rust repair (minor surface)", cost: 500, category: "Paint & Body" },
+  { id: "rust_structural", label: "Rust repair (structural/floor pans)", cost: 3000, category: "Paint & Body" },
+  { id: "bondo_repair", label: "Body filler/Bondo repair", cost: 800, category: "Paint & Body" },
+  { id: "dent_repair", label: "Dent repair (PDR)", cost: 300, category: "Paint & Body" },
+
+  { id: "full_reupholster", label: "Full interior reupholster", cost: 3500, category: "Interior" },
+  { id: "seat_vinyl", label: "Seat recover (vinyl)", cost: 1200, category: "Interior" },
+  { id: "seat_leather", label: "Seat recover (leather)", cost: 2500, category: "Interior" },
+  { id: "carpet_kit", label: "Carpet kit replacement", cost: 500, category: "Interior" },
+  { id: "headliner", label: "Headliner replacement", cost: 400, category: "Interior" },
+  { id: "dash_pad", label: "Dash pad replacement", cost: 600, category: "Interior" },
+  { id: "door_panels", label: "Door panel restoration", cost: 800, category: "Interior" },
+  { id: "steering_wheel", label: "Steering wheel restoration", cost: 350, category: "Interior" },
+
+  { id: "engine_rebuild", label: "Engine rebuild", cost: 5000, category: "Mechanical" },
+  { id: "carb_rebuild", label: "Carburetor rebuild", cost: 400, category: "Mechanical" },
+  { id: "trans_rebuild", label: "Transmission rebuild", cost: 2500, category: "Mechanical" },
+  { id: "rear_end_rebuild", label: "Rear end rebuild", cost: 1200, category: "Mechanical" },
+  { id: "brake_overhaul", label: "Brake system overhaul", cost: 800, category: "Mechanical" },
+  { id: "suspension_front", label: "Suspension rebuild (front)", cost: 1500, category: "Mechanical" },
+  { id: "exhaust_system", label: "Exhaust system (headers + pipes)", cost: 1200, category: "Mechanical" },
+  { id: "cooling_system", label: "Cooling system overhaul", cost: 600, category: "Mechanical" },
+  { id: "fuel_system", label: "Fuel system (tank + lines)", cost: 900, category: "Mechanical" },
+  { id: "electrical_partial", label: "Electrical rewiring (partial)", cost: 800, category: "Mechanical" },
+  { id: "electrical_complete", label: "Electrical rewiring (complete)", cost: 2500, category: "Mechanical" },
+
+  { id: "windshield", label: "Windshield replacement", cost: 400, category: "Glass & Weather" },
+  { id: "rear_glass", label: "Rear glass replacement", cost: 350, category: "Glass & Weather" },
+  { id: "door_glass", label: "Door glass replacement (pair)", cost: 300, category: "Glass & Weather" },
+  { id: "weatherstripping", label: "Weatherstripping kit (complete)", cost: 500, category: "Glass & Weather" },
+  { id: "convertible_top", label: "Convertible top replacement", cost: 1500, category: "Glass & Weather" },
+
+  { id: "period_tires", label: "Period-correct tires (set)", cost: 800, category: "Wheels & Tires" },
+  { id: "wheel_refinish", label: "Wheel restoration/refinish (set)", cost: 600, category: "Wheels & Tires" },
+  { id: "hubcap_restore", label: "Hubcap/wheel cover restoration", cost: 300, category: "Wheels & Tires" },
 ];
 
-const METRO_AREAS = [
+const CATEGORIES = Array.from(new Set(CONDITION_ITEMS.map(i => i.category)));
+
+const CRAIGSLIST_AREAS = [
   { value: "newyork", label: "New York" },
   { value: "losangeles", label: "Los Angeles" },
   { value: "chicago", label: "Chicago" },
   { value: "houston", label: "Houston" },
+  { value: "dallas", label: "Dallas" },
   { value: "phoenix", label: "Phoenix" },
   { value: "philadelphia", label: "Philadelphia" },
-  { value: "dallas", label: "Dallas" },
-  { value: "atlanta", label: "Atlanta" },
+  { value: "sanantonio", label: "San Antonio" },
+  { value: "sandiego", label: "San Diego" },
+  { value: "austin", label: "Austin" },
   { value: "miami", label: "Miami" },
-  { value: "detroit", label: "Detroit" },
+  { value: "atlanta", label: "Atlanta" },
   { value: "seattle", label: "Seattle" },
   { value: "denver", label: "Denver" },
+  { value: "detroit", label: "Detroit" },
+  { value: "sfbay", label: "San Francisco Bay Area" },
+  { value: "boston", label: "Boston" },
   { value: "nashville", label: "Nashville" },
   { value: "portland", label: "Portland" },
   { value: "lasvegas", label: "Las Vegas" },
-  { value: "austin", label: "Austin" },
   { value: "charlotte", label: "Charlotte" },
-  { value: "sandiego", label: "San Diego" },
-  { value: "sfbay", label: "San Francisco Bay Area" },
   { value: "tampa", label: "Tampa" },
+  { value: "orlando", label: "Orlando" },
+  { value: "minneapolis", label: "Minneapolis" },
+  { value: "raleigh", label: "Raleigh" },
+  { value: "stlouis", label: "St. Louis" },
+  { value: "sacramento", label: "Sacramento" },
+  { value: "kansascity", label: "Kansas City" },
+  { value: "indianapolis", label: "Indianapolis" },
+  { value: "cleveland", label: "Cleveland" },
 ];
 
-function formatPrice(value: number | null | undefined) {
-  if (value == null) return "N/A";
-  return `$${value.toLocaleString()}`;
+function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | null): number {
+  const vt = (vehicleType || "").toUpperCase();
+  const bs = (bodyStyle || "").toUpperCase();
+  if (vt.includes("TRUCK") || bs.includes("PICKUP")) return 1.2;
+  if (vt.includes("MULTIPURPOSE") || bs.includes("SUV") || bs.includes("SPORT UTILITY")) return 1.15;
+  if (bs.includes("VAN") || bs.includes("MINIVAN")) return 1.1;
+  if (bs.includes("CONVERTIBLE") || bs.includes("COUPE")) return 1.05;
+  return 1.0;
 }
 
-function MarketHeatBadge({ heat }: { heat: string }) {
-  if (heat === "Rising") {
-    return (
-      <Badge className="bg-emerald-600/20 text-emerald-400 border-emerald-600/30" data-testid="badge-market-heat">
-        <TrendingUp className="w-3 h-3 mr-1" /> Rising
-      </Badge>
-    );
-  }
-  if (heat === "Cooling") {
-    return (
-      <Badge className="bg-red-600/20 text-red-400 border-red-600/30" data-testid="badge-market-heat">
-        <TrendingDown className="w-3 h-3 mr-1" /> Cooling
-      </Badge>
-    );
-  }
-  return (
-    <Badge className="bg-amber-600/20 text-amber-400 border-amber-600/30" data-testid="badge-market-heat">
-      <Minus className="w-3 h-3 mr-1" /> Stable
-    </Badge>
-  );
-}
+function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
+  const scannerRef = useRef<HTMLDivElement>(null);
+  const html5QrCodeRef = useRef<any>(null);
+  const hasScannedRef = useRef(false);
+  const stoppedRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const onScanRef = useRef(onScan);
+  onScanRef.current = onScan;
 
-function InvestmentBadge({ outlook }: { outlook: string }) {
-  const colors: Record<string, string> = {
-    "Strong Buy": "bg-emerald-600/20 text-emerald-400 border-emerald-600/30",
-    "Buy": "bg-green-600/20 text-green-400 border-green-600/30",
-    "Hold": "bg-amber-600/20 text-amber-400 border-amber-600/30",
-    "Sell": "bg-red-600/20 text-red-400 border-red-600/30",
-  };
-  return (
-    <Badge className={colors[outlook] || colors["Hold"]} data-testid="badge-investment">
-      <Target className="w-3 h-3 mr-1" /> {outlook}
-    </Badge>
-  );
-}
+  useEffect(() => {
+    let mounted = true;
 
-function ConfidenceBar({ confidence }: { confidence: number }) {
-  const color = confidence >= 70 ? "bg-emerald-500" : confidence >= 40 ? "bg-amber-500" : "bg-red-500";
+    const stopScanner = async (inst: any) => {
+      if (stoppedRef.current) return;
+      stoppedRef.current = true;
+      try {
+        const state = inst.getState();
+        if (state === 2) {
+          await inst.stop();
+        }
+      } catch {}
+    };
+
+    const startScanner = async () => {
+      try {
+        const { Html5Qrcode } = await import("html5-qrcode");
+        if (!mounted || !scannerRef.current) return;
+
+        const scanner = new Html5Qrcode("classic-vin-scanner-region");
+        html5QrCodeRef.current = scanner;
+
+        await scanner.start(
+          { facingMode: "environment" },
+          {
+            fps: 15,
+            qrbox: { width: 320, height: 80 },
+            aspectRatio: 16 / 9,
+          },
+          (decodedText: string) => {
+            if (!mounted || hasScannedRef.current) return;
+            const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+            if (cleaned.length === 17) {
+              hasScannedRef.current = true;
+              stopScanner(scanner).then(() => {
+                onScanRef.current(cleaned);
+              });
+            }
+          },
+          () => {}
+        );
+
+        if (!mounted) {
+          await stopScanner(scanner);
+        }
+      } catch (err: any) {
+        if (mounted) {
+          setError(err?.message || "Unable to access camera. Please check permissions.");
+        }
+      }
+    };
+
+    startScanner();
+
+    return () => {
+      mounted = false;
+      if (html5QrCodeRef.current) {
+        stopScanner(html5QrCodeRef.current);
+      }
+    };
+  }, []);
+
   return (
-    <div className="space-y-1" data-testid="confidence-bar">
-      <div className="flex justify-between text-xs">
-        <span className="text-muted-foreground">Confidence</span>
-        <span className="font-medium">{confidence}%</span>
-      </div>
-      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-        <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${Math.min(confidence, 100)}%` }} />
+    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" data-testid="classic-vin-scanner-modal">
+      <div className="w-full max-w-lg px-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
+          <Button size="icon" variant="ghost" onClick={onClose} className="text-white" data-testid="classic-button-close-scanner">
+            <X className="w-5 h-5" />
+          </Button>
+        </div>
+        {error ? (
+          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4">{error}</div>
+        ) : (
+          <div id="classic-vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden w-full" />
+        )}
+        <p className="text-xs text-white/60 text-center">
+          Hold the barcode horizontally across the scanning line
+        </p>
       </div>
     </div>
   );
 }
 
 export default function ClassicValuator() {
-  const [year, setYear] = useState("");
-  const [make, setMake] = useState("");
-  const [model, setModel] = useState("");
-  const [trim, setTrim] = useState("");
-  const [conditionGrade, setConditionGrade] = useState("3");
-  const [area, setArea] = useState("newyork");
-  const [result, setResult] = useState<ValuationResponse | null>(null);
-  const [prefillApplied, setPrefillApplied] = useState(false);
   const { toast } = useToast();
+  const [searchTab, setSearchTab] = useState("vin");
+  const [vinInput, setVinInput] = useState("");
+  const [mmyYear, setMmyYear] = useState("");
+  const [mmyMake, setMmyMake] = useState("");
+  const [mmyModel, setMmyModel] = useState("");
+  const [mmyTrim, setMmyTrim] = useState("");
+  const [mileageInput, setMileageInput] = useState("");
+  const [conditionGrade, setConditionGrade] = useState("3.0");
+  const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
+  const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
+  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
+  const [compArea, setCompArea] = useState("newyork");
+  const [comparables, setComparables] = useState<ComparableResult[]>([]);
+  const [numOwners, setNumOwners] = useState("1");
+  const [numAccidents, setNumAccidents] = useState("0");
+  const [titleStatus, setTitleStatus] = useState("clean");
+  const [hasFrameDamage, setHasFrameDamage] = useState(false);
+  const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
+  const [hasFloodDamage, setHasFloodDamage] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
+  const [leadAskingPrice, setLeadAskingPrice] = useState<number | null>(null);
+  const [leadListingUrl, setLeadListingUrl] = useState<string | null>(null);
+  const [leadTitle, setLeadTitle] = useState<string | null>(null);
+  const [prefillApplied, setPrefillApplied] = useState(false);
 
   useEffect(() => {
-    if (prefillApplied) return;
     const params = new URLSearchParams(window.location.search);
-    const pYear = params.get("year");
-    const pMake = params.get("make");
-    const pModel = params.get("model");
-    const pTrim = params.get("trim");
-    const pAskingPrice = params.get("askingPrice");
-    if (pYear) setYear(pYear);
-    if (pMake) setMake(pMake);
-    if (pModel) setModel(pModel);
-    if (pTrim) setTrim(pTrim);
-    if (pYear || pMake || pModel) {
-      setPrefillApplied(true);
-      if (pAskingPrice) {
-        toast({ title: "Lead Imported", description: `Asking price: $${parseInt(pAskingPrice).toLocaleString()}. Run valuation to compare.` });
-      }
-    }
-  }, [prefillApplied, toast]);
+    const year = params.get("year");
+    const make = params.get("make");
+    const model = params.get("model");
+    const trim = params.get("trim");
+    const mileage = params.get("mileage");
+    const askingPrice = params.get("askingPrice");
+    const listingUrl = params.get("listingUrl");
+    const title = params.get("title");
+    const vin = params.get("vin");
 
-  const valuationMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/classic-valuator", {
-        year: parseInt(year),
-        make,
-        model,
-        trim: trim || undefined,
-        conditionGrade: parseInt(conditionGrade),
-        area,
-      });
-      return res.json() as Promise<ValuationResponse>;
+    if (vin) {
+      setSearchTab("vin");
+      setVinInput(vin);
+      if (mileage) setMileageInput(mileage);
+      if (askingPrice) setLeadAskingPrice(parseInt(askingPrice));
+      if (listingUrl) setLeadListingUrl(listingUrl);
+      if (title) setLeadTitle(title);
+      setPrefillApplied(true);
+    } else if (year || make || model) {
+      setSearchTab("mmy");
+      if (year) setMmyYear(year);
+      if (make) setMmyMake(make);
+      if (model) setMmyModel(model);
+      if (trim) setMmyTrim(trim);
+      if (mileage) setMileageInput(mileage);
+      if (askingPrice) setLeadAskingPrice(parseInt(askingPrice));
+      if (listingUrl) setLeadListingUrl(listingUrl);
+      if (title) setLeadTitle(title);
+      setPrefillApplied(true);
+    }
+
+    if (year || make || model || vin) {
+      window.history.replaceState({}, "", "/classic-valuator");
+    }
+  }, []);
+
+  const handleScanResult = useCallback((scannedVin: string) => {
+    setVinInput(scannedVin);
+    setShowScanner(false);
+    toast({ title: "VIN Scanned", description: `Captured: ${scannedVin}` });
+  }, [toast]);
+
+  const decodeMutation = useMutation({
+    mutationFn: async ({ vin, mileage, conditionGrade: cg, vehicleHistory }: { vin: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
+      const body: any = { vin, conditionGrade: cg };
+      if (mileage) body.mileage = mileage;
+      if (vehicleHistory) body.vehicleHistory = vehicleHistory;
+      const res = await apiRequest("POST", "/api/vin/decode", body);
+      return res.json() as Promise<VinDecodeResult>;
     },
     onSuccess: (data) => {
-      setResult(data);
+      setDecoded(data);
+      setCheckedItems(new Set());
+      setComparables([]);
+      toast({
+        title: "VIN Decoded",
+        description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
+      });
     },
     onError: (error: Error) => {
-      toast({ title: "Valuation Failed", description: error.message, variant: "destructive" });
+      setDecoded(null);
+      let msg = "Invalid VIN - Please check and try again";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {
+      }
+      toast({ title: "Decode Failed", description: msg, variant: "destructive" });
     },
   });
 
-  const handleSubmit = () => {
-    if (!year || !make || !model) {
-      toast({ title: "Missing Information", description: "Year, Make, and Model are required.", variant: "destructive" });
+  const mmyMutation = useMutation({
+    mutationFn: async (params: { year: string; make: string; model: string; trim?: string; mileage?: number; conditionGrade: number; vehicleHistory?: any }) => {
+      const res = await apiRequest("POST", "/api/vehicle/lookup", params);
+      return res.json() as Promise<VinDecodeResult>;
+    },
+    onSuccess: (data) => {
+      setDecoded(data);
+      setCheckedItems(new Set());
+      setComparables([]);
+      toast({
+        title: "Vehicle Found",
+        description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() || "Vehicle information retrieved.",
+      });
+    },
+    onError: (error: Error) => {
+      setDecoded(null);
+      let msg = "Lookup failed - Please check your inputs and try again";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {
+      }
+      toast({ title: "Lookup Failed", description: msg, variant: "destructive" });
+    },
+  });
+
+  const compMutation = useMutation({
+    mutationFn: async (params: { make: string; model: string; year?: string; area: string }) => {
+      const res = await apiRequest("POST", "/api/comparables/search", params);
+      return res.json() as Promise<ComparablesResponse>;
+    },
+    onSuccess: (data) => {
+      setComparables(data.results);
+      toast({
+        title: "Comparables Found",
+        description: `Found ${data.count} similar listings in ${data.area}`,
+      });
+    },
+    onError: (error: Error) => {
+      let msg = "Search failed";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {
+      }
+      toast({ title: "Search Failed", description: msg, variant: "destructive" });
+    },
+  });
+
+  const handleDecode = () => {
+    const cleaned = vinInput.trim();
+    if (!cleaned) {
+      toast({ title: "VIN Required", description: "Please enter a VIN to decode.", variant: "destructive" });
       return;
     }
-    const yearNum = parseInt(year);
-    if (isNaN(yearNum) || yearNum < 1885 || yearNum > 2005) {
-      toast({ title: "Invalid Year", description: "Enter a year between 1885 and 2005.", variant: "destructive" });
+    const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
+    if (!vinRegex.test(cleaned)) {
+      toast({ title: "Invalid VIN", description: "Invalid VIN - Please check and try again", variant: "destructive" });
       return;
     }
-    valuationMutation.mutate();
+    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+    const owners = parseInt(numOwners) || 1;
+    const accidents = parseInt(numAccidents) || 0;
+    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+    decodeMutation.mutate({
+      vin: cleaned,
+      mileage: mileage && mileage > 0 ? mileage : undefined,
+      conditionGrade: parseFloat(conditionGrade) || 3,
+      vehicleHistory: hasHistory ? {
+        owners,
+        accidents,
+        titleStatus,
+        frameDamage: hasFrameDamage,
+        airbagDeploy: hasAirbagDeploy,
+        floodDamage: hasFloodDamage,
+      } : undefined,
+    });
   };
 
-  const handlePrint = () => {
-    window.print();
+  const handleMmySearch = () => {
+    if (!mmyYear.trim() || !mmyMake.trim() || !mmyModel.trim()) {
+      toast({ title: "Missing Fields", description: "Year, make, and model are required.", variant: "destructive" });
+      return;
+    }
+    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+    const owners = parseInt(numOwners) || 1;
+    const accidents = parseInt(numAccidents) || 0;
+    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+    mmyMutation.mutate({
+      year: mmyYear.trim(),
+      make: mmyMake.trim(),
+      model: mmyModel.trim(),
+      trim: mmyTrim.trim() || undefined,
+      mileage: mileage && mileage > 0 ? mileage : undefined,
+      conditionGrade: parseFloat(conditionGrade) || 3,
+      vehicleHistory: hasHistory ? {
+        owners,
+        accidents,
+        titleStatus,
+        frameDamage: hasFrameDamage,
+        airbagDeploy: hasAirbagDeploy,
+        floodDamage: hasFloodDamage,
+      } : undefined,
+    });
   };
 
-  const selectedCondition = CONDITION_TIERS.find(c => c.grade === parseInt(conditionGrade));
-  const v = result?.valuation;
+  const handleMmyKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") handleMmySearch();
+  };
+
+  const handleSearchComps = () => {
+    if (!decoded?.make || !decoded?.model) return;
+    compMutation.mutate({
+      make: decoded.make,
+      model: decoded.model,
+      year: decoded.year || undefined,
+      area: compArea,
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") handleDecode();
+  };
+
+  const toggleItem = (id: string) => {
+    setCheckedItems(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleCategory = (cat: string) => {
+    setExpandedCategories(prev => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat); else next.add(cat);
+      return next;
+    });
+  };
+
+  const multiplier = getVehicleMultiplier(decoded?.vehicleType || null, decoded?.bodyStyle || null);
+
+  const { totalRepairDeductions, deductionDetails } = useMemo(() => {
+    let total = 0;
+    const details: { label: string; cost: number }[] = [];
+    const checkedArray = Array.from(checkedItems);
+    checkedArray.forEach(id => {
+      const item = CONDITION_ITEMS.find(i => i.id === id);
+      if (item) {
+        const adjusted = Math.round(item.cost * multiplier);
+        total += adjusted;
+        details.push({ label: item.label, cost: adjusted });
+      }
+    });
+    return { totalRepairDeductions: total, deductionDetails: details };
+  }, [checkedItems, multiplier]);
+
+  const historyDeductions = useMemo(() => {
+    const items: { label: string; pct: number }[] = [];
+    let totalPct = 0;
+
+    const owners = parseInt(numOwners) || 1;
+    if (owners === 2) { items.push({ label: "2 previous owners", pct: 3 }); totalPct += 3; }
+    else if (owners === 3) { items.push({ label: "3 previous owners", pct: 7 }); totalPct += 7; }
+    else if (owners >= 4) { items.push({ label: `${owners} previous owners`, pct: 12 }); totalPct += 12; }
+
+    const accidents = parseInt(numAccidents) || 0;
+    if (accidents === 1) { items.push({ label: "1 accident reported", pct: 12 }); totalPct += 12; }
+    else if (accidents === 2) { items.push({ label: "2 accidents reported", pct: 23 }); totalPct += 23; }
+    else if (accidents >= 3) { items.push({ label: `${accidents} accidents reported`, pct: 35 }); totalPct += 35; }
+
+    if (titleStatus === "rebuilt") { items.push({ label: "Rebuilt title", pct: 28 }); totalPct += 28; }
+    else if (titleStatus === "salvage") { items.push({ label: "Salvage title", pct: 48 }); totalPct += 48; }
+    else if (titleStatus === "lemon") { items.push({ label: "Lemon / buyback title", pct: 38 }); totalPct += 38; }
+
+    if (hasFrameDamage) { items.push({ label: "Frame / structural damage", pct: 32 }); totalPct += 32; }
+    if (hasAirbagDeploy) { items.push({ label: "Airbag(s) deployed", pct: 18 }); totalPct += 18; }
+    if (hasFloodDamage) { items.push({ label: "Flood damage reported", pct: 42 }); totalPct += 42; }
+
+    const cappedPct = Math.min(totalPct, 85);
+
+    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = decoded?.estimatedValueHigh;
+    const rtVal = decoded?.retailValue;
+    const historyDollar = wsVal ? Math.round(wsVal * cappedPct / 100) : 0;
+    const historyDollarPP = ppVal ? Math.round(ppVal * cappedPct / 100) : 0;
+    const historyDollarRetail = rtVal ? Math.round(rtVal * cappedPct / 100) : 0;
+
+    return {
+      items,
+      totalPct: cappedPct,
+      wholesaleDeduction: historyDollar,
+      privateDeduction: historyDollarPP,
+      retailDeduction: historyDollarRetail,
+    };
+  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded]);
+
+  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
+    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
+    const ppVal = decoded?.estimatedValueHigh;
+    const rtVal = decoded?.retailValue;
+
+    const repairTotal = totalRepairDeductions;
+    const histWs = historyDeductions.wholesaleDeduction;
+    const histPP = historyDeductions.privateDeduction;
+    const histRt = historyDeductions.retailDeduction;
+
+    const totalWs = repairTotal + histWs;
+    const totalPP = repairTotal + histPP;
+    const totalRt = repairTotal + histRt;
+    const low = wsVal ? Math.max(0, wsVal - totalWs) : null;
+    const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
+    const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
+    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
+  }, [decoded, totalRepairDeductions, historyDeductions]);
+
+  const compPrices = useMemo(() => {
+    const prices = comparables
+      .map(c => {
+        const match = c.price.replace(/[^0-9]/g, "");
+        return match ? parseInt(match) : null;
+      })
+      .filter((p): p is number => p !== null && p > 500 && p < 500000);
+    if (prices.length === 0) return null;
+    prices.sort((a, b) => a - b);
+    const avg = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
+    return { low: prices[0], high: prices[prices.length - 1], avg, count: prices.length };
+  }, [comparables]);
+
+  const primaryFields = [
+    { label: "Year", value: decoded?.year || "" },
+    { label: "Make", value: decoded?.make || "" },
+    { label: "Model", value: decoded?.model || "" },
+    { label: "Trim", value: decoded?.trim || "" },
+    { label: "Body Style", value: decoded?.bodyStyle || "" },
+    { label: "Vehicle Type", value: decoded?.vehicleType || "" },
+  ];
+
+  const engineFields = [
+    { label: "Engine Type", value: decoded?.engineType || "" },
+    { label: "Cylinders", value: decoded?.cylinders || "" },
+    { label: "Displacement", value: decoded?.displacement || "" },
+    { label: "Fuel Type", value: decoded?.fuelType || "" },
+    { label: "Transmission", value: decoded?.transmission || "" },
+    { label: "Drivetrain", value: decoded?.driveType || "" },
+  ];
+
+  const additionalFields = [
+    { label: "Doors", value: decoded?.doors || "" },
+    { label: "GVWR", value: decoded?.gvwr || "" },
+    { label: "Country of Manufacture", value: decoded?.plantCountry || "" },
+    { label: "MSRP (Original)", value: decoded?.msrp || "" },
+  ];
+
+  const hasValuation = decoded?.estimatedValueLow && decoded?.estimatedValueHigh;
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
-        <div className="flex items-start justify-between gap-2 sm:gap-4 flex-wrap">
-          <div className="space-y-1">
-            <h1 data-testid="text-valuator-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <Gavel className="w-6 h-6 text-amber-400" />
-              Classic Car Market Valuator
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Auction-based valuation with real-time market comparables
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
+      {showScanner && (
+        <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
+      )}
+      <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
             <Link href="/classics">
-              <Button size="sm" variant="ghost" data-testid="button-classic-hunter">
-                <Star className="w-4 h-4 mr-1" /> Classic Hunter
+              <Button size="icon" variant="ghost" data-testid="classic-button-back">
+                <ArrowLeft className="w-4 h-4" />
               </Button>
             </Link>
+            <div className="space-y-1">
+              <h1 data-testid="classic-text-valuator-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
+                <Gavel className="w-6 h-6 text-amber-400" />
+                Classic Valuation Tool
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                VIN or Make / Model / Year auction-based valuation
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 print:hidden">
             <Link href="/">
-              <Button size="sm" variant="ghost" data-testid="button-lead-hunter">
+              <Button size="sm" variant="ghost" data-testid="classic-button-lead-hunter">
                 <Crosshair className="w-4 h-4 mr-1" /> Lead Hunter
               </Button>
             </Link>
             <Link href="/settings">
-              <Button size="icon" variant="ghost" data-testid="button-settings">
+              <Button size="icon" variant="ghost" data-testid="classic-button-settings">
                 <Settings className="w-5 h-5" />
               </Button>
             </Link>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="classic-button-print"
+              onClick={() => window.print()}
+            >
+              <Printer className="w-4 h-4 mr-1.5" />
+              <span className="hidden sm:inline">Print</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="classic-button-download-pdf"
+              onClick={() => {
+                const title = decoded
+                  ? `${decoded.year || ""} ${decoded.make || ""} ${decoded.model || ""} Classic Valuation`.trim()
+                  : "Classic Car Valuation";
+                document.title = title;
+                window.print();
+                setTimeout(() => { document.title = "Classic Valuation Tool"; }, 1000);
+              }}
+            >
+              <Download className="w-4 h-4 mr-1.5" />
+              <span className="hidden sm:inline">Save PDF</span>
+            </Button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-1 space-y-4">
-            <Card className="overflow-visible">
-              <div className="px-4 py-3 border-b">
-                <h2 className="text-sm font-medium flex items-center gap-2"><Car className="w-4 h-4" /> Vehicle Details</h2>
-              </div>
-              <div className="p-4 space-y-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Year</label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                    <Input data-testid="input-valuator-year" placeholder="e.g. 1969" value={year} onChange={(e) => setYear(e.target.value)} className="pl-9" disabled={valuationMutation.isPending} />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Make</label>
-                  <Input data-testid="input-valuator-make" placeholder="e.g. Ford" value={make} onChange={(e) => setMake(e.target.value)} disabled={valuationMutation.isPending} />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Model</label>
-                  <Input data-testid="input-valuator-model" placeholder="e.g. Mustang" value={model} onChange={(e) => setModel(e.target.value)} disabled={valuationMutation.isPending} />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Trim (optional)</label>
-                  <Input data-testid="input-valuator-trim" placeholder="e.g. Mach 1" value={trim} onChange={(e) => setTrim(e.target.value)} disabled={valuationMutation.isPending} />
-                </div>
-              </div>
-            </Card>
-
-            <Card className="overflow-visible">
-              <div className="px-4 py-3 border-b">
-                <h2 className="text-sm font-medium flex items-center gap-2"><Award className="w-4 h-4" /> Condition Grade</h2>
-              </div>
-              <div className="p-4 space-y-3">
-                <div className="space-y-2">
-                  {CONDITION_TIERS.map((tier) => {
-                    const isSelected = parseInt(conditionGrade) === tier.grade;
-                    return (
-                      <button
-                        key={tier.grade}
-                        onClick={() => setConditionGrade(String(tier.grade))}
-                        disabled={valuationMutation.isPending}
-                        className={`w-full text-left rounded-lg border p-3 transition-all ${
-                          isSelected
-                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                            : "border-border hover:border-muted-foreground/30"
-                        }`}
-                        data-testid={`button-condition-${tier.grade}`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                            isSelected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
-                          }`}>{tier.grade}</span>
-                          <span className={`text-sm font-medium ${isSelected ? "text-primary" : ""}`}>{tier.label}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-1.5 pl-8">{tier.desc}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </Card>
-
-            <Card className="overflow-visible">
-              <div className="px-4 py-3 border-b">
-                <h2 className="text-sm font-medium flex items-center gap-2"><MapPin className="w-4 h-4" /> Comparable Market</h2>
-              </div>
-              <div className="p-4 space-y-3">
-                <p className="text-xs text-muted-foreground">Select a metro area to search for comparable current listings on Craigslist.</p>
-                <Select value={area} onValueChange={setArea} disabled={valuationMutation.isPending}>
-                  <SelectTrigger data-testid="select-valuator-area"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {METRO_AREAS.map((m) => (
-                      <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </Card>
-
-            <Button
-              data-testid="button-run-valuation"
-              onClick={handleSubmit}
-              disabled={valuationMutation.isPending}
-              className="w-full"
-              size="lg"
-            >
-              {valuationMutation.isPending ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> Appraising...</>
-              ) : (
-                <><Sparkles className="w-4 h-4" /> Run Valuation</>
-              )}
+        {prefillApplied && (
+          <div data-testid="classic-lead-prefill-banner" className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-sm">
+              <ClipboardCheck className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <span className="font-medium">Sent from Classic Hunter</span>
+                {leadTitle && <span className="text-muted-foreground"> — {leadTitle}</span>}
+                {leadAskingPrice && <span className="text-muted-foreground"> — Asking ${leadAskingPrice.toLocaleString()}</span>}
+              </span>
+            </div>
+            <Button size="sm" variant="ghost" className="text-xs shrink-0" onClick={() => { setPrefillApplied(false); setLeadAskingPrice(null); setLeadListingUrl(null); setLeadTitle(null); }}>
+              <X className="w-3 h-3 mr-1" /> Dismiss
             </Button>
           </div>
+        )}
 
-          <div className="lg:col-span-2 space-y-4">
-            {!result && !valuationMutation.isPending && (
-              <Card className="flex flex-col items-center justify-center py-20 text-center">
-                <Gavel className="w-12 h-12 text-muted-foreground/30 mb-4" />
-                <h3 className="text-lg font-medium text-muted-foreground">Enter Vehicle Details</h3>
-                <p className="text-sm text-muted-foreground/60 mt-1 max-w-sm">
-                  Fill in the year, make, model, and condition grade to get an auction-based market valuation with real comparable listings.
-                </p>
-              </Card>
-            )}
+        <Card className="overflow-visible">
+          <div className="p-4 sm:p-6 space-y-6">
+            <Tabs value={searchTab} onValueChange={setSearchTab}>
+              <TabsList className="w-full" data-testid="classic-tabs-search-mode">
+                <TabsTrigger value="vin" className="flex-1 gap-1.5" data-testid="classic-tab-vin-search">
+                  <Hash className="w-3.5 h-3.5" />
+                  VIN Search
+                </TabsTrigger>
+                <TabsTrigger value="mmy" className="flex-1 gap-1.5" data-testid="classic-tab-mmy-search">
+                  <Car className="w-3.5 h-3.5" />
+                  Make / Model / Year
+                </TabsTrigger>
+              </TabsList>
 
-            {valuationMutation.isPending && (
-              <Card className="flex flex-col items-center justify-center py-20 text-center">
-                <Loader2 className="w-10 h-10 text-primary animate-spin mb-4" />
-                <h3 className="text-lg font-medium">Appraising Your Classic</h3>
-                <p className="text-sm text-muted-foreground mt-1">Analyzing auction records and searching current market listings...</p>
-              </Card>
-            )}
+              <TabsContent value="vin" className="mt-4 space-y-3">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Vehicle Identification Number (VIN)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      data-testid="classic-input-vin"
+                      placeholder="Enter 17-character VIN"
+                      value={vinInput}
+                      onChange={(e) => setVinInput(e.target.value.toUpperCase())}
+                      onKeyDown={handleKeyDown}
+                      className="pl-9 font-mono text-sm tracking-wider"
+                      maxLength={17}
+                      disabled={decodeMutation.isPending}
+                    />
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    onClick={() => setShowScanner(true)}
+                    disabled={decodeMutation.isPending}
+                    className="lg:hidden"
+                    data-testid="classic-button-scan-vin"
+                  >
+                    <Camera className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    data-testid="classic-button-decode-vin"
+                    onClick={handleDecode}
+                    disabled={decodeMutation.isPending}
+                  >
+                    {decodeMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
+                  </Button>
+                </div>
+              </TabsContent>
 
-            {result && !valuationMutation.isPending && (
-              <div className="space-y-4 print:space-y-2" data-testid="valuation-result">
-                <Card className="overflow-hidden print:break-inside-avoid">
-                  <div className="bg-gradient-to-r from-amber-900/30 via-amber-800/20 to-background px-6 py-5 border-b">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <p className="text-xs font-medium text-amber-400 uppercase tracking-widest">Appraisal Certificate</p>
-                        <h2 className="text-xl sm:text-2xl font-bold mt-1" data-testid="text-vehicle-name">{result.vehicle}</h2>
-                        <div className="flex items-center gap-2 mt-2 flex-wrap">
-                          <Badge variant="outline" className="text-xs" data-testid="badge-condition">{result.conditionLabel}</Badge>
-                          {v?.era && <Badge variant="outline" className="text-xs">{v.era}</Badge>}
-                          {v?.marketHeat && <MarketHeatBadge heat={v.marketHeat} />}
-                          {v?.investmentOutlook && <InvestmentBadge outlook={v.investmentOutlook} />}
-                        </div>
-                      </div>
-                      <Button size="icon" variant="ghost" onClick={handlePrint} className="print:hidden" data-testid="button-print">
-                        <Printer className="w-5 h-5" />
-                      </Button>
+              <TabsContent value="mmy" className="mt-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Year
+                    </label>
+                    <div className="relative">
+                      <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        data-testid="classic-input-mmy-year"
+                        placeholder="e.g. 1969"
+                        value={mmyYear}
+                        onChange={(e) => setMmyYear(e.target.value.replace(/[^0-9]/g, ""))}
+                        onKeyDown={handleMmyKeyDown}
+                        className="pl-9 text-sm"
+                        maxLength={4}
+                        disabled={mmyMutation.isPending}
+                      />
                     </div>
                   </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Make
+                    </label>
+                    <Input
+                      data-testid="classic-input-mmy-make"
+                      placeholder="e.g. Ford"
+                      value={mmyMake}
+                      onChange={(e) => setMmyMake(e.target.value)}
+                      onKeyDown={handleMmyKeyDown}
+                      className="text-sm"
+                      disabled={mmyMutation.isPending}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Model
+                    </label>
+                    <Input
+                      data-testid="classic-input-mmy-model"
+                      placeholder="e.g. Mustang"
+                      value={mmyModel}
+                      onChange={(e) => setMmyModel(e.target.value)}
+                      onKeyDown={handleMmyKeyDown}
+                      className="text-sm"
+                      disabled={mmyMutation.isPending}
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <div className="flex-1 space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Trim (optional)
+                    </label>
+                    <div className="relative">
+                      <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        data-testid="classic-input-mmy-trim"
+                        placeholder="e.g. Mach 1, SS 396"
+                        value={mmyTrim}
+                        onChange={(e) => setMmyTrim(e.target.value)}
+                        onKeyDown={handleMmyKeyDown}
+                        className="pl-9 text-sm"
+                        disabled={mmyMutation.isPending}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-end">
+                    <Button
+                      data-testid="classic-button-mmy-search"
+                      onClick={handleMmySearch}
+                      disabled={mmyMutation.isPending}
+                    >
+                      {mmyMutation.isPending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Search className="w-4 h-4" />
+                      )}
+                      <span>{mmyMutation.isPending ? "Looking up..." : "Search"}</span>
+                    </Button>
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
 
-                  {v && (
-                    <div className="p-6 space-y-6">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div className="text-center p-4 bg-muted/30 rounded-lg" data-testid="value-adjusted">
-                          <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Estimated Value</p>
-                          <p className="text-2xl sm:text-3xl font-bold text-primary">{formatPrice(v.adjustedValue)}</p>
-                          <p className="text-xs text-muted-foreground mt-1">Condition {result.conditionGrade} ({v.conditionMultiplier}x)</p>
-                        </div>
-                        <div className="text-center p-4 bg-muted/30 rounded-lg" data-testid="value-range">
-                          <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Value Range</p>
-                          <p className="text-lg font-semibold">{formatPrice(v.rangeLow)} — {formatPrice(v.rangeHigh)}</p>
-                          <p className="text-xs text-muted-foreground mt-1">For this condition grade</p>
-                        </div>
-                        <div className="text-center p-4 bg-muted/30 rounded-lg" data-testid="value-base">
-                          <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Base Auction Avg</p>
-                          <p className="text-lg font-semibold">{formatPrice(v.baseAuctionAverage)}</p>
-                          <p className="text-xs text-muted-foreground mt-1">Good/driver condition baseline</p>
-                        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Odometer (optional)
+                </label>
+                <div className="relative">
+                  <Gauge className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    data-testid="classic-input-mileage"
+                    placeholder="e.g. 85000"
+                    value={mileageInput}
+                    onChange={(e) => setMileageInput(e.target.value.replace(/[^0-9]/g, ""))}
+                    onKeyDown={searchTab === "vin" ? handleKeyDown : handleMmyKeyDown}
+                    className="pl-9 text-sm"
+                    disabled={decodeMutation.isPending || mmyMutation.isPending}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Actual odometer reading. If blank, estimates ~12k/yr.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Condition Grade
+                </label>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3">
+                    <Input
+                      data-testid="classic-input-condition-grade"
+                      type="number"
+                      min="1.0"
+                      max="5.0"
+                      step="0.1"
+                      value={conditionGrade}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "") { setConditionGrade(""); return; }
+                        const num = parseFloat(val);
+                        if (!isNaN(num) && num >= 0 && num <= 6) setConditionGrade(val);
+                      }}
+                      onBlur={() => {
+                        const num = parseFloat(conditionGrade);
+                        if (isNaN(num) || num < 1) setConditionGrade("1.0");
+                        else if (num > 5) setConditionGrade("5.0");
+                        else setConditionGrade(Math.round(num * 10) / 10 + "");
+                      }}
+                      disabled={decodeMutation.isPending || mmyMutation.isPending}
+                      className="w-20 text-center font-mono"
+                    />
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">
+                      {parseFloat(conditionGrade) <= 1.5 ? "Rough" :
+                       parseFloat(conditionGrade) <= 2.5 ? "Below Avg" :
+                       parseFloat(conditionGrade) <= 3.5 ? "Average" :
+                       parseFloat(conditionGrade) <= 4.5 ? "Clean" : "Outstanding"}
+                    </span>
+                  </div>
+                  <input
+                    data-testid="classic-slider-condition-grade"
+                    type="range"
+                    min="1.0"
+                    max="5.0"
+                    step="0.1"
+                    value={conditionGrade || "3.0"}
+                    onChange={(e) => setConditionGrade(e.target.value)}
+                    disabled={decodeMutation.isPending || mmyMutation.isPending}
+                    className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-amber-500"
+                  />
+                  <div className="flex justify-between text-[10px] text-muted-foreground">
+                    <span>1.0 Rough</span>
+                    <span>2.0</span>
+                    <span>3.0 Avg</span>
+                    <span>4.0</span>
+                    <span>5.0 Outstanding</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className={`space-y-5 transition-opacity duration-300 ${decoded ? "opacity-100" : "opacity-40"}`}>
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <span className="text-sm font-medium">Vehicle Identification</span>
+                {decoded && (
+                  <span className="text-xs text-muted-foreground">
+                    VIN: {decoded.vin}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {primaryFields.map((field) => (
+                  <div key={field.label} className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {field.label}
+                    </label>
+                    <Input
+                      data-testid={`classic-input-decoded-${field.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={field.value}
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <span className="text-sm font-medium">Powertrain</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {engineFields.map((field) => (
+                  <div key={field.label} className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {field.label}
+                    </label>
+                    <Input
+                      data-testid={`classic-input-decoded-${field.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={field.value}
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <span className="text-sm font-medium">Additional Details</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {additionalFields.map((field) => (
+                  <div key={field.label} className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {field.label}
+                    </label>
+                    <Input
+                      data-testid={`classic-input-decoded-${field.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      value={field.value}
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? "N/A" : "Awaiting decode"}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <Gavel className="w-4 h-4 text-amber-400" />
+                <span className="text-sm font-medium">Auction-Based Valuation</span>
+              </div>
+
+              {leadAskingPrice && decoded && hasValuation && (() => {
+                const wholesale = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+                const spread = leadAskingPrice - wholesale;
+                const spreadPct = wholesale > 0 ? Math.round((spread / wholesale) * 100) : 0;
+                const isGoodDeal = spread < 0;
+                const isFairDeal = spreadPct >= 0 && spreadPct <= 15;
+                return (
+                  <div data-testid="classic-lead-price-comparison" className={`rounded-lg border-2 p-4 space-y-2 ${isGoodDeal ? "border-emerald-500/50 bg-emerald-500/5" : isFairDeal ? "border-amber-500/50 bg-amber-500/5" : "border-red-500/30 bg-red-500/5"}`}>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <Tag className="w-4 h-4 text-muted-foreground" />
+                        <span className="text-sm font-medium">Classic Hunter Price Analysis</span>
                       </div>
-
-                      <ConfidenceBar confidence={v.confidence} />
-
-                      {v.appraisalNarrative && (
-                        <div className="bg-muted/20 rounded-lg p-4 border border-border/50" data-testid="text-narrative">
-                          <p className="text-sm leading-relaxed">{v.appraisalNarrative}</p>
-                        </div>
-                      )}
-
-                      {v.marketHeatReason && (
-                        <div className="flex items-start gap-3 bg-muted/20 rounded-lg p-4 border border-border/50">
-                          <Flame className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                          <div>
-                            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Market Trend</p>
-                            <p className="text-sm" data-testid="text-market-heat-reason">{v.marketHeatReason}</p>
-                          </div>
-                        </div>
-                      )}
-
-                      {v.desirabilityFactors && v.desirabilityFactors.length > 0 && (
-                        <div>
-                          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">Desirability Factors</p>
-                          <div className="flex flex-wrap gap-1.5" data-testid="desirability-factors">
-                            {v.desirabilityFactors.map((f, i) => (
-                              <Badge key={i} variant="secondary" className="text-xs">{f}</Badge>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {v.notableAuctionResults && v.notableAuctionResults.length > 0 && (
-                        <div>
-                          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                            <Gavel className="w-3.5 h-3.5" /> Notable Auction Results
-                          </p>
-                          <div className="space-y-2" data-testid="auction-results">
-                            {v.notableAuctionResults.map((ar, i) => (
-                              <div key={i} className="flex items-center justify-between bg-muted/20 rounded-lg px-3 py-2 border border-border/30">
-                                <div className="flex-1 min-w-0">
-                                  <span className="text-sm font-medium">{ar.venue}</span>
-                                  <span className="text-xs text-muted-foreground ml-2">{ar.date}</span>
-                                  {ar.notes && <p className="text-xs text-muted-foreground mt-0.5 truncate">{ar.notes}</p>}
-                                </div>
-                                <span className="text-sm font-bold text-primary shrink-0 ml-3">{formatPrice(ar.price)}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
+                      {leadListingUrl && (
+                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-amber-500">
+                          View Listing <ExternalLink className="w-3 h-3" />
+                        </a>
                       )}
                     </div>
+                    {leadTitle && <p className="text-xs text-muted-foreground truncate">{leadTitle}</p>}
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Asking Price</p>
+                        <p className="text-base font-bold" data-testid="classic-text-asking-price">${leadAskingPrice.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Wholesale</p>
+                        <p className="text-base font-bold text-amber-500">${wholesale.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Spread</p>
+                        <p className={`text-base font-bold ${isGoodDeal ? "text-emerald-500" : isFairDeal ? "text-amber-500" : "text-red-500"}`} data-testid="classic-text-spread">
+                          {spread >= 0 ? "+" : "-"}${Math.abs(spread).toLocaleString()} ({spreadPct >= 0 ? "+" : ""}{spreadPct}%)
+                        </p>
+                      </div>
+                    </div>
+                    <p className={`text-xs font-medium ${isGoodDeal ? "text-emerald-400" : isFairDeal ? "text-amber-400" : "text-red-400"}`}>
+                      {isGoodDeal ? "Below wholesale — strong buy opportunity" : isFairDeal ? "Near wholesale — reasonable deal" : spreadPct <= 30 ? "Above wholesale — negotiate down" : "Significantly above wholesale — overpriced"}
+                    </p>
+                  </div>
+                );
+              })()}
+
+              {hasValuation ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Wholesale (Auction)
+                      </label>
+                      <div
+                        data-testid="classic-text-value-wholesale"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-amber-500"
+                      >
+                        ${(decoded!.wholesaleValue || decoded!.estimatedValueLow!).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Private Party
+                      </label>
+                      <div
+                        data-testid="classic-text-value-private"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
+                      >
+                        ${decoded!.estimatedValueHigh!.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Dealer/Show Value
+                      </label>
+                      <div
+                        data-testid="classic-text-value-retail"
+                        className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-blue-500"
+                      >
+                        ${(decoded!.retailValue || Math.round(decoded!.estimatedValueHigh! * 1.22)).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span data-testid="classic-text-condition-grade-display" className="flex items-center gap-1">
+                      Grade: <span className="font-medium text-foreground">{decoded!.conditionGrade}/5</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      Miles: <span className="font-medium text-foreground">{decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "(actual)" : "(est.)"}</span>
+                    </span>
+                  </div>
+                  {decoded!.valuationNote && (
+                    <p data-testid="classic-text-valuation-note" className="text-xs text-muted-foreground italic">
+                      {decoded!.valuationNote}
+                    </p>
                   )}
+                  <p className="text-xs text-muted-foreground">
+                    Wholesale = auction/trade-in value. Private Party = owner-to-buyer sale. Dealer/Show Value = lot price or show-quality premium.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Wholesale (Auction)
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Private Party
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Dealer/Show Value
+                    </label>
+                    <Input
+                      value=""
+                      readOnly
+                      className="bg-muted/50 cursor-default"
+                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </Card>
 
-                  {!v && (
-                    <div className="p-6 text-center text-muted-foreground">
-                      <p className="text-sm">AI valuation unavailable. Check that the OpenAI API key is configured.</p>
-                    </div>
-                  )}
-                </Card>
+        {hasValuation && (
+          <>
+            <Card className="overflow-visible">
+              <div className="p-4 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <BarChart3 className="w-4 h-4 text-amber-500" />
+                  <span className="text-sm font-medium">Local Market Comparisons</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Search Craigslist for {decoded?.make} {decoded?.model} listings (all years) in your area to see what competitors are asking.
+                </p>
 
-                {result.comparables.count > 0 && (
-                  <Card className="print:break-inside-avoid" data-testid="comparables-card">
-                    <div className="px-4 py-3 border-b flex items-center justify-between">
-                      <h3 className="text-sm font-medium flex items-center gap-2">
-                        <BarChart3 className="w-4 h-4" /> Current Market Comparables
-                      </h3>
-                      <span className="text-xs text-muted-foreground">{result.comparables.count} listings in {METRO_AREAS.find(m => m.value === result.comparables.area)?.label || result.comparables.area}</span>
-                    </div>
+                <div className="flex gap-2 items-end">
+                  <div className="flex-1 space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Search Area
+                    </label>
+                    <Select
+                      value={compArea}
+                      onValueChange={setCompArea}
+                      disabled={compMutation.isPending}
+                    >
+                      <SelectTrigger data-testid="classic-select-comp-area">
+                        <SelectValue placeholder="Select area" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CRAIGSLIST_AREAS.map(a => (
+                          <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    data-testid="classic-button-search-comps"
+                    onClick={handleSearchComps}
+                    disabled={compMutation.isPending}
+                  >
+                    {compMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    <span>{compMutation.isPending ? "Searching..." : "Search Comps"}</span>
+                  </Button>
+                </div>
 
-                    {(result.comparables.avgPrice || result.comparables.lowestPrice || result.comparables.highestPrice) && (
-                      <div className="grid grid-cols-3 border-b">
-                        <div className="text-center py-3 px-2 border-r border-border/50">
-                          <p className="text-[10px] text-muted-foreground uppercase">Lowest</p>
-                          <p className="text-sm font-semibold text-emerald-400" data-testid="text-comp-low">{formatPrice(result.comparables.lowestPrice)}</p>
+                {compMutation.isPending && (
+                  <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Searching Craigslist for comparable listings... This may take 30-60 seconds.</span>
+                  </div>
+                )}
+
+                {comparables.length > 0 && (
+                  <div className="space-y-3">
+                    {compPrices && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
+                          <div data-testid="classic-text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                            ${compPrices.low.toLocaleString()}
+                          </div>
                         </div>
-                        <div className="text-center py-3 px-2 border-r border-border/50">
-                          <p className="text-[10px] text-muted-foreground uppercase">Average</p>
-                          <p className="text-sm font-semibold" data-testid="text-comp-avg">{formatPrice(result.comparables.avgPrice)}</p>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Average Asking</label>
+                          <div data-testid="classic-text-comp-avg" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                            ${compPrices.avg.toLocaleString()}
+                          </div>
                         </div>
-                        <div className="text-center py-3 px-2">
-                          <p className="text-[10px] text-muted-foreground uppercase">Highest</p>
-                          <p className="text-sm font-semibold text-amber-400" data-testid="text-comp-high">{formatPrice(result.comparables.highestPrice)}</p>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Highest Asking</label>
+                          <div data-testid="classic-text-comp-high" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                            ${compPrices.high.toLocaleString()}
+                          </div>
                         </div>
                       </div>
                     )}
 
-                    <ScrollArea className="max-h-[400px]">
-                      <div className="p-3 space-y-2">
-                        {result.comparables.listings.map((comp, i) => (
-                          <div key={i} className="flex items-center justify-between rounded-lg border px-3 py-2 hover:bg-muted/20 transition-colors" data-testid={`comp-listing-${i}`}>
-                            <div className="flex-1 min-w-0 mr-3">
-                              <p className="text-sm font-medium truncate">{comp.title}</p>
-                              <p className="text-xs text-muted-foreground flex items-center gap-1">
-                                <MapPin className="w-3 h-3" /> {comp.location}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        {comparables.length} Listings Found
+                      </label>
+                      <div className="border rounded-md divide-y max-h-64 overflow-y-auto">
+                        {comparables.map((comp, i) => (
+                          <div key={i} data-testid={`classic-comp-listing-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+                            <div className="flex-1 min-w-0">
+                              <p className="truncate font-medium">{comp.title}</p>
+                              <p className="text-xs text-muted-foreground flex items-center gap-1 flex-wrap">
+                                <MapPin className="w-3 h-3" />
+                                {comp.location}
                               </p>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-sm font-bold text-primary">{comp.price}</span>
-                              {comp.url && (
-                                <a href={comp.url} target="_blank" rel="noopener noreferrer">
-                                  <Button size="icon" variant="ghost" className="w-7 h-7" data-testid={`button-comp-link-${i}`}>
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </Button>
-                                </a>
-                              )}
+                            <span className="font-mono font-semibold text-amber-500 whitespace-nowrap">{comp.price}</span>
+                            {comp.url && (
+                              <a href={comp.url} target="_blank" rel="noopener noreferrer" data-testid={`classic-link-comp-${i}`}>
+                                <Button size="icon" variant="ghost">
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </Button>
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Prices shown are asking prices from Craigslist owner listings. Actual sale prices may be lower.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Card>
+
+            {decoded?.nhtsaHistory && (
+              <Card className="overflow-visible">
+                <div className="p-4 sm:p-6 space-y-5">
+                  <div className="flex items-center gap-2 pb-1 border-b">
+                    <ShieldAlert className="w-4 h-4 text-amber-500" />
+                    <span className="text-sm font-medium">NHTSA Vehicle History</span>
+                    <span className="text-xs text-muted-foreground ml-auto">Government Records</span>
+                  </div>
+
+                  {decoded.nhtsaHistory.safetyRating && (
+                    <div className="space-y-2">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Safety Ratings (NCAP)
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {[
+                          { label: "Overall", val: decoded.nhtsaHistory.safetyRating.overallRating },
+                          { label: "Front Crash", val: decoded.nhtsaHistory.safetyRating.frontCrash },
+                          { label: "Side Crash", val: decoded.nhtsaHistory.safetyRating.sideCrash },
+                          { label: "Rollover", val: decoded.nhtsaHistory.safetyRating.rollover },
+                        ].map((r) => (
+                          <div key={r.label} className="text-center rounded-md border px-2 py-2 space-y-1">
+                            <div className="text-xs text-muted-foreground">{r.label}</div>
+                            <div className="text-lg font-semibold" data-testid={`classic-text-safety-${r.label.toLowerCase().replace(/\s/g, "-")}`}>
+                              {r.val && r.val !== "Not Rated" ? `${r.val}/5` : "N/A"}
                             </div>
                           </div>
                         ))}
                       </div>
-                    </ScrollArea>
-                  </Card>
-                )}
+                    </div>
+                  )}
 
-                {result.comparables.count === 0 && (
-                  <Card className="p-6 text-center text-muted-foreground">
-                    <p className="text-sm">No comparable listings found in {METRO_AREAS.find(m => m.value === result.comparables.area)?.label || result.comparables.area}. Try a different metro area.</p>
-                  </Card>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">Recalls</div>
+                      <div className="text-xl font-semibold" data-testid="classic-text-recall-count">
+                        {decoded.nhtsaHistory.recallCount}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.recallCount === 0 ? "No open recalls" : `${decoded.nhtsaHistory.recallCount} recall${decoded.nhtsaHistory.recallCount !== 1 ? "s" : ""} issued`}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">NHTSA Complaints</div>
+                      <div className="text-xl font-semibold" data-testid="classic-text-complaint-count">
+                        {decoded.nhtsaHistory.complaintCount}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.crashComplaints > 0 && (
+                          <span className="text-red-500">{decoded.nhtsaHistory.crashComplaints} crash-related </span>
+                        )}
+                        {decoded.nhtsaHistory.fireComplaints > 0 && (
+                          <span className="text-orange-500">{decoded.nhtsaHistory.fireComplaints} fire-related </span>
+                        )}
+                        {decoded.nhtsaHistory.crashComplaints === 0 && decoded.nhtsaHistory.fireComplaints === 0 && (
+                          decoded.nhtsaHistory.complaintCount === 0 ? "No complaints filed" : "No crash/fire reports"
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-3 space-y-1">
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">Injuries Reported</div>
+                      <div className={`text-xl font-semibold ${decoded.nhtsaHistory.totalInjuries > 0 ? "text-red-500" : ""}`} data-testid="classic-text-injury-count">
+                        {decoded.nhtsaHistory.totalInjuries}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {decoded.nhtsaHistory.totalInjuries === 0 ? "No injuries reported" : "From filed complaints"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {decoded.nhtsaHistory.recalls.length > 0 && (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setExpandedCategories(prev => {
+                          const next = new Set(prev);
+                          if (next.has("__recalls")) next.delete("__recalls"); else next.add("__recalls");
+                          return next;
+                        })}
+                        className="flex items-center gap-2 w-full text-left text-xs font-medium text-muted-foreground uppercase tracking-wider"
+                        data-testid="classic-button-toggle-recalls"
+                      >
+                        {expandedCategories.has("__recalls") ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        View Recalls ({decoded.nhtsaHistory.recalls.length})
+                      </button>
+                      {expandedCategories.has("__recalls") && (
+                        <div className="space-y-2 max-h-60 overflow-y-auto">
+                          {decoded.nhtsaHistory.recalls.map((r, i) => (
+                            <div key={i} className="rounded-md border p-3 space-y-1 text-xs">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-medium">{r.component}</span>
+                                {r.nhtsaCampaignNumber && <span className="text-muted-foreground">#{r.nhtsaCampaignNumber}</span>}
+                              </div>
+                              {r.summary && <p className="text-muted-foreground leading-relaxed">{r.summary}</p>}
+                              {r.remedy && <p className="text-green-600 dark:text-green-400">Remedy: {r.remedy}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {decoded.nhtsaHistory.complaints.length > 0 && (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setExpandedCategories(prev => {
+                          const next = new Set(prev);
+                          if (next.has("__complaints")) next.delete("__complaints"); else next.add("__complaints");
+                          return next;
+                        })}
+                        className="flex items-center gap-2 w-full text-left text-xs font-medium text-muted-foreground uppercase tracking-wider"
+                        data-testid="classic-button-toggle-complaints"
+                      >
+                        {expandedCategories.has("__complaints") ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        View Complaints ({decoded.nhtsaHistory.complaints.length})
+                      </button>
+                      {expandedCategories.has("__complaints") && (
+                        <div className="space-y-2 max-h-60 overflow-y-auto">
+                          {decoded.nhtsaHistory.complaints.slice(0, 20).map((c, i) => (
+                            <div key={i} className="rounded-md border p-3 space-y-1 text-xs">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-medium">{c.component}</span>
+                                {c.crash && <span className="text-red-500 font-medium">CRASH</span>}
+                                {c.fire && <span className="text-orange-500 font-medium">FIRE</span>}
+                              </div>
+                              {c.summary && <p className="text-muted-foreground leading-relaxed line-clamp-3">{c.summary}</p>}
+                            </div>
+                          ))}
+                          {decoded.nhtsaHistory.complaints.length > 20 && (
+                            <p className="text-xs text-muted-foreground text-center py-1">
+                              Showing 20 of {decoded.nhtsaHistory.complaints.length} complaints
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <p className="text-xs text-muted-foreground">
+                    Data sourced from NHTSA (National Highway Traffic Safety Administration). Recalls and complaints are for the vehicle's make/model/year, not VIN-specific.
+                  </p>
+                </div>
+              </Card>
+            )}
+
+            <Card className="overflow-visible">
+              <div className="p-4 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <ShieldAlert className="w-4 h-4 text-red-500" />
+                  <span className="text-sm font-medium">Vehicle History Report</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Enter details from the vehicle's AutoCheck, Carfax, or other history report. Each factor applies a percentage-based deduction to all valuation tiers.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                      <Users className="w-3 h-3" />
+                      Previous Owners
+                    </label>
+                    <Select value={numOwners} onValueChange={setNumOwners}>
+                      <SelectTrigger data-testid="classic-select-num-owners">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1 owner (no deduction)</SelectItem>
+                        <SelectItem value="2">2 owners (-3%)</SelectItem>
+                        <SelectItem value="3">3 owners (-7%)</SelectItem>
+                        <SelectItem value="4">4 owners (-12%)</SelectItem>
+                        <SelectItem value="5">5+ owners (-12%)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      Accidents Reported
+                    </label>
+                    <Select value={numAccidents} onValueChange={setNumAccidents}>
+                      <SelectTrigger data-testid="classic-select-num-accidents">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0">0 accidents (no deduction)</SelectItem>
+                        <SelectItem value="1">1 accident (-12%)</SelectItem>
+                        <SelectItem value="2">2 accidents (-23%)</SelectItem>
+                        <SelectItem value="3">3+ accidents (-35%)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                    <FileWarning className="w-3 h-3" />
+                    Title Status
+                  </label>
+                  <Select value={titleStatus} onValueChange={setTitleStatus}>
+                    <SelectTrigger data-testid="classic-select-title-status">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="clean">Clean title (no deduction)</SelectItem>
+                      <SelectItem value="rebuilt">Rebuilt title (-28%)</SelectItem>
+                      <SelectItem value="salvage">Salvage title (-48%)</SelectItem>
+                      <SelectItem value="lemon">Lemon / buyback (-38%)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Damage Flags
+                  </label>
+                  <div className="space-y-1.5">
+                    <label
+                      data-testid="classic-checkbox-frame-damage"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasFrameDamage}
+                        onCheckedChange={(v) => setHasFrameDamage(!!v)}
+                      />
+                      <span className="text-sm flex-1">Frame / structural damage reported</span>
+                      <span className="text-sm font-mono text-red-500">-32%</span>
+                    </label>
+                    <label
+                      data-testid="classic-checkbox-airbag-deploy"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasAirbagDeploy}
+                        onCheckedChange={(v) => setHasAirbagDeploy(!!v)}
+                      />
+                      <span className="text-sm flex-1">Airbag(s) deployed</span>
+                      <span className="text-sm font-mono text-red-500">-18%</span>
+                    </label>
+                    <label
+                      data-testid="classic-checkbox-flood-damage"
+                      className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={hasFloodDamage}
+                        onCheckedChange={(v) => setHasFloodDamage(!!v)}
+                      />
+                      <span className="text-sm flex-1">Flood damage reported</span>
+                      <span className="text-sm font-mono text-red-500">-42%</span>
+                    </label>
+                  </div>
+                </div>
+
+                {historyDeductions.items.length > 0 && (
+                  <div className="border-t pt-4 space-y-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        History Deduction Breakdown
+                      </label>
+                      <div className="space-y-0.5">
+                        {historyDeductions.items.map((d, i) => (
+                          <div key={i} className="flex items-center justify-between gap-4 text-xs">
+                            <span className="text-muted-foreground">{d.label}</span>
+                            <span className="font-mono text-red-500">-{d.pct}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 py-2 border-y">
+                      <span className="text-sm font-medium">Total History Deduction</span>
+                      <span data-testid="classic-text-history-total-pct" className="text-base font-semibold font-mono text-red-500">
+                        -{historyDeductions.totalPct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Wholesale</label>
+                        <div data-testid="classic-text-history-deduct-wholesale" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.wholesaleDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Private Party</label>
+                        <div data-testid="classic-text-history-deduct-private" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.privateDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Dealer/Show</label>
+                        <div data-testid="classic-text-history-deduct-retail" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
+                          -${historyDeductions.retailDeduction.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Deduction percentages are based on industry-standard AutoCheck Score impact factors. Total capped at 85%.
+                    </p>
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-        </div>
+            </Card>
+
+            <Card className="overflow-visible">
+              <div className="p-4 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <Wrench className="w-4 h-4 text-amber-500" />
+                  <span className="text-sm font-medium">Condition Adjustments</span>
+                  {multiplier !== 1.0 && (
+                    <span className="text-xs text-muted-foreground ml-auto">
+                      {decoded?.vehicleType || decoded?.bodyStyle} cost multiplier: {multiplier}x
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Check any restoration or reconditioning the vehicle needs. Costs are deducted from the estimated value to calculate the adjusted resale price.
+                </p>
+
+                <div className="space-y-3">
+                  {CATEGORIES.map(category => {
+                    const items = CONDITION_ITEMS.filter(i => i.category === category);
+                    const isExpanded = expandedCategories.has(category);
+                    const checkedCount = items.filter(i => checkedItems.has(i.id)).length;
+                    const categoryCost = items
+                      .filter(i => checkedItems.has(i.id))
+                      .reduce((sum, i) => sum + Math.round(i.cost * multiplier), 0);
+
+                    return (
+                      <div key={category} className="border rounded-md">
+                        <button
+                          data-testid={`classic-button-category-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
+                          onClick={() => toggleCategory(category)}
+                          className="flex items-center gap-2 w-full px-3 py-2 text-left text-sm font-medium hover-elevate rounded-md"
+                        >
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>{category}</span>
+                          <span className="text-xs text-muted-foreground ml-auto flex items-center gap-3 flex-wrap">
+                            {checkedCount > 0 && (
+                              <span className="text-amber-500 font-medium">{checkedCount} selected &middot; -${categoryCost.toLocaleString()}</span>
+                            )}
+                            <span>{items.length} items</span>
+                          </span>
+                        </button>
+                        {isExpanded && (
+                          <div className="px-3 pb-3 space-y-1">
+                            {items.map(item => {
+                              const adjustedCost = Math.round(item.cost * multiplier);
+                              return (
+                                <label
+                                  key={item.id}
+                                  data-testid={`classic-checkbox-condition-${item.id}`}
+                                  className="flex items-center gap-3 py-1.5 px-2 rounded-md hover-elevate cursor-pointer"
+                                >
+                                  <Checkbox
+                                    checked={checkedItems.has(item.id)}
+                                    onCheckedChange={() => toggleItem(item.id)}
+                                  />
+                                  <span className="text-sm flex-1">{item.label}</span>
+                                  <span className="text-sm font-mono text-muted-foreground">-${adjustedCost.toLocaleString()}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t pt-4 space-y-4">
+                  {deductionDetails.length > 0 && (
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Deduction Breakdown
+                      </label>
+                      <div className="space-y-0.5">
+                        {deductionDetails.map((d, i) => (
+                          <div key={i} className="flex items-center justify-between gap-4 text-xs">
+                            <span className="text-muted-foreground">{d.label}</span>
+                            <span className="font-mono text-amber-500">-${d.cost.toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-4 py-2 border-y">
+                    <span className="text-sm font-medium">Repair Deductions</span>
+                    <span data-testid="classic-text-repair-deductions" className="text-base font-semibold font-mono text-amber-500">
+                      {totalRepairDeductions > 0 ? `-$${totalRepairDeductions.toLocaleString()}` : "$0"}
+                    </span>
+                  </div>
+                  {historyDeductions.wholesaleDeduction > 0 && (
+                    <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                      <span>+ History deduction (wholesale)</span>
+                      <span className="font-mono text-red-500">-${historyDeductions.wholesaleDeduction.toLocaleString()}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Final Adjusted Values (repairs {historyDeductions.totalPct > 0 ? "+ history" : ""})
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Wholesale
+                        </label>
+                        <div
+                          data-testid="classic-text-adjusted-wholesale"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalWholesaleDeductions > 0 ? "text-amber-500 bg-amber-500/5" : "text-amber-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedLow ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Private Party
+                        </label>
+                        <div
+                          data-testid="classic-text-adjusted-private"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalPrivateDeductions > 0 ? "text-amber-500 bg-amber-500/5" : "text-green-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedHigh ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                          Dealer/Show
+                        </label>
+                        <div
+                          data-testid="classic-text-adjusted-retail"
+                          className={`rounded-md border px-3 py-2 text-lg font-semibold ${totalRetailDeductions > 0 ? "text-amber-500 bg-amber-500/5" : "text-blue-500 bg-muted/50"}`}
+                        >
+                          ${(adjustedRetail ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-muted-foreground">
+                    Restoration cost estimates are averages for classic/vintage vehicles.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""}{historyDeductions.totalPct > 0 ? ` History deduction of ${historyDeductions.totalPct}% applied to all tiers.` : ""} Actual costs may vary by region and shop.
+                  </p>
+                </div>
+              </div>
+            </Card>
+          </>
+        )}
       </div>
     </div>
   );
