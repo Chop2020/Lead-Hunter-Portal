@@ -7,6 +7,10 @@ const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+pool.on("error", (err) => {
+  console.error("Unexpected database pool error:", err.message);
+});
+
 export const db = drizzle(pool);
 
 export interface IStorage {
