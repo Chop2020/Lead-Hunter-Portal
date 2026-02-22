@@ -19,7 +19,7 @@ import { LeadsPanel } from "@/components/leads-panel";
 import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { AuditFeed } from "@/components/audit-feed";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Crosshair, Loader2, MapPin, Radius, Settings, Car } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Radius, Settings, Car, Star } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape } from "@shared/schema";
 
@@ -217,6 +217,11 @@ export default function LeadHunter() {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <Link href="/classics">
+              <Button size="sm" variant="ghost" data-testid="button-classics">
+                <Star className="w-4 h-4 mr-1" /> Classics
+              </Button>
+            </Link>
             <Link href="/appraisal">
               <Button size="icon" variant="ghost" data-testid="button-appraisal">
                 <Car className="w-5 h-5" />

@@ -111,6 +111,67 @@ export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 export type AuditLog = typeof auditLogs.$inferSelect;
 
+export const classicScrapes = pgTable("classic_scrapes", {
+  id: serial("id").primaryKey(),
+  targetArea: text("target_area").notNull(),
+  searchRadius: integer("search_radius").notNull(),
+  performedBy: text("performed_by").notNull().default("system"),
+  hotLeadsFound: integer("hot_leads_found").notNull().default(0),
+  totalListings: integer("total_listings").notNull().default(0),
+  status: text("status").notNull().default("pending"),
+  sources: text("sources").notNull().default("craigslist"),
+  searchKeywords: text("search_keywords"),
+  era: text("era"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertClassicScrapeSchema = createInsertSchema(classicScrapes).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertClassicScrape = z.infer<typeof insertClassicScrapeSchema>;
+export type ClassicScrape = typeof classicScrapes.$inferSelect;
+
+export const classicLeads = pgTable("classic_leads", {
+  id: serial("id").primaryKey(),
+  scrapeId: integer("scrape_id").notNull(),
+  title: text("title").notNull(),
+  price: integer("price"),
+  year: integer("year"),
+  make: text("make"),
+  model: text("model"),
+  trim: text("trim"),
+  bodyStyle: text("body_style"),
+  engine: text("engine"),
+  transmission: text("transmission"),
+  exteriorColor: text("exterior_color"),
+  mileage: integer("mileage"),
+  vin: text("vin"),
+  listingUrl: text("listing_url"),
+  imageUrl: text("image_url"),
+  source: text("source").default("craigslist"),
+  location: text("location"),
+  era: text("era"),
+  restorationStatus: text("restoration_status"),
+  auctionEstimateLow: integer("auction_estimate_low"),
+  auctionEstimateHigh: integer("auction_estimate_high"),
+  valuationConfidence: integer("valuation_confidence"),
+  isHot: integer("is_hot").notNull().default(0),
+  dealScore: integer("deal_score"),
+  aiReasoning: text("ai_reasoning"),
+  agentStatus: agentStatusEnum("agent_status").default("Analyzing"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertClassicLeadSchema = createInsertSchema(classicLeads).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertClassicLead = z.infer<typeof insertClassicLeadSchema>;
+export type ClassicLead = typeof classicLeads.$inferSelect;
+
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   key: text("key").notNull().unique(),

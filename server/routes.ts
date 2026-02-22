@@ -1,12 +1,13 @@
 import type { Express } from "express";
 import { type Server } from "http";
 import { storage } from "./storage";
-import { insertScrapeSchema } from "@shared/schema";
+import { insertScrapeSchema, insertClassicScrapeSchema } from "@shared/schema";
 import { z } from "zod";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
 import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-sheets";
 import { analyzeLeadsBatched } from "./ai-analysis";
+import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -1698,6 +1699,463 @@ Respond ONLY with valid JSON (no markdown):
       } catch {
         res.json({ configured: false });
       }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // =============================================
+  // CLASSIC CAR HUNTER ROUTES
+  // =============================================
+
+  app.get("/api/classic/scrapes", async (_req, res) => {
+    try {
+      const allScrapes = await storage.getClassicScrapes();
+      res.json(allScrapes);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/classic/scrapes/:id/leads", async (req, res) => {
+    try {
+      const scrapeId = parseInt(req.params.id);
+      if (isNaN(scrapeId)) {
+        res.status(400).json({ message: "Invalid scrape ID" });
+        return;
+      }
+      const leadsList = await storage.getClassicLeadsByScrapeId(scrapeId);
+      res.json(leadsList);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/classic/scrapes/:id/stop", async (req, res) => {
+    try {
+      const scrapeId = parseInt(req.params.id);
+      if (isNaN(scrapeId)) {
+        res.status(400).json({ message: "Invalid scrape ID" });
+        return;
+      }
+      const scrape = await storage.getClassicScrapeById(scrapeId);
+      if (!scrape) {
+        res.status(404).json({ message: "Scrape not found" });
+        return;
+      }
+      const leads = await storage.getClassicLeadsByScrapeId(scrapeId);
+      const hotCount = leads.filter((l) => l.isHot).length;
+      await storage.updateClassicScrape(scrapeId, {
+        status: "completed",
+        totalListings: leads.length,
+        hotLeadsFound: hotCount,
+      });
+      res.json({ success: true, totalListings: leads.length, hotLeadsFound: hotCount });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/classic/scrapes/:id", async (req, res) => {
+    try {
+      const scrapeId = parseInt(req.params.id);
+      if (isNaN(scrapeId)) {
+        res.status(400).json({ message: "Invalid scrape ID" });
+        return;
+      }
+      await storage.deleteClassicScrape(scrapeId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  const CLASSIC_SEARCH_TERMS = [
+    "classic car", "hot rod", "muscle car", "vintage car", "collector car",
+    "antique car", "barn find", "project car", "rat rod", "street rod",
+    "restomod", "matching numbers", "numbers matching",
+  ];
+
+  const CLASSIC_ERA_KEYWORDS: Record<string, string[]> = {
+    "Pre-War": ["pre-war", "prewar", "model t", "model a", "1920", "1930", "1910"],
+    "1940s": ["1940", "1941", "1942", "1946", "1947", "1948", "1949"],
+    "1950s": ["1950", "1951", "1952", "1953", "1954", "1955", "1956", "1957", "1958", "1959", "bel air", "thunderbird"],
+    "1960s": ["1960", "1961", "1962", "1963", "1964", "1965", "1966", "1967", "1968", "1969", "mustang", "camaro", "chevelle", "gto", "charger", "corvette"],
+    "1970s": ["1970", "1971", "1972", "1973", "1974", "1975", "1976", "1977", "1978", "1979", "trans am", "cuda", "challenger"],
+    "1980s": ["1980", "1981", "1982", "1983", "1984", "1985", "1986", "1987", "1988", "1989", "delorean", "countach"],
+    "1990s": ["1990", "1991", "1992", "1993", "1994", "1995", "1996", "1997", "1998", "1999", "supra", "nsx", "rx-7"],
+  };
+
+  function detectEra(title: string, year?: number | null): string {
+    if (year) {
+      if (year < 1940) return "Pre-War";
+      if (year < 1950) return "1940s";
+      if (year < 1960) return "1950s";
+      if (year < 1970) return "1960s";
+      if (year < 1980) return "1970s";
+      if (year < 1990) return "1980s";
+      if (year < 2000) return "1990s";
+      return "Modern Classic";
+    }
+    const lower = title.toLowerCase();
+    for (const [era, keywords] of Object.entries(CLASSIC_ERA_KEYWORDS)) {
+      if (keywords.some(kw => lower.includes(kw))) return era;
+    }
+    return "Unknown";
+  }
+
+  function classifyClassicHotLead(title: string, price: number | null): boolean {
+    const lower = title.toLowerCase();
+    const hotKeywords = [
+      "barn find", "estate sale", "must sell", "obo", "or best offer",
+      "project", "needs work", "numbers matching", "matching numbers",
+      "no reserve", "moving", "divorce", "rare", "one owner",
+      "original", "survivor", "low miles", "low mileage", "garage kept",
+    ];
+    const hasKeyword = hotKeywords.some(kw => lower.includes(kw));
+    if (hasKeyword) return true;
+    if (price && price > 0 && price < 15000) return true;
+    return false;
+  }
+
+  async function runClassicCarScrape(
+    scrapeId: number,
+    area: string,
+    radius: number,
+    sources: string[],
+    searchKeywords: string,
+    era: string
+  ) {
+    try {
+      if (!process.env.APIFY_API_TOKEN) {
+        throw new Error("APIFY_API_TOKEN is not configured");
+      }
+
+      const { ApifyClient } = await import("apify-client");
+      const client = new ApifyClient({ token: process.env.APIFY_API_TOKEN });
+
+      let allLeads: any[] = [];
+
+      const customTerms = searchKeywords
+        ? searchKeywords.split(",").map(s => s.trim()).filter(Boolean)
+        : CLASSIC_SEARCH_TERMS.slice(0, 5);
+
+      if (sources.includes("craigslist")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Craigslist for classic cars in ${area}...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const areaSlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "").replace(/[^a-z]/g, "");
+
+          for (const term of customTerms.slice(0, 3)) {
+            const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&query=${encodeURIComponent(term)}`;
+
+            const input = {
+              startUrls: [{ url: searchUrl }],
+              pageFunction: `async function pageFunction(context) {
+                const { $, request } = context;
+                const results = [];
+                const seenTitles = new Set();
+                $('li.cl-static-search-result, li.cl-search-result, .result-row, .cl-search-result-item, li[data-pid]').each((i, el) => {
+                  if (results.length >= 30) return false;
+                  const $el = $(el);
+                  const title = ($el.find('.titlestring').text() || $el.find('.posting-title .label').text() || $el.find('.result-title').text() || $el.find('a .label').text() || $el.find('a').first().text()).trim();
+                  const price = ($el.find('.priceinfo').text() || $el.find('.result-price').text() || $el.find('.price').text()).trim();
+                  const link = $el.find('a').attr('href') || '';
+                  const location = ($el.find('.meta').text() || $el.find('.result-hood').text() || $el.find('.location').text()).trim();
+                  if (title && title.length > 3 && !seenTitles.has(title)) {
+                    seenTitles.add(title);
+                    results.push({
+                      title,
+                      price: price || 'No price listed',
+                      url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                      location: location || '${area}',
+                      source: 'craigslist',
+                    });
+                  }
+                });
+                return results;
+              }`,
+              maxRequestsPerCrawl: 3,
+              proxyConfiguration: { useApifyProxy: true },
+            };
+
+            try {
+              const run = await client.actor("apify/cheerio-scraper").call(input, { waitSecs: 90 });
+              const { items } = await client.dataset(run.defaultDatasetId).listItems();
+
+              const flatItems = items.flatMap((item: any) =>
+                Array.isArray(item) ? item : (item.title ? [item] : [])
+              );
+
+              allLeads.push(...flatItems);
+              broadcastToClients({
+                type: "classic_scrape_update",
+                scrapeId,
+                message: `Found ${flatItems.length} listings for "${term}"`,
+                logType: "info",
+                status: "running",
+              });
+            } catch (termErr: any) {
+              log(`CL classic search for "${term}" error: ${termErr.message}`, "scraper");
+            }
+          }
+        } catch (clErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Craigslist error: ${clErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      if (sources.includes("facebook")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching Facebook Marketplace for classic cars in ${area}...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const citySlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "-");
+          const fbSearchTerm = customTerms[0] || "classic car";
+          const fbInput = {
+            startUrls: [
+              { url: `https://www.facebook.com/marketplace/${citySlug}/vehicles?query=${encodeURIComponent(fbSearchTerm)}&exact=false` }
+            ],
+            maxItems: 30,
+            proxyConfiguration: { useApifyProxy: true, apifyProxyGroups: ["RESIDENTIAL"] },
+          };
+
+          const fbRun = await client.actor("apify/facebook-marketplace-scraper").call(fbInput, { waitSecs: 120 });
+          const { items: fbItems } = await client.dataset(fbRun.defaultDatasetId).listItems();
+
+          const fbLeads = fbItems.map((item: any) => ({
+            title: item.title || item.name || "Untitled",
+            price: item.price || item.formattedPrice || null,
+            url: item.url || item.link || null,
+            listing_url: item.url || item.link || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || null,
+            location: item.location || item.sellerLocation || area,
+            source: "facebook",
+          }));
+
+          allLeads.push(...fbLeads);
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Facebook returned ${fbLeads.length} classic car listings`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (fbErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `Facebook error: ${fbErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
+      const seenTitles = new Set<string>();
+      const dedupedLeads = allLeads.filter(item => {
+        const key = (item.title || "").toLowerCase().trim();
+        if (seenTitles.has(key)) return false;
+        seenTitles.add(key);
+        return true;
+      });
+
+      if (dedupedLeads.length === 0) {
+        await storage.updateClassicScrape(scrapeId, { status: "completed" });
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Search complete. No classic car listings found in ${area}.`,
+          logType: "warning",
+          status: "completed",
+        });
+        return;
+      }
+
+      broadcastToClients({
+        type: "classic_scrape_update",
+        scrapeId,
+        message: `Processing ${dedupedLeads.length} classic car listings...`,
+        logType: "info",
+        status: "running",
+      });
+
+      let hotCount = 0;
+      const leadsToInsert = dedupedLeads.map((item: any) => {
+        const title = item.title || "Untitled";
+        const price = parsePrice(item.price);
+        const parsed = parseTitleForVehicleInfo(title);
+        const isHot = classifyClassicHotLead(title, price);
+        if (isHot) hotCount++;
+        const detectedEra = detectEra(title, parsed.year);
+
+        return {
+          scrapeId,
+          title,
+          price,
+          year: parsed.year,
+          make: parsed.make,
+          model: parsed.model,
+          trim: null as string | null,
+          bodyStyle: null as string | null,
+          engine: null as string | null,
+          transmission: null as string | null,
+          exteriorColor: null as string | null,
+          mileage: null as number | null,
+          vin: null as string | null,
+          listingUrl: item.listing_url || item.url || null,
+          imageUrl: item.image_url || item.imageUrl || null,
+          source: item.source || "craigslist",
+          location: item.location || area,
+          era: detectedEra,
+          restorationStatus: null as string | null,
+          auctionEstimateLow: null as number | null,
+          auctionEstimateHigh: null as number | null,
+          valuationConfidence: null as number | null,
+          isHot: isHot ? 1 : 0,
+          dealScore: null as number | null,
+          aiReasoning: null as string | null,
+          agentStatus: "Analyzing" as "Analyzing" | "Completed" | "Flagged",
+        };
+      });
+
+      const insertedLeads = await storage.createClassicLeads(leadsToInsert);
+
+      await storage.updateClassicScrape(scrapeId, {
+        totalListings: insertedLeads.length,
+        hotLeadsFound: hotCount,
+      });
+
+      broadcastToClients({
+        type: "classic_scrape_update",
+        scrapeId,
+        message: `Found ${insertedLeads.length} listings (${hotCount} HOT). Starting AI valuation...`,
+        logType: "info",
+        status: "running",
+      });
+
+      if (process.env.OPENAI_API_KEY) {
+        const leadsForAi = insertedLeads.map(l => ({
+          title: l.title,
+          price: l.price,
+          location: l.location,
+          year: l.year,
+          make: l.make,
+          model: l.model,
+        }));
+
+        const results = await analyzeClassicLeadsBatched(leadsForAi, (batchNum, totalBatches, batchResults) => {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `AI valuation batch ${batchNum}/${totalBatches} complete (${batchResults.length} vehicles analyzed)`,
+            logType: "info",
+            status: "running",
+          });
+        });
+
+        let flaggedCount = 0;
+        for (const result of results) {
+          const lead = insertedLeads[result.index - 1];
+          if (!lead) continue;
+
+          const isFlagged = result.agent_status === "Flagged";
+          if (isFlagged) flaggedCount++;
+
+          await storage.updateClassicLead(lead.id, {
+            dealScore: result.deal_score,
+            auctionEstimateLow: result.auction_estimate_low,
+            auctionEstimateHigh: result.auction_estimate_high,
+            valuationConfidence: result.valuation_confidence,
+            era: result.era || lead.era,
+            restorationStatus: result.restoration_status,
+            bodyStyle: result.body_style,
+            aiReasoning: result.ai_reasoning,
+            agentStatus: result.agent_status,
+            isHot: isFlagged ? 1 : lead.isHot,
+          });
+        }
+
+        const finalHotCount = hotCount + flaggedCount;
+        await storage.updateClassicScrape(scrapeId, {
+          status: "completed",
+          hotLeadsFound: finalHotCount,
+        });
+
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Complete! ${insertedLeads.length} classics found, ${finalHotCount} deals flagged.`,
+          logType: "success",
+          status: "completed",
+        });
+      } else {
+        await storage.updateClassicScrape(scrapeId, { status: "completed" });
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Complete! ${insertedLeads.length} classic cars found (${hotCount} HOT). AI valuation skipped (no API key).`,
+          logType: "success",
+          status: "completed",
+        });
+      }
+    } catch (error: any) {
+      log(`Classic scrape error: ${error.message}`, "scraper");
+      await storage.updateClassicScrape(scrapeId, { status: "failed" });
+      broadcastToClients({
+        type: "classic_scrape_update",
+        scrapeId,
+        message: `Classic car scrape failed: ${error.message}`,
+        logType: "warning",
+        status: "failed",
+      });
+    }
+  }
+
+  app.post("/api/classic/scrapes/launch", async (req, res) => {
+    try {
+      const parsed = insertClassicScrapeSchema.pick({ targetArea: true, searchRadius: true }).parse(req.body);
+      const requestedSources: string[] = Array.isArray(req.body.sources) ? req.body.sources : ["craigslist"];
+      const sourcesStr = requestedSources.join(",");
+      const searchKeywords = req.body.searchKeywords || "";
+      const era = req.body.era || "all";
+
+      if (!process.env.APIFY_API_TOKEN) {
+        res.status(400).json({ message: "APIFY_API_TOKEN is not configured. Add it as a secret to enable scraping." });
+        return;
+      }
+
+      const scrape = await storage.createClassicScrape({
+        targetArea: parsed.targetArea,
+        searchRadius: parsed.searchRadius,
+        performedBy: "system",
+        status: "running",
+        sources: sourcesStr,
+        searchKeywords,
+        era,
+        hotLeadsFound: 0,
+        totalListings: 0,
+      });
+
+      runClassicCarScrape(scrape.id, parsed.targetArea, parsed.searchRadius, requestedSources, searchKeywords, era);
+
+      res.json({ scrapeId: scrape.id });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

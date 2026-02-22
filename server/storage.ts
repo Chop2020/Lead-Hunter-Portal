@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, users, scrapes, leads, settings, aiActivityLog, auditLogs } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray } from "drizzle-orm";
 import pg from "pg";
@@ -29,6 +29,15 @@ export interface IStorage {
   getRecentAuditLogs(limit?: number): Promise<AuditLog[]>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
+  createClassicScrape(scrape: InsertClassicScrape): Promise<ClassicScrape>;
+  updateClassicScrape(id: number, updates: Partial<InsertClassicScrape>): Promise<ClassicScrape | undefined>;
+  getClassicScrapes(): Promise<ClassicScrape[]>;
+  getClassicScrapeById(id: number): Promise<ClassicScrape | undefined>;
+  deleteClassicScrape(id: number): Promise<void>;
+  createClassicLeads(leadsList: InsertClassicLead[]): Promise<ClassicLead[]>;
+  getClassicLeadsByScrapeId(scrapeId: number): Promise<ClassicLead[]>;
+  getClassicLeadsByIds(ids: number[]): Promise<ClassicLead[]>;
+  updateClassicLead(id: number, updates: Partial<InsertClassicLead>): Promise<ClassicLead | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -126,6 +135,50 @@ export class DatabaseStorage implements IStorage {
     } else {
       await db.insert(settings).values({ key, value });
     }
+  }
+
+  async createClassicScrape(scrape: InsertClassicScrape): Promise<ClassicScrape> {
+    const result = await db.insert(classicScrapes).values(scrape).returning();
+    return result[0];
+  }
+
+  async updateClassicScrape(id: number, updates: Partial<InsertClassicScrape>): Promise<ClassicScrape | undefined> {
+    const result = await db.update(classicScrapes).set(updates).where(eq(classicScrapes.id, id)).returning();
+    return result[0];
+  }
+
+  async getClassicScrapes(): Promise<ClassicScrape[]> {
+    return db.select().from(classicScrapes).orderBy(desc(classicScrapes.createdAt)).limit(50);
+  }
+
+  async getClassicScrapeById(id: number): Promise<ClassicScrape | undefined> {
+    const result = await db.select().from(classicScrapes).where(eq(classicScrapes.id, id)).limit(1);
+    return result[0];
+  }
+
+  async deleteClassicScrape(id: number): Promise<void> {
+    await db.delete(classicLeads).where(eq(classicLeads.scrapeId, id));
+    await db.delete(classicScrapes).where(eq(classicScrapes.id, id));
+  }
+
+  async createClassicLeads(leadsList: InsertClassicLead[]): Promise<ClassicLead[]> {
+    if (leadsList.length === 0) return [];
+    const result = await db.insert(classicLeads).values(leadsList).returning();
+    return result;
+  }
+
+  async getClassicLeadsByScrapeId(scrapeId: number): Promise<ClassicLead[]> {
+    return db.select().from(classicLeads).where(eq(classicLeads.scrapeId, scrapeId)).orderBy(desc(classicLeads.createdAt));
+  }
+
+  async getClassicLeadsByIds(ids: number[]): Promise<ClassicLead[]> {
+    if (ids.length === 0) return [];
+    return db.select().from(classicLeads).where(inArray(classicLeads.id, ids));
+  }
+
+  async updateClassicLead(id: number, updates: Partial<InsertClassicLead>): Promise<ClassicLead | undefined> {
+    const result = await db.update(classicLeads).set(updates).where(eq(classicLeads.id, id)).returning();
+    return result[0];
   }
 }
 
