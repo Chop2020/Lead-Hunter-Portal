@@ -579,6 +579,9 @@ export default function ClassicHunter() {
                                   {scrape.era && scrape.era !== "all" && (
                                     <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">{scrape.era}</Badge>
                                   )}
+                                  {scrape.searchKeywords && (
+                                    <span className="text-[11px] text-muted-foreground italic truncate max-w-[180px]">{scrape.searchKeywords}</span>
+                                  )}
                                 </div>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
