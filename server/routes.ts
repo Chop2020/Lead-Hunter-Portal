@@ -2141,7 +2141,7 @@ Respond ONLY with valid JSON (no markdown):
         broadcastToClients({
           type: "classic_scrape_update",
           scrapeId,
-          message: `Searching Bring a Trailer auctions...`,
+          message: `Searching Bring a Trailer auctions for "${customTerms[0] || "all listings"}"...`,
           logType: "searching",
           status: "running",
         });
@@ -2149,10 +2149,10 @@ Respond ONLY with valid JSON (no markdown):
         try {
           const batSearch = customTerms[0] || "";
           const batUrl = batSearch
-            ? `https://bringatrailer.com/auctions/?search=${encodeURIComponent(batSearch)}`
+            ? `https://bringatrailer.com/search/?s=${encodeURIComponent(batSearch)}`
             : `https://bringatrailer.com/auctions/`;
           const batInput = {
-            startUrls: [{ url: batUrl }],
+            startUrl: batUrl,
             maxItems: 25,
           };
 
@@ -2160,14 +2160,14 @@ Respond ONLY with valid JSON (no markdown):
           const { items: batItems } = await client.dataset(batRun.defaultDatasetId).listItems();
 
           const batLeads = batItems.map((item: any) => ({
-            title: item.title || item.name || item.auctionTitle || "Untitled",
+            title: item.listingTitle || item.title || item.name || item.auctionTitle || "Untitled",
             price: item.currentBid || item.highBid || item.price || item.soldPrice || null,
-            url: item.url || item.auctionUrl || item.link || null,
-            listing_url: item.url || item.auctionUrl || item.link || null,
-            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            url: item.listingUrl || item.url || item.auctionUrl || item.link || null,
+            listing_url: item.listingUrl || item.url || item.auctionUrl || item.link || null,
+            image_url: item.imagePreviewUrl || item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
             location: item.location || item.sellerLocation || "",
             source: "bat",
-            year: item.year || null,
+            year: item.modelYear || item.year || null,
             make: item.make || null,
             model: item.model || null,
             vin: item.vin || null,

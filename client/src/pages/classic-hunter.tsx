@@ -427,7 +427,7 @@ export default function ClassicHunter() {
           </div>
         </div>
 
-        <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-3" : "lg:grid-cols-3"}`}>
           <div className="lg:col-span-1 space-y-6">
             <Card className="overflow-visible">
               <div className="p-4 sm:p-6 space-y-4">
@@ -628,19 +628,17 @@ export default function ClassicHunter() {
             </Card>
           </div>
 
-          <div className={showLeadsPanel ? "lg:col-span-1 space-y-6" : "lg:col-span-2 space-y-6"}>
-            <Card className="h-[300px] sm:h-[400px] flex flex-col">
+          <div className="lg:col-span-2 space-y-4">
+            <Card className="flex flex-col" style={{ maxHeight: "280px" }}>
               <StatusLog logs={logs} isActive={isHunting} />
             </Card>
-          </div>
 
-          {showLeadsPanel && (
-            <div className="lg:col-span-2">
+            {showLeadsPanel && (
               <div className="h-[500px] sm:h-[700px]">
                 <ClassicLeadsPanel scrapeId={selectedScrapeId} targetArea={selectedScrapeArea} onClose={() => setSelectedScrapeId(null)} />
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>
