@@ -6,9 +6,12 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
-import type { Lead } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { Lead, LeadNote } from "@shared/schema";
 import { useLocation } from "wouter";
 import {
   Flame,
@@ -26,6 +29,12 @@ import {
   Zap,
   ArrowLeft,
   ClipboardCheck,
+  MessageSquare,
+  StickyNote,
+  Bell,
+  Trash2,
+  Check,
+  Send,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -75,9 +84,166 @@ function AgentStatusBadge({ status }: { status: string | null }) {
   return <Badge variant="secondary" className="text-xs">{status}</Badge>;
 }
 
+function NotesSection({ leadId }: { leadId: number }) {
+  const [noteText, setNoteText] = useState("");
+  const [followUpDate, setFollowUpDate] = useState("");
+  const { toast } = useToast();
+
+  const { data: notes = [], isLoading: notesLoading } = useQuery<LeadNote[]>({
+    queryKey: ["/api/leads", leadId, "notes?leadType=regular"],
+  });
+
+  const addNoteMutation = useMutation({
+    mutationFn: async () => {
+      const body: { note: string; leadType: string; followUpDate?: string } = {
+        note: noteText,
+        leadType: "regular",
+      };
+      if (followUpDate) {
+        body.followUpDate = new Date(followUpDate).toISOString();
+      }
+      await apiRequest("POST", `/api/leads/${leadId}/notes`, body);
+    },
+    onSuccess: () => {
+      toast({ title: "Note added" });
+      setNoteText("");
+      setFollowUpDate("");
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId, "notes?leadType=regular"] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to add note", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteNoteMutation = useMutation({
+    mutationFn: async (noteId: number) => {
+      await apiRequest("DELETE", `/api/notes/${noteId}`);
+    },
+    onSuccess: () => {
+      toast({ title: "Note deleted" });
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId, "notes?leadType=regular"] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to delete note", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const toggleFollowUpMutation = useMutation({
+    mutationFn: async ({ noteId, completed }: { noteId: number; completed: number }) => {
+      await apiRequest("PATCH", `/api/notes/${noteId}`, { followUpCompleted: completed });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId, "notes?leadType=regular"] });
+    },
+  });
+
+  return (
+    <div className="space-y-3" data-testid="notes-section">
+      <div className="flex items-center gap-2">
+        <StickyNote className="w-4 h-4 text-primary" />
+        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Notes & Follow-ups</span>
+      </div>
+
+      <div className="space-y-2">
+        <Textarea
+          placeholder="Add a note..."
+          value={noteText}
+          onChange={(e) => setNoteText(e.target.value)}
+          className="text-sm"
+          data-testid="input-note-text"
+        />
+        <div className="flex items-center gap-2 flex-wrap">
+          <Input
+            type="date"
+            value={followUpDate}
+            onChange={(e) => setFollowUpDate(e.target.value)}
+            className="text-sm flex-1"
+            placeholder="Follow-up date"
+            data-testid="input-follow-up-date"
+          />
+          <Button
+            size="sm"
+            onClick={() => addNoteMutation.mutate()}
+            disabled={!noteText.trim() || addNoteMutation.isPending}
+            data-testid="button-add-note"
+          >
+            {addNoteMutation.isPending ? (
+              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+            ) : (
+              <StickyNote className="w-3.5 h-3.5 mr-1.5" />
+            )}
+            Add Note
+          </Button>
+        </div>
+      </div>
+
+      {notesLoading ? (
+        <Skeleton className="h-16 w-full rounded-md" />
+      ) : notes.length > 0 ? (
+        <div className="space-y-2">
+          {notes.map((note) => (
+            <div
+              key={note.id}
+              className="rounded-md border p-3 space-y-1.5 text-sm"
+              data-testid={`note-item-${note.id}`}
+            >
+              <p>{note.note}</p>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
+                <span>{new Date(note.createdAt).toLocaleDateString()}</span>
+                {note.followUpDate && (
+                  <span className="flex items-center gap-1">
+                    <Bell className="w-3 h-3" />
+                    Follow-up: {new Date(note.followUpDate).toLocaleDateString()}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {note.followUpDate && (
+                  <Button
+                    size="sm"
+                    variant={note.followUpCompleted === 1 ? "secondary" : "outline"}
+                    onClick={() =>
+                      toggleFollowUpMutation.mutate({
+                        noteId: note.id,
+                        completed: note.followUpCompleted === 1 ? 0 : 1,
+                      })
+                    }
+                    data-testid={`button-toggle-followup-${note.id}`}
+                    className="text-xs"
+                  >
+                    <Check className="w-3 h-3 mr-1" />
+                    {note.followUpCompleted === 1 ? "Completed" : "Mark Done"}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => deleteNoteMutation.mutate(note.id)}
+                  disabled={deleteNoteMutation.isPending}
+                  data-testid={`button-delete-note-${note.id}`}
+                  className="text-xs text-muted-foreground"
+                >
+                  <Trash2 className="w-3 h-3 mr-1" />
+                  Delete
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">No notes yet</p>
+      )}
+    </div>
+  );
+}
+
 export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
+  const [smsDialogLead, setSmsDialogLead] = useState<Lead | null>(null);
+  const [smsMessage, setSmsMessage] = useState("");
+  const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
+  const [bulkSmsMessage, setBulkSmsMessage] = useState("");
   const { toast } = useToast();
   const [, setLocation] = useLocation();
 
@@ -122,6 +288,48 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     },
   });
 
+  const sendSmsMutation = useMutation({
+    mutationFn: async (payload: { leadId: number; leadType: string; phoneNumber: string; message: string }) => {
+      const res = await apiRequest("POST", "/api/sms/send", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "SMS sent successfully" });
+      setSmsDialogLead(null);
+      setSmsMessage("");
+    },
+    onError: (error: Error) => {
+      toast({ title: "SMS failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const sendBulkSmsMutation = useMutation({
+    mutationFn: async (payload: { leads: { id: number; phoneNumber: string }[]; message: string; leadType: string }) => {
+      const res = await apiRequest("POST", "/api/sms/send-bulk", payload);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      toast({ title: `Bulk SMS sent`, description: `${data.sent || 0} messages sent` });
+      setBulkSmsOpen(false);
+      setBulkSmsMessage("");
+      setSelectedIds(new Set());
+    },
+    onError: (error: Error) => {
+      toast({ title: "Bulk SMS failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const openSmsDialog = (lead: Lead) => {
+    const source = lead.source === "facebook" ? "Facebook Marketplace" : lead.source === "craigslist" ? "Craigslist" : lead.source || "online";
+    setSmsMessage(`Hi, I saw your listing for ${lead.title} on ${source}. Is it still available?`);
+    setSmsDialogLead(lead);
+  };
+
+  const openBulkSmsDialog = () => {
+    setBulkSmsMessage("Hi, I saw your listing online. Is it still available? I'm interested in purchasing.");
+    setBulkSmsOpen(true);
+  };
+
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -149,6 +357,10 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const hotLeads = leads.filter((l) => l.isHot === 1);
   const regularLeads = leads.filter((l) => l.isHot === 0);
   const allSelected = leads.length > 0 && selectedIds.size === leads.length;
+
+  const selectedLeadsWithPhone = leads
+    .filter((l) => selectedIds.has(l.id) && l.dealerPhone)
+    .map((l) => ({ id: l.id, phoneNumber: l.dealerPhone! }));
 
   if (detailLead) {
     return (
@@ -281,6 +493,18 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   Send to Appraisal
                 </Button>
               )}
+              {detailLead.dealerPhone && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openSmsDialog(detailLead)}
+                  data-testid="button-text-seller-detail"
+                  className="text-xs"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 mr-1.5" />
+                  Text Seller
+                </Button>
+              )}
             </div>
 
             {(detailLead.aiReasoning || detailLead.motivationScore != null) && (
@@ -301,8 +525,61 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 </div>
               </div>
             )}
+
+            <NotesSection leadId={detailLead.id} />
           </div>
         </ScrollArea>
+
+        <Dialog open={!!smsDialogLead} onOpenChange={(open) => { if (!open) setSmsDialogLead(null); }}>
+          <DialogContent data-testid="sms-dialog">
+            <DialogHeader>
+              <DialogTitle>Text Seller</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-muted-foreground block mb-1">Phone Number</label>
+                <Input
+                  value={smsDialogLead?.dealerPhone || ""}
+                  readOnly
+                  className="text-sm"
+                  data-testid="input-sms-phone"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground block mb-1">Message</label>
+                <Textarea
+                  value={smsMessage}
+                  onChange={(e) => setSmsMessage(e.target.value)}
+                  className="text-sm"
+                  data-testid="input-sms-message"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => {
+                  if (smsDialogLead?.dealerPhone) {
+                    sendSmsMutation.mutate({
+                      leadId: smsDialogLead.id,
+                      leadType: "regular",
+                      phoneNumber: smsDialogLead.dealerPhone,
+                      message: smsMessage,
+                    });
+                  }
+                }}
+                disabled={!smsMessage.trim() || sendSmsMutation.isPending}
+                data-testid="button-send-sms"
+              >
+                {sendSmsMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                Send SMS
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </Card>
     );
   }
@@ -352,20 +629,33 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
             </Button>
           )}
           {selectedIds.size > 0 && (
-            <Button
-              size="sm"
-              variant="default"
-              onClick={() => exportMutation.mutate(Array.from(selectedIds))}
-              disabled={exportMutation.isPending}
-              data-testid="button-export-sheet"
-            >
-              {exportMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+            <>
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => exportMutation.mutate(Array.from(selectedIds))}
+                disabled={exportMutation.isPending}
+                data-testid="button-export-sheet"
+              >
+                {exportMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                Add to Sheet ({selectedIds.size})
+              </Button>
+              {selectedLeadsWithPhone.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={openBulkSmsDialog}
+                  data-testid="button-bulk-text"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 mr-1.5" />
+                  Text Selected ({selectedLeadsWithPhone.length})
+                </Button>
               )}
-              Add to Sheet ({selectedIds.size})
-            </Button>
+            </>
           )}
         </div>
       )}
@@ -401,6 +691,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     onToggle={() => toggleSelect(lead.id)}
                     onClick={() => setDetailLead(lead)}
                     onSendToAppraisal={() => sendToAppraisal(lead)}
+                    onTextSeller={() => openSmsDialog(lead)}
                   />
                 ))}
               </div>
@@ -424,6 +715,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     onToggle={() => toggleSelect(lead.id)}
                     onClick={() => setDetailLead(lead)}
                     onSendToAppraisal={() => sendToAppraisal(lead)}
+                    onTextSeller={() => openSmsDialog(lead)}
                   />
                 ))}
               </div>
@@ -431,11 +723,104 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
           </div>
         )}
       </ScrollArea>
+
+      <Dialog open={!!smsDialogLead} onOpenChange={(open) => { if (!open) setSmsDialogLead(null); }}>
+        <DialogContent data-testid="sms-dialog">
+          <DialogHeader>
+            <DialogTitle>Text Seller</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">Phone Number</label>
+              <Input
+                value={smsDialogLead?.dealerPhone || ""}
+                readOnly
+                className="text-sm"
+                data-testid="input-sms-phone"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">Message</label>
+              <Textarea
+                value={smsMessage}
+                onChange={(e) => setSmsMessage(e.target.value)}
+                className="text-sm"
+                data-testid="input-sms-message"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                if (smsDialogLead?.dealerPhone) {
+                  sendSmsMutation.mutate({
+                    leadId: smsDialogLead.id,
+                    leadType: "regular",
+                    phoneNumber: smsDialogLead.dealerPhone,
+                    message: smsMessage,
+                  });
+                }
+              }}
+              disabled={!smsMessage.trim() || sendSmsMutation.isPending}
+              data-testid="button-send-sms"
+            >
+              {sendSmsMutation.isPending ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5 mr-1.5" />
+              )}
+              Send SMS
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bulkSmsOpen} onOpenChange={setBulkSmsOpen}>
+        <DialogContent data-testid="bulk-sms-dialog">
+          <DialogHeader>
+            <DialogTitle>Text Selected Sellers</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Sending to {selectedLeadsWithPhone.length} seller{selectedLeadsWithPhone.length !== 1 ? "s" : ""} with phone numbers
+            </p>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">Message</label>
+              <Textarea
+                value={bulkSmsMessage}
+                onChange={(e) => setBulkSmsMessage(e.target.value)}
+                className="text-sm"
+                data-testid="input-bulk-sms-message"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                sendBulkSmsMutation.mutate({
+                  leads: selectedLeadsWithPhone,
+                  message: bulkSmsMessage,
+                  leadType: "regular",
+                });
+              }}
+              disabled={!bulkSmsMessage.trim() || sendBulkSmsMutation.isPending || selectedLeadsWithPhone.length === 0}
+              data-testid="button-send-bulk-sms"
+            >
+              {sendBulkSmsMutation.isPending ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5 mr-1.5" />
+              )}
+              Send to {selectedLeadsWithPhone.length} Sellers
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
 
-function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void; onSendToAppraisal: () => void }) {
+function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onTextSeller }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void; onSendToAppraisal: () => void; onTextSeller: () => void }) {
   return (
     <div
       className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""}`}
@@ -548,6 +933,16 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal }: { le
           >
             <ClipboardCheck className="w-3 h-3" />
             Appraise
+          </button>
+        )}
+        {lead.dealerPhone && (
+          <button
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+            data-testid={`button-text-seller-${lead.id}`}
+            onClick={(e) => { e.stopPropagation(); onTextSeller(); }}
+          >
+            <MessageSquare className="w-3 h-3" />
+            Text Seller
           </button>
         )}
       </div>

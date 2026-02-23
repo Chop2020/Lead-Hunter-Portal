@@ -9,6 +9,7 @@ import ClassicHunter from "@/pages/classic-hunter";
 import ClassicValuator from "@/pages/classic-valuator";
 import Settings from "@/pages/settings";
 import AppraisalTool from "@/pages/appraisal-tool";
+import Pipeline from "@/pages/pipeline";
 import { useEffect } from "react";
 
 function Router() {
@@ -19,6 +20,7 @@ function Router() {
       <Route path="/classic-valuator" component={ClassicValuator} />
       <Route path="/settings" component={Settings} />
       <Route path="/appraisal" component={AppraisalTool} />
+      <Route path="/pipeline" component={Pipeline} />
       <Route component={NotFound} />
     </Switch>
   );

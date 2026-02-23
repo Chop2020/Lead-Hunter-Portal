@@ -1,6 +1,6 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
 
 const pool = new pg.Pool({
@@ -42,6 +42,18 @@ export interface IStorage {
   getClassicLeadsByScrapeId(scrapeId: number): Promise<ClassicLead[]>;
   getClassicLeadsByIds(ids: number[]): Promise<ClassicLead[]>;
   updateClassicLead(id: number, updates: Partial<InsertClassicLead>): Promise<ClassicLead | undefined>;
+  createSmsMessage(msg: InsertSmsMessage): Promise<SmsMessage>;
+  getSmsMessagesByLeadId(leadId: number, leadType: string): Promise<SmsMessage[]>;
+  createLeadNote(note: InsertLeadNote): Promise<LeadNote>;
+  getNotesByLeadId(leadId: number, leadType: string): Promise<LeadNote[]>;
+  updateLeadNote(id: number, updates: Partial<InsertLeadNote>): Promise<LeadNote | undefined>;
+  deleteLeadNote(id: number): Promise<void>;
+  getUpcomingFollowUps(): Promise<LeadNote[]>;
+  createSavedSearch(search: InsertSavedSearch): Promise<SavedSearch>;
+  getSavedSearches(): Promise<SavedSearch[]>;
+  deleteSavedSearch(id: number): Promise<void>;
+  getAllLeadsForPipeline(): Promise<Lead[]>;
+  getAllClassicLeadsForPipeline(): Promise<ClassicLead[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -183,6 +195,58 @@ export class DatabaseStorage implements IStorage {
   async updateClassicLead(id: number, updates: Partial<InsertClassicLead>): Promise<ClassicLead | undefined> {
     const result = await db.update(classicLeads).set(updates).where(eq(classicLeads.id, id)).returning();
     return result[0];
+  }
+
+  async createSmsMessage(msg: InsertSmsMessage): Promise<SmsMessage> {
+    const result = await db.insert(smsMessages).values(msg).returning();
+    return result[0];
+  }
+
+  async getSmsMessagesByLeadId(leadId: number, leadType: string): Promise<SmsMessage[]> {
+    return db.select().from(smsMessages).where(and(eq(smsMessages.leadId, leadId), eq(smsMessages.leadType, leadType))).orderBy(desc(smsMessages.createdAt));
+  }
+
+  async createLeadNote(note: InsertLeadNote): Promise<LeadNote> {
+    const result = await db.insert(leadNotes).values(note).returning();
+    return result[0];
+  }
+
+  async getNotesByLeadId(leadId: number, leadType: string): Promise<LeadNote[]> {
+    return db.select().from(leadNotes).where(and(eq(leadNotes.leadId, leadId), eq(leadNotes.leadType, leadType))).orderBy(desc(leadNotes.createdAt));
+  }
+
+  async updateLeadNote(id: number, updates: Partial<InsertLeadNote>): Promise<LeadNote | undefined> {
+    const result = await db.update(leadNotes).set(updates).where(eq(leadNotes.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteLeadNote(id: number): Promise<void> {
+    await db.delete(leadNotes).where(eq(leadNotes.id, id));
+  }
+
+  async getUpcomingFollowUps(): Promise<LeadNote[]> {
+    return db.select().from(leadNotes).where(and(eq(leadNotes.followUpCompleted, 0), isNotNull(leadNotes.followUpDate))).orderBy(leadNotes.followUpDate);
+  }
+
+  async createSavedSearch(search: InsertSavedSearch): Promise<SavedSearch> {
+    const result = await db.insert(savedSearches).values(search).returning();
+    return result[0];
+  }
+
+  async getSavedSearches(): Promise<SavedSearch[]> {
+    return db.select().from(savedSearches).orderBy(desc(savedSearches.createdAt));
+  }
+
+  async deleteSavedSearch(id: number): Promise<void> {
+    await db.delete(savedSearches).where(eq(savedSearches.id, id));
+  }
+
+  async getAllLeadsForPipeline(): Promise<Lead[]> {
+    return db.select().from(leads).orderBy(desc(leads.createdAt)).limit(200);
+  }
+
+  async getAllClassicLeadsForPipeline(): Promise<ClassicLead[]> {
+    return db.select().from(classicLeads).orderBy(desc(classicLeads.createdAt)).limit(200);
   }
 }
 

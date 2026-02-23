@@ -15,6 +15,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
@@ -36,9 +44,17 @@ import {
   Star,
   ArrowLeft,
   Gavel,
+  LayoutGrid,
+  Bookmark,
+  Play,
+  MessageSquare,
+  StickyNote,
+  Trash2,
+  CalendarDays,
+  Check,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import type { ClassicScrape, ClassicLead } from "@shared/schema";
+import type { ClassicScrape, ClassicLead, LeadNote, SavedSearch } from "@shared/schema";
 
 function formatPrice(price: number | null) {
   if (!price) return "N/A";
@@ -79,11 +95,90 @@ function StatusBadge({ status }: { status: string }) {
 function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number; targetArea: string; onClose: () => void }) {
   const [detailLead, setDetailLead] = useState<ClassicLead | null>(null);
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
+
+  const [smsDialogOpen, setSmsDialogOpen] = useState(false);
+  const [smsPhone, setSmsPhone] = useState("");
+  const [smsMessage, setSmsMessage] = useState("");
+  const [smsLeadId, setSmsLeadId] = useState<number | null>(null);
+
+  const [newNote, setNewNote] = useState("");
+  const [followUpDate, setFollowUpDate] = useState("");
 
   const { data: leads = [], isLoading } = useQuery<ClassicLead[]>({
     queryKey: ["/api/classic/scrapes", scrapeId, "leads"],
     enabled: !!scrapeId,
   });
+
+  const { data: notes = [], isLoading: notesLoading } = useQuery<LeadNote[]>({
+    queryKey: ["/api/leads", detailLead?.id, "notes?leadType=classic"],
+    enabled: !!detailLead,
+  });
+
+  const sendSmsMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", "/api/sms/send", {
+        leadId: smsLeadId,
+        leadType: "classic",
+        phoneNumber: smsPhone,
+        message: smsMessage,
+      });
+    },
+    onSuccess: () => {
+      toast({ title: "SMS Sent", description: "Message sent successfully." });
+      setSmsDialogOpen(false);
+      setSmsPhone("");
+      setSmsMessage("");
+      setSmsLeadId(null);
+    },
+    onError: (error: Error) => {
+      toast({ title: "SMS Failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const addNoteMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/leads/${detailLead!.id}/notes`, {
+        note: newNote,
+        followUpDate: followUpDate || null,
+        leadType: "classic",
+      });
+    },
+    onSuccess: () => {
+      setNewNote("");
+      setFollowUpDate("");
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", detailLead?.id, "notes?leadType=classic"] });
+      toast({ title: "Note Added" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteNoteMutation = useMutation({
+    mutationFn: async (noteId: number) => {
+      await apiRequest("DELETE", `/api/notes/${noteId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", detailLead?.id, "notes?leadType=classic"] });
+    },
+  });
+
+  const toggleFollowUpMutation = useMutation({
+    mutationFn: async ({ noteId, completed }: { noteId: number; completed: number }) => {
+      await apiRequest("PATCH", `/api/notes/${noteId}`, { followUpCompleted: completed });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", detailLead?.id, "notes?leadType=classic"] });
+    },
+  });
+
+  const openSmsDialog = (lead: ClassicLead) => {
+    setSmsLeadId(lead.id);
+    setSmsPhone("");
+    setSmsMessage(`Hi, I saw your listing for ${lead.title} on ${lead.source || "your site"}. Is it still available?`);
+    setSmsDialogOpen(true);
+  };
 
   const sendToValuation = (lead: ClassicLead) => {
     const params = new URLSearchParams();
@@ -175,8 +270,141 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
                 <Gavel className="w-4 h-4" /> Send to Valuation
               </Button>
             )}
+
+            <Button
+              variant="outline"
+              className="w-full"
+              onClick={() => openSmsDialog(detailLead)}
+              data-testid="button-text-seller-classic"
+            >
+              <MessageSquare className="w-4 h-4" /> Text Seller
+            </Button>
+
+            <div className="bg-muted/50 rounded-lg p-3 space-y-3">
+              <div className="flex items-center gap-2">
+                <StickyNote className="w-4 h-4 text-primary" />
+                <span className="text-sm font-medium">Notes & Follow-ups</span>
+              </div>
+              <div className="space-y-2">
+                <Textarea
+                  placeholder="Add a note..."
+                  value={newNote}
+                  onChange={(e) => setNewNote(e.target.value)}
+                  className="text-sm"
+                  data-testid="textarea-classic-note"
+                />
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <label className="text-xs text-muted-foreground">Follow-up date</label>
+                    <Input
+                      type="date"
+                      value={followUpDate}
+                      onChange={(e) => setFollowUpDate(e.target.value)}
+                      data-testid="input-classic-followup-date"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={!newNote.trim() || addNoteMutation.isPending}
+                    onClick={() => addNoteMutation.mutate()}
+                    data-testid="button-add-classic-note"
+                    className="self-end"
+                  >
+                    {addNoteMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Add Note"}
+                  </Button>
+                </div>
+              </div>
+
+              {notesLoading ? (
+                <Skeleton className="h-16 w-full rounded-lg" />
+              ) : notes.length > 0 ? (
+                <div className="space-y-2">
+                  {notes.map((note) => (
+                    <div key={note.id} className="rounded-md border p-2 space-y-1" data-testid={`classic-note-${note.id}`}>
+                      <p className="text-sm">{note.note}</p>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[10px] text-muted-foreground">
+                          {new Date(note.createdAt).toLocaleDateString()}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {note.followUpDate && (
+                            <Badge variant={note.followUpCompleted ? "secondary" : "default"} className="text-[10px] gap-1">
+                              <CalendarDays className="w-3 h-3" />
+                              {new Date(note.followUpDate).toLocaleDateString()}
+                              {note.followUpCompleted ? " (done)" : ""}
+                            </Badge>
+                          )}
+                          {note.followUpDate && !note.followUpCompleted && (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => toggleFollowUpMutation.mutate({ noteId: note.id, completed: 1 })}
+                              data-testid={`button-complete-followup-classic-${note.id}`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => deleteNoteMutation.mutate(note.id)}
+                            data-testid={`button-delete-note-classic-${note.id}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No notes yet</p>
+              )}
+            </div>
           </div>
         </ScrollArea>
+
+        <Dialog open={smsDialogOpen} onOpenChange={setSmsDialogOpen}>
+          <DialogContent data-testid="dialog-sms-classic">
+            <DialogHeader>
+              <DialogTitle>Text Seller</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">Phone Number</label>
+                <Input
+                  type="tel"
+                  placeholder="Enter phone number"
+                  value={smsPhone}
+                  onChange={(e) => setSmsPhone(e.target.value)}
+                  data-testid="input-sms-phone-classic"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">Message</label>
+                <Textarea
+                  value={smsMessage}
+                  onChange={(e) => setSmsMessage(e.target.value)}
+                  rows={4}
+                  data-testid="textarea-sms-message-classic"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setSmsDialogOpen(false)} data-testid="button-cancel-sms-classic">
+                Cancel
+              </Button>
+              <Button
+                disabled={!smsPhone.trim() || !smsMessage.trim() || sendSmsMutation.isPending}
+                onClick={() => sendSmsMutation.mutate()}
+                data-testid="button-send-sms-classic"
+              >
+                {sendSmsMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
+                Send
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </Card>
     );
   }
@@ -266,6 +494,70 @@ export default function ClassicHunter() {
   const wsRef = useRef<WebSocket | null>(null);
   const activeScrapeIdRef = useRef<number | null>(null);
   const { toast } = useToast();
+  const [saveSearchOpen, setSaveSearchOpen] = useState(false);
+  const [saveSearchName, setSaveSearchName] = useState("");
+
+  const { data: savedSearches = [] } = useQuery<SavedSearch[]>({
+    queryKey: ["/api/saved-searches"],
+  });
+
+  const classicSavedSearches = savedSearches.filter(s => s.searchType === "classic");
+
+  const saveSearchMutation = useMutation({
+    mutationFn: async (name: string) => {
+      const selectedSources = [
+        ...(sources.craigslist ? ["craigslist"] : []),
+        ...(sources.facebook ? ["facebook"] : []),
+        ...(sources.hemmings ? ["hemmings"] : []),
+        ...(sources.classiccars ? ["classiccars"] : []),
+        ...(sources.copart ? ["copart"] : []),
+        ...(sources.bat ? ["bat"] : []),
+        ...(sources.carsandbids ? ["carsandbids"] : []),
+      ].join(",");
+      await apiRequest("POST", "/api/saved-searches", {
+        name,
+        searchType: "classic",
+        targetArea,
+        searchRadius: parseInt(searchRadius),
+        sources: selectedSources,
+        searchKeywords: searchKeywords || null,
+        era: era !== "all" ? era : null,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-searches"] });
+      setSaveSearchOpen(false);
+      setSaveSearchName("");
+      toast({ title: "Search Saved", description: "Classic search profile saved." });
+    },
+  });
+
+  const deleteSearchMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/saved-searches/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-searches"] });
+    },
+  });
+
+  const loadSavedSearch = (search: SavedSearch) => {
+    setTargetArea(search.targetArea);
+    setSearchRadius(search.searchRadius.toString());
+    const srcs = search.sources.split(",");
+    setSources({
+      craigslist: srcs.includes("craigslist"),
+      facebook: srcs.includes("facebook"),
+      hemmings: srcs.includes("hemmings"),
+      classiccars: srcs.includes("classiccars"),
+      copart: srcs.includes("copart"),
+      bat: srcs.includes("bat"),
+      carsandbids: srcs.includes("carsandbids"),
+    });
+    if (search.searchKeywords) setSearchKeywords(search.searchKeywords);
+    if (search.era) setEra(search.era);
+    toast({ title: "Search Loaded", description: `Loaded "${search.name}"` });
+  };
 
   const { data: scrapes = [], isLoading: scrapesLoading } = useQuery<ClassicScrape[]>({
     queryKey: ["/api/classic/scrapes"],
@@ -409,6 +701,11 @@ export default function ClassicHunter() {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <Link href="/pipeline">
+              <Button size="sm" variant="ghost" data-testid="button-pipeline">
+                <LayoutGrid className="w-4 h-4 mr-1" /> Pipeline
+              </Button>
+            </Link>
             <Link href="/classic-valuator">
               <Button size="sm" variant="ghost" data-testid="button-valuator">
                 <Gavel className="w-4 h-4 mr-1" /> Valuator
@@ -530,15 +827,92 @@ export default function ClassicHunter() {
                   </div>
                 </div>
 
-                <Button data-testid="button-classic-launch" onClick={handleLaunch} disabled={isHunting} className={`w-full ${isHunting ? "animate-pulse-glow" : ""}`}>
-                  {isHunting ? (
-                    <><Loader2 className="w-4 h-4 animate-spin" /><span>Searching classics...</span></>
-                  ) : (
-                    <><Star className="w-4 h-4" /><span>Hunt Classics</span></>
-                  )}
-                </Button>
+                <div className="flex gap-2">
+                  <Button data-testid="button-classic-launch" onClick={handleLaunch} disabled={isHunting} className={`flex-1 ${isHunting ? "animate-pulse-glow" : ""}`}>
+                    {isHunting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /><span>Searching...</span></>
+                    ) : (
+                      <><Star className="w-4 h-4" /><span>Hunt Classics</span></>
+                    )}
+                  </Button>
+                  <Button
+                    data-testid="button-save-classic-search"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      if (!targetArea.trim()) {
+                        toast({ title: "No Area", description: "Enter a target area first.", variant: "destructive" });
+                        return;
+                      }
+                      setSaveSearchOpen(true);
+                    }}
+                    disabled={isHunting}
+                    title="Save this search"
+                  >
+                    <Bookmark className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                {classicSavedSearches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Saved Searches
+                    </label>
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto">
+                      {classicSavedSearches.map((s) => (
+                        <div key={s.id} className="flex items-center justify-between gap-1 p-1.5 rounded-md border bg-muted/30 text-xs" data-testid={`classic-saved-search-${s.id}`}>
+                          <div className="flex-1 min-w-0 truncate">
+                            <span className="font-medium">{s.name}</span>
+                            <span className="text-muted-foreground ml-1">({s.targetArea})</span>
+                          </div>
+                          <div className="flex items-center gap-0.5">
+                            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => loadSavedSearch(s)} data-testid={`button-load-classic-search-${s.id}`} title="Load search">
+                              <Play className="w-3 h-3" />
+                            </Button>
+                            <Button size="icon" variant="ghost" className="h-6 w-6 text-destructive" onClick={() => deleteSearchMutation.mutate(s.id)} data-testid={`button-delete-classic-search-${s.id}`} title="Delete">
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </Card>
+
+            <Dialog open={saveSearchOpen} onOpenChange={setSaveSearchOpen}>
+              <DialogContent className="sm:max-w-[400px]">
+                <DialogHeader>
+                  <DialogTitle>Save Classic Search</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-3 pt-2">
+                  <Input
+                    data-testid="input-save-classic-search-name"
+                    placeholder="e.g. Muscle Cars Nashville"
+                    value={saveSearchName}
+                    onChange={(e) => setSaveSearchName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && saveSearchName.trim()) {
+                        saveSearchMutation.mutate(saveSearchName.trim());
+                      }
+                    }}
+                  />
+                  <div className="text-xs text-muted-foreground">
+                    Saves: {targetArea || "—"}, {searchRadius}mi, {era !== "all" ? era : "All eras"}
+                  </div>
+                  <Button
+                    data-testid="button-confirm-save-classic-search"
+                    className="w-full"
+                    disabled={!saveSearchName.trim() || saveSearchMutation.isPending}
+                    onClick={() => saveSearchMutation.mutate(saveSearchName.trim())}
+                  >
+                    {saveSearchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
+                    Save
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
 
             <Card>
               <div className="px-4 py-3 border-b flex items-center justify-between">

@@ -19,9 +19,10 @@ import { LeadsPanel } from "@/components/leads-panel";
 import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { AuditFeed } from "@/components/audit-feed";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Crosshair, Loader2, MapPin, Radius, Settings, Car, Star } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Crosshair, Loader2, MapPin, Radius, Settings, Car, Star, LayoutGrid, Bookmark, Trash2, Play } from "lucide-react";
 import { Link } from "wouter";
-import type { Scrape } from "@shared/schema";
+import type { Scrape, SavedSearch } from "@shared/schema";
 
 export default function LeadHunter() {
   const [targetArea, setTargetArea] = useState("");
@@ -35,9 +36,64 @@ export default function LeadHunter() {
   const activeScrapeIdRef = useRef<number | null>(null);
   const { toast } = useToast();
 
+  const [saveSearchOpen, setSaveSearchOpen] = useState(false);
+  const [saveSearchName, setSaveSearchName] = useState("");
+
   const { data: scrapes = [], isLoading: scrapesLoading } = useQuery<Scrape[]>({
     queryKey: ["/api/scrapes"],
   });
+
+  const { data: savedSearches = [] } = useQuery<SavedSearch[]>({
+    queryKey: ["/api/saved-searches"],
+  });
+
+  const regularSavedSearches = savedSearches.filter(s => s.searchType === "regular");
+
+  const saveSearchMutation = useMutation({
+    mutationFn: async (name: string) => {
+      const selectedSources = [
+        ...(sources.craigslist ? ["craigslist"] : []),
+        ...(sources.facebook ? ["facebook"] : []),
+        ...(sources.reddit ? ["reddit"] : []),
+        ...(sources.offerup ? ["offerup"] : []),
+      ].join(",");
+      await apiRequest("POST", "/api/saved-searches", {
+        name,
+        searchType: "regular",
+        targetArea,
+        searchRadius: parseInt(searchRadius),
+        sources: selectedSources,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-searches"] });
+      setSaveSearchOpen(false);
+      setSaveSearchName("");
+      toast({ title: "Search Saved", description: "Your search profile has been saved." });
+    },
+  });
+
+  const deleteSearchMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/saved-searches/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-searches"] });
+    },
+  });
+
+  const loadSavedSearch = (search: SavedSearch) => {
+    setTargetArea(search.targetArea);
+    setSearchRadius(search.searchRadius.toString());
+    const srcs = search.sources.split(",");
+    setSources({
+      craigslist: srcs.includes("craigslist"),
+      facebook: srcs.includes("facebook"),
+      reddit: srcs.includes("reddit"),
+      offerup: srcs.includes("offerup"),
+    });
+    toast({ title: "Search Loaded", description: `Loaded "${search.name}"` });
+  };
 
   const addLog = useCallback((message: string, type: LogEntry["type"] = "info") => {
     const now = new Date();
@@ -217,6 +273,11 @@ export default function LeadHunter() {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <Link href="/pipeline">
+              <Button size="sm" variant="ghost" data-testid="button-pipeline">
+                <LayoutGrid className="w-4 h-4 mr-1" /> Pipeline
+              </Button>
+            </Link>
             <Link href="/classics">
               <Button size="sm" variant="ghost" data-testid="button-classics">
                 <Star className="w-4 h-4 mr-1" /> Classics
@@ -325,26 +386,103 @@ export default function LeadHunter() {
                   </div>
                 </div>
 
-                <Button
-                  data-testid="button-launch-scraper"
-                  onClick={handleLaunch}
-                  disabled={isHunting}
-                  className={`w-full ${isHunting ? "animate-pulse-glow" : ""}`}
-                >
-                  {isHunting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>AI is hunting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Crosshair className="w-4 h-4" />
-                      <span>Launch Scraper</span>
-                    </>
-                  )}
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    data-testid="button-launch-scraper"
+                    onClick={handleLaunch}
+                    disabled={isHunting}
+                    className={`flex-1 ${isHunting ? "animate-pulse-glow" : ""}`}
+                  >
+                    {isHunting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Hunting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Crosshair className="w-4 h-4" />
+                        <span>Launch</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    data-testid="button-save-search"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      if (!targetArea.trim()) {
+                        toast({ title: "No Area", description: "Enter a target area first.", variant: "destructive" });
+                        return;
+                      }
+                      setSaveSearchOpen(true);
+                    }}
+                    disabled={isHunting}
+                    title="Save this search"
+                  >
+                    <Bookmark className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                {regularSavedSearches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Saved Searches
+                    </label>
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto">
+                      {regularSavedSearches.map((s) => (
+                        <div key={s.id} className="flex items-center justify-between gap-1 p-1.5 rounded-md border bg-muted/30 text-xs" data-testid={`saved-search-${s.id}`}>
+                          <div className="flex-1 min-w-0 truncate">
+                            <span className="font-medium">{s.name}</span>
+                            <span className="text-muted-foreground ml-1">({s.targetArea})</span>
+                          </div>
+                          <div className="flex items-center gap-0.5">
+                            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => loadSavedSearch(s)} data-testid={`button-load-search-${s.id}`} title="Load search">
+                              <Play className="w-3 h-3" />
+                            </Button>
+                            <Button size="icon" variant="ghost" className="h-6 w-6 text-destructive" onClick={() => deleteSearchMutation.mutate(s.id)} data-testid={`button-delete-search-${s.id}`} title="Delete">
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </Card>
+
+            <Dialog open={saveSearchOpen} onOpenChange={setSaveSearchOpen}>
+              <DialogContent className="sm:max-w-[400px]">
+                <DialogHeader>
+                  <DialogTitle>Save Search Profile</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-3 pt-2">
+                  <Input
+                    data-testid="input-save-search-name"
+                    placeholder="e.g. Tampa FL Cars"
+                    value={saveSearchName}
+                    onChange={(e) => setSaveSearchName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && saveSearchName.trim()) {
+                        saveSearchMutation.mutate(saveSearchName.trim());
+                      }
+                    }}
+                  />
+                  <div className="text-xs text-muted-foreground">
+                    Saves: {targetArea || "—"}, {searchRadius}mi, {[sources.craigslist && "CL", sources.facebook && "FB", sources.reddit && "Reddit", sources.offerup && "OfferUp"].filter(Boolean).join(", ") || "No sources"}
+                  </div>
+                  <Button
+                    data-testid="button-confirm-save-search"
+                    className="w-full"
+                    disabled={!saveSearchName.trim() || saveSearchMutation.isPending}
+                    onClick={() => saveSearchMutation.mutate(saveSearchName.trim())}
+                  >
+                    {saveSearchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
+                    Save
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
 
             <Card>
               <div className="px-4 py-3 border-b flex items-center justify-between">

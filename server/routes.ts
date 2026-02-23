@@ -2635,5 +2635,230 @@ Use your knowledge of REAL auction data. If you don't have good data on this spe
     }
   });
 
+  // ===== LEAD NOTES & FOLLOW-UP TRACKING =====
+
+  app.post("/api/leads/:id/notes", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const { note, followUpDate, leadType } = req.body;
+      if (!note || !note.trim()) {
+        return res.status(400).json({ message: "Note text is required" });
+      }
+      const created = await storage.createLeadNote({
+        leadId,
+        leadType: leadType || "regular",
+        note: note.trim(),
+        followUpDate: followUpDate ? new Date(followUpDate) : null,
+        followUpCompleted: 0,
+      });
+      res.json(created);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/leads/:id/notes", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const leadType = (req.query.leadType as string) || "regular";
+      const notes = await storage.getNotesByLeadId(leadId, leadType);
+      res.json(notes);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/notes/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const updated = await storage.updateLeadNote(id, req.body);
+      if (!updated) return res.status(404).json({ message: "Note not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/notes/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteLeadNote(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/follow-ups", async (_req: Request, res: Response) => {
+    try {
+      const followUps = await storage.getUpcomingFollowUps();
+      res.json(followUps);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== SAVED SEARCHES =====
+
+  app.post("/api/saved-searches", async (req: Request, res: Response) => {
+    try {
+      const { name, searchType, targetArea, searchRadius, sources, searchKeywords, era } = req.body;
+      if (!name || !targetArea) {
+        return res.status(400).json({ message: "Name and target area are required" });
+      }
+      const created = await storage.createSavedSearch({
+        name,
+        searchType: searchType || "regular",
+        targetArea,
+        searchRadius: searchRadius || 25,
+        sources: sources || "craigslist",
+        searchKeywords: searchKeywords || null,
+        era: era || null,
+      });
+      res.json(created);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/saved-searches", async (_req: Request, res: Response) => {
+    try {
+      const searches = await storage.getSavedSearches();
+      res.json(searches);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/saved-searches/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteSavedSearch(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== PIPELINE / STATUS BOARD =====
+
+  app.get("/api/pipeline", async (_req: Request, res: Response) => {
+    try {
+      const [regularLeads, classicLeadsList] = await Promise.all([
+        storage.getAllLeadsForPipeline(),
+        storage.getAllClassicLeadsForPipeline(),
+      ]);
+      res.json({ regularLeads, classicLeads: classicLeadsList });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/leads/:id/pipeline", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { pipelineStatus, leadType } = req.body;
+      const validStatuses = ["New", "Contacted", "Negotiating", "Purchased", "Passed"];
+      if (!validStatuses.includes(pipelineStatus)) {
+        return res.status(400).json({ message: "Invalid pipeline status" });
+      }
+      if (leadType === "classic") {
+        const updated = await storage.updateClassicLead(id, { pipelineStatus });
+        res.json(updated);
+      } else {
+        const updated = await storage.updateLead(id, { pipelineStatus });
+        res.json(updated);
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== SMS MESSAGING =====
+
+  app.post("/api/sms/send", async (req: Request, res: Response) => {
+    try {
+      const { leadId, leadType, phoneNumber, message } = req.body;
+      if (!phoneNumber || !message) {
+        return res.status(400).json({ message: "Phone number and message are required" });
+      }
+
+      let smsStatus = "sent";
+      let errorMsg = "";
+
+      try {
+        const { sendSms } = await import("./sms.js");
+        await sendSms(phoneNumber, message);
+      } catch (smsError: any) {
+        smsStatus = "failed";
+        errorMsg = smsError.message;
+      }
+
+      const record = await storage.createSmsMessage({
+        leadId: leadId || null,
+        leadType: leadType || "regular",
+        phoneNumber,
+        message,
+        status: smsStatus,
+        direction: "outbound",
+      });
+
+      if (smsStatus === "failed") {
+        return res.status(500).json({ message: `SMS failed: ${errorMsg}`, record });
+      }
+      res.json(record);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/sms/send-bulk", async (req: Request, res: Response) => {
+    try {
+      const { leads, message, leadType } = req.body;
+      if (!leads || !Array.isArray(leads) || leads.length === 0 || !message) {
+        return res.status(400).json({ message: "Leads array and message are required" });
+      }
+
+      const results = [];
+      const { sendSms } = await import("./sms.js");
+
+      for (const lead of leads) {
+        if (!lead.phoneNumber) continue;
+        let smsStatus = "sent";
+        try {
+          await sendSms(lead.phoneNumber, message);
+        } catch {
+          smsStatus = "failed";
+        }
+        const record = await storage.createSmsMessage({
+          leadId: lead.id || null,
+          leadType: leadType || "regular",
+          phoneNumber: lead.phoneNumber,
+          message,
+          status: smsStatus,
+          direction: "outbound",
+        });
+        results.push(record);
+      }
+
+      const sent = results.filter(r => r.status === "sent").length;
+      const failed = results.filter(r => r.status === "failed").length;
+      res.json({ sent, failed, total: results.length, results });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/sms/history/:leadId", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.leadId);
+      const leadType = (req.query.leadType as string) || "regular";
+      const messages = await storage.getSmsMessagesByLeadId(leadId, leadType);
+      res.json(messages);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

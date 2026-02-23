@@ -4,6 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
 export const agentStatusEnum = pgEnum("agent_status", ["Analyzing", "Completed", "Flagged"]);
+export const pipelineStatusEnum = pgEnum("pipeline_status", ["New", "Contacted", "Negotiating", "Purchased", "Passed"]);
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -66,6 +67,8 @@ export const leads = pgTable("leads", {
   motivationScore: integer("motivation_score"),
   aiReasoning: text("ai_reasoning"),
   agentStatus: agentStatusEnum("agent_status").default("Analyzing"),
+  pipelineStatus: pipelineStatusEnum("pipeline_status").default("New"),
+  duplicateOf: integer("duplicate_of"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -161,6 +164,8 @@ export const classicLeads = pgTable("classic_leads", {
   dealScore: integer("deal_score"),
   aiReasoning: text("ai_reasoning"),
   agentStatus: agentStatusEnum("agent_status").default("Analyzing"),
+  pipelineStatus: pipelineStatusEnum("pipeline_status").default("New"),
+  duplicateOf: integer("duplicate_of"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -171,6 +176,63 @@ export const insertClassicLeadSchema = createInsertSchema(classicLeads).omit({
 
 export type InsertClassicLead = z.infer<typeof insertClassicLeadSchema>;
 export type ClassicLead = typeof classicLeads.$inferSelect;
+
+export const smsMessages = pgTable("sms_messages", {
+  id: serial("id").primaryKey(),
+  leadId: integer("lead_id"),
+  leadType: text("lead_type").notNull().default("regular"),
+  phoneNumber: text("phone_number").notNull(),
+  message: text("message").notNull(),
+  status: text("status").notNull().default("sent"),
+  direction: text("direction").notNull().default("outbound"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSmsMessageSchema = createInsertSchema(smsMessages).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertSmsMessage = z.infer<typeof insertSmsMessageSchema>;
+export type SmsMessage = typeof smsMessages.$inferSelect;
+
+export const leadNotes = pgTable("lead_notes", {
+  id: serial("id").primaryKey(),
+  leadId: integer("lead_id").notNull(),
+  leadType: text("lead_type").notNull().default("regular"),
+  note: text("note").notNull(),
+  followUpDate: timestamp("follow_up_date"),
+  followUpCompleted: integer("follow_up_completed").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertLeadNoteSchema = createInsertSchema(leadNotes).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertLeadNote = z.infer<typeof insertLeadNoteSchema>;
+export type LeadNote = typeof leadNotes.$inferSelect;
+
+export const savedSearches = pgTable("saved_searches", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  searchType: text("search_type").notNull().default("regular"),
+  targetArea: text("target_area").notNull(),
+  searchRadius: integer("search_radius").notNull(),
+  sources: text("sources").notNull().default("craigslist"),
+  searchKeywords: text("search_keywords"),
+  era: text("era"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSavedSearchSchema = createInsertSchema(savedSearches).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertSavedSearch = z.infer<typeof insertSavedSearchSchema>;
+export type SavedSearch = typeof savedSearches.$inferSelect;
 
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
