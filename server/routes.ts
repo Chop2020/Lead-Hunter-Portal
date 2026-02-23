@@ -2566,14 +2566,58 @@ Respond ONLY with valid JSON (no markdown):
           const OpenAI = (await import("openai")).default;
           const openai = new OpenAI({ apiKey: openaiKey });
 
-          const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, and Hagerty valuation guides. You also have deep "tribal knowledge" — you know the model-specific issues, common flaws, and hidden value killers that only experienced enthusiasts and mechanics know about.
+          const isMuscleEra = parsed.year < 1980;
+          const isModernClassic = parsed.year >= 1980 && parsed.year <= 2010;
+          const americanMakes = ["chevrolet", "chevy", "ford", "dodge", "plymouth", "pontiac", "buick", "oldsmobile", "amc", "cadillac", "lincoln", "mercury", "chrysler", "gmc", "shelby"];
+          const isAmericanMake = americanMakes.some(m => parsed.make.toLowerCase().includes(m));
+          const isMuscle = isMuscleEra && isAmericanMake;
+
+          let sourceWeightInstructions = `\nSOURCE WEIGHTING INSTRUCTIONS:
+When calculating your valuation, apply these source weights to prioritize the most relevant auction data:
+`;
+          if (isMuscle) {
+            sourceWeightInstructions += `This is a pre-1980 American car (likely muscle/classic). Apply these weights:
+- Mecum: 1.20x weight (primary source for American muscle — highest volume of muscle car transactions)
+- Barrett-Jackson: 1.10x weight (strong for American classics)
+- Bring a Trailer: 1.00x weight (good data but skews toward enthusiast market)
+- Cars & Bids: 0.90x weight (better for newer models, less relevant for pre-1980)
+- AutoHunter: 0.90x weight (emerging platform, less historical data)
+- RM Sotheby's: 1.00x weight (high-end, may skew values upward)
+- Hagerty: 1.00x weight (insurance-based, good baseline reference)
+`;
+          } else if (isModernClassic) {
+            sourceWeightInstructions += `This is a 1980-2010 model. Apply these weights:
+- Cars & Bids: 1.15x weight (strongest source for 1980-2010 enthusiast cars)
+- AutoHunter: 1.10x weight (good coverage of this era)
+- Bring a Trailer: 1.10x weight (excellent for modern classics)
+- Mecum: 0.95x weight (less focus on this era)
+- Barrett-Jackson: 0.90x weight (less relevant for this segment)
+- RM Sotheby's: 0.85x weight (usually too high-end for this segment)
+- Hagerty: 1.00x weight (good baseline reference)
+`;
+          } else {
+            sourceWeightInstructions += `Apply standard equal weights across all sources:
+- Bring a Trailer: 1.00x weight
+- Cars & Bids: 1.00x weight
+- Mecum: 1.00x weight
+- Barrett-Jackson: 1.00x weight
+- AutoHunter: 1.00x weight
+- RM Sotheby's: 1.00x weight
+- Hagerty: 1.00x weight
+`;
+          }
+          sourceWeightInstructions += `\nIn your notableAuctionResults, include a "weight" field (number) showing the source weight applied.
+In your response, include a "sourceWeights" object showing the weights used for each source.
+Ensure the final baseAuctionAverage is the WEIGHTED average, not a simple average.\n`;
+
+          const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, AutoHunter, AllCollectorCars, and Hagerty valuation guides. You also have deep "tribal knowledge" — you know the model-specific issues, common flaws, and hidden value killers that only experienced enthusiasts and mechanics know about.
 
 Appraise this vehicle: ${vehicleStr}
 Condition Grade: ${parsed.conditionGrade} (${conditionLabel})${parsed.mileage ? `\nMileage: ${parsed.mileage.toLocaleString()} miles` : ""}
-
+${sourceWeightInstructions}
 Provide a JSON response with these fields:
 {
-  "baseAuctionAverage": <number - average recent auction result in USD for this model in Good/driver condition, based on your knowledge of real auction results>,
+  "baseAuctionAverage": <number - WEIGHTED average of recent auction results in USD for this model in Good/driver condition, applying the source weights above>,
   "adjustedValue": <number - value adjusted for the specified condition grade>,
   "rangeLow": <number - low end of the value range for this condition>,
   "rangeHigh": <number - high end of the value range for this condition>,
