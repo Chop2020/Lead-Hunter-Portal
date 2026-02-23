@@ -283,14 +283,19 @@ export default function LeadHunter() {
                 <Star className="w-4 h-4 mr-1" /> Classics
               </Button>
             </Link>
-            <Link href="/quick-scan">
-              <Button size="sm" variant="ghost" className="lg:hidden" data-testid="button-quick-scan">
-                <ScanLine className="w-4 h-4 mr-1" /> Scan
+            <Link href="/appraisal">
+              <Button size="sm" variant="ghost" data-testid="button-appraisal">
+                <Car className="w-4 h-4 mr-1" /> Appraisal
               </Button>
             </Link>
-            <Link href="/appraisal">
-              <Button size="icon" variant="ghost" data-testid="button-appraisal">
-                <Car className="w-5 h-5" />
+            <Link href="/classic-valuator">
+              <Button size="sm" variant="ghost" data-testid="button-classic-valuator">
+                <Star className="w-4 h-4 mr-1" /> Classic Val
+              </Button>
+            </Link>
+            <Link href="/quick-scan">
+              <Button size="sm" variant="ghost" data-testid="button-quick-scan">
+                <ScanLine className="w-4 h-4 mr-1" /> Scan
               </Button>
             </Link>
             <Link href="/settings">

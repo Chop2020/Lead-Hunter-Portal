@@ -52,6 +52,8 @@ import {
   Trash2,
   CalendarDays,
   Check,
+  Car,
+  ScanLine,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import type { ClassicScrape, ClassicLead, LeadNote, SavedSearch } from "@shared/schema";
@@ -708,12 +710,22 @@ export default function ClassicHunter() {
             </Link>
             <Link href="/classic-valuator">
               <Button size="sm" variant="ghost" data-testid="button-valuator">
-                <Gavel className="w-4 h-4 mr-1" /> Valuator
+                <Gavel className="w-4 h-4 mr-1" /> Classic Val
+              </Button>
+            </Link>
+            <Link href="/appraisal">
+              <Button size="sm" variant="ghost" data-testid="button-appraisal">
+                <Car className="w-4 h-4 mr-1" /> Appraisal
               </Button>
             </Link>
             <Link href="/">
               <Button size="sm" variant="ghost" data-testid="button-lead-hunter">
                 <Crosshair className="w-4 h-4 mr-1" /> Lead Hunter
+              </Button>
+            </Link>
+            <Link href="/quick-scan">
+              <Button size="sm" variant="ghost" data-testid="button-quick-scan">
+                <ScanLine className="w-4 h-4 mr-1" /> Scan
               </Button>
             </Link>
             <Link href="/settings">
