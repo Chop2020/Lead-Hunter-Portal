@@ -23,7 +23,7 @@ A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. Th
 ## Features and Modules
 
 -   **Appraisal Tool**: A comprehensive tool for vehicle valuation. It decodes VINs via NHTSA API, performs make/model/year lookups, provides AI-estimated market value ranges, and searches for local comparables. It includes detailed vehicle history deductions, condition adjustments, and a profit calculator.
--   **Classic Valuation Tool**: An auction-based valuation tool for classic/vintage vehicles, similar to the Appraisal Tool but focused on auction data and classic car specifics.
+-   **Classic Valuation Tool**: An auction-based valuation tool for classic/vintage vehicles, with AI-powered classic VIN decoding (supports pre-1981 short VINs, 5-13 characters), provenance & paperwork multiplier (Matching Numbers, Paper Trail, Survivor Status bonuses), and detailed condition adjustments.
 -   **Direct Apify Scraping**: The application directly utilizes Apify actors for scraping various online marketplaces without external workflow tools like n8n.
 -   **SMS Messaging**: Integration with Twilio for sending individual and bulk SMS messages to leads, including template support and message history tracking.
 -   **Lead Notes & Follow-up Tracking**: Functionality to add notes to leads, set follow-up dates, and track completion.

@@ -895,6 +895,91 @@ export async function registerRoutes(
     return "Add 10-18% to baseline wholesale value. Exceptional condition commands top premium.";
   };
 
+  app.post("/api/vin/classic-decode", async (req, res) => {
+    try {
+      const { vin, year, make } = req.body;
+      if (!vin || typeof vin !== "string") {
+        res.status(400).json({ message: "VIN is required" });
+        return;
+      }
+      const cleaned = vin.trim().toUpperCase();
+      if (cleaned.length < 5 || cleaned.length > 17) {
+        res.status(400).json({ message: "Classic VIN must be 5-17 characters" });
+        return;
+      }
+
+      const openaiKey = process.env.OPENAI_API_KEY;
+      if (!openaiKey) {
+        res.status(500).json({ message: "OpenAI API key not configured for classic VIN decoding" });
+        return;
+      }
+
+      log(`Classic VIN Decode: ${cleaned} (year hint: ${year || "none"}, make hint: ${make || "none"})`, "vin");
+
+      const OpenAI = (await import("openai")).default;
+      const openai = new OpenAI({ apiKey: openaiKey });
+
+      const prompt = `You are an expert classic car VIN decoder with deep knowledge of pre-1981 VIN structures for all American, European, and Japanese manufacturers.
+
+Decode this classic VIN: ${cleaned}
+${year ? `Year hint from user: ${year}` : ""}
+${make ? `Make hint from user: ${make}` : ""}
+
+Classic VINs (pre-1981) are typically 5-13 characters and follow manufacturer-specific encoding schemes. Each position has meaning for the factory, body style, engine, trim level, and sequence.
+
+Analyze each character/position of this VIN and decode what you can determine. Be especially attentive to:
+- Whether trim/engine codes indicate a high-value variant (e.g., SS, R/T, Boss, Hemi, LS6, Z28, Mach 1, GT, Shelby)
+- Whether the VIN indicates a base model vs. performance model
+- Factory of origin
+- Body style (coupe, convertible, sedan, fastback, etc.)
+- Engine displacement and type if encoded
+- Any red flags or mismatches between what the VIN says and common clone/fake patterns
+
+Return a JSON response:
+{
+  "success": true,
+  "year": "<decoded year or best estimate>",
+  "make": "<manufacturer>",
+  "model": "<model name>",
+  "trim": "<trim/package if decodable, e.g. SS, R/T, GT, Boss 302>",
+  "bodyStyle": "<body style if decodable>",
+  "engineCode": "<engine code from VIN if present>",
+  "engineDescription": "<what engine the code indicates, e.g. 396ci V8, 440 Six Pack>",
+  "factoryCode": "<assembly plant if decodable>",
+  "sequenceNumber": "<production sequence if present>",
+  "isPerformanceModel": <true/false - whether VIN indicates a genuine performance/special model>,
+  "decodingNotes": "<2-3 sentences explaining what each VIN position means and any important findings>",
+  "warnings": [<array of warning strings, e.g. "VIN indicates base model, not the R/T the seller may claim", "Common clone target - verify with Protect-O-Plate or fender tag">],
+  "confidence": <1-100 how confident you are in this decode>
+}
+
+If the VIN is a standard 17-character modern VIN, note that and decode it normally.
+Return ONLY valid JSON.`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.2,
+        max_tokens: 1200,
+      });
+
+      const content = response.choices[0]?.message?.content || "";
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        res.status(500).json({ message: "Failed to parse classic VIN decode response" });
+        return;
+      }
+
+      const decoded = JSON.parse(jsonMatch[0]);
+      log(`Classic VIN decoded: ${cleaned} -> ${decoded.year} ${decoded.make} ${decoded.model} ${decoded.trim || ""} (confidence: ${decoded.confidence}%)`, "vin");
+
+      res.json(decoded);
+    } catch (error: any) {
+      log(`Classic VIN decode error: ${error.message}`, "vin");
+      res.status(500).json({ message: `Classic VIN decode failed: ${error.message}` });
+    }
+  });
+
   app.post("/api/vin/decode", async (req, res) => {
     try {
       const { vin, mileage, conditionGrade, vehicleHistory } = req.body;

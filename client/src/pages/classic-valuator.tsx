@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings, TrendingUp, Minus, Award, Star, Shield } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings, TrendingUp, Minus, Award, Star, Shield, ScrollText, Crown, Fingerprint, AlertCircle, CheckCircle2, Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Link } from "wouter";
@@ -129,6 +129,59 @@ interface ClassicValuationResponse {
     area: string;
   };
 }
+
+interface ClassicVinDecodeResult {
+  success: boolean;
+  year: string;
+  make: string;
+  model: string;
+  trim: string | null;
+  bodyStyle: string | null;
+  engineCode: string | null;
+  engineDescription: string | null;
+  factoryCode: string | null;
+  sequenceNumber: string | null;
+  isPerformanceModel: boolean;
+  decodingNotes: string;
+  warnings: string[];
+  confidence: number;
+}
+
+interface ProvenanceItem {
+  id: string;
+  label: string;
+  description: string;
+  bonusMin: number;
+  bonusMax: number;
+  icon: "matching" | "paper" | "survivor";
+}
+
+const PROVENANCE_ITEMS: ProvenanceItem[] = [
+  {
+    id: "matching_numbers",
+    label: "Matching Numbers",
+    description: "Engine/transmission serial numbers match the VIN — original drivetrain intact",
+    bonusMin: 10,
+    bonusMax: 20,
+    icon: "matching",
+  },
+  {
+    id: "paper_trail",
+    label: "Paper Trail / Documentation",
+    description: "Original window sticker, Protect-O-Plate, build sheet, or continuous service history",
+    bonusMin: 5,
+    bonusMax: 10,
+    icon: "paper",
+  },
+  {
+    id: "survivor_status",
+    label: "Survivor / Unrestored Original",
+    description: "Original paint, interior, and trim — unrestored 'time capsule' condition",
+    bonusMin: 10,
+    bonusMax: 15,
+    icon: "survivor",
+  },
+];
 
 interface ConditionItem {
   id: string;
@@ -348,6 +401,8 @@ export default function ClassicValuator() {
   const [leadListingUrl, setLeadListingUrl] = useState<string | null>(null);
   const [leadTitle, setLeadTitle] = useState<string | null>(null);
   const [prefillApplied, setPrefillApplied] = useState(false);
+  const [provenanceChecked, setProvenanceChecked] = useState<Set<string>>(new Set());
+  const [classicVinDecode, setClassicVinDecode] = useState<ClassicVinDecodeResult | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -463,6 +518,82 @@ export default function ClassicValuator() {
     },
   });
 
+  const classicVinDecodeMutation = useMutation({
+    mutationFn: async (params: { vin: string; year?: string; make?: string }) => {
+      const res = await apiRequest("POST", "/api/vin/classic-decode", params);
+      return res.json() as Promise<ClassicVinDecodeResult>;
+    },
+    onSuccess: (data) => {
+      setClassicVinDecode(data);
+      if (data.year && data.make && data.model) {
+        setDecoded({
+          success: true,
+          vin: vinInput.trim().toUpperCase(),
+          year: data.year,
+          make: data.make,
+          model: data.model,
+          trim: data.trim,
+          bodyStyle: data.bodyStyle,
+          engineType: data.engineDescription || data.engineCode,
+          driveType: null,
+          transmission: null,
+          fuelType: null,
+          cylinders: null,
+          displacement: null,
+          doors: null,
+          gvwr: null,
+          plantCountry: data.factoryCode,
+          vehicleType: null,
+          msrp: null,
+          estimatedValueLow: null,
+          estimatedValueHigh: null,
+          wholesaleValue: null,
+          retailValue: null,
+          valuationNote: data.decodingNotes,
+          conditionGrade: parseFloat(conditionGrade) || 3,
+          mileageUsed: null,
+          mileageIsActual: false,
+        });
+        setCheckedItems(new Set());
+        setComparables([]);
+        setClassicValuation(null);
+        setProvenanceChecked(new Set());
+        const mil = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+        classicValuationMutation.mutate({
+          year: parseInt(data.year),
+          make: data.make,
+          model: data.model,
+          trim: data.trim || "",
+          conditionGrade: parseFloat(conditionGrade) || 3,
+          area: compArea,
+          mileage: mil && mil > 0 ? mil : undefined,
+        });
+      }
+      if (!data.year || !data.make || !data.model) {
+        toast({
+          title: "Partial VIN Decode",
+          description: "Could not fully decode this classic VIN. Try entering Year/Make/Model manually on the MMY tab for a full valuation.",
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Classic VIN Decoded",
+          description: `${data.year || ""} ${data.make || ""} ${data.model || ""} ${data.trim || ""}`.trim(),
+        });
+      }
+    },
+    onError: (error: Error) => {
+      setClassicVinDecode(null);
+      let msg = "Classic VIN decode failed";
+      try {
+        const jsonPart = error.message.substring(error.message.indexOf("{"));
+        const parsed = JSON.parse(jsonPart);
+        if (parsed.message) msg = parsed.message;
+      } catch {}
+      toast({ title: "Classic Decode Failed", description: msg, variant: "destructive" });
+    },
+  });
+
   const mmyMutation = useMutation({
     mutationFn: async (params: { year: string; make: string; model: string; trim?: string; conditionGrade: number; area: string; mileage?: number }) => {
       const body: any = {
@@ -555,33 +686,46 @@ export default function ClassicValuator() {
   });
 
   const handleDecode = () => {
-    const cleaned = vinInput.trim();
+    const cleaned = vinInput.trim().toUpperCase();
     if (!cleaned) {
       toast({ title: "VIN Required", description: "Please enter a VIN to decode.", variant: "destructive" });
       return;
     }
-    const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
-    if (!vinRegex.test(cleaned)) {
-      toast({ title: "Invalid VIN", description: "Invalid VIN - Please check and try again", variant: "destructive" });
+    if (cleaned.length < 5) {
+      toast({ title: "VIN Too Short", description: "VIN must be at least 5 characters.", variant: "destructive" });
       return;
     }
-    const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
-    const owners = parseInt(numOwners) || 1;
-    const accidents = parseInt(numAccidents) || 0;
-    const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
-    decodeMutation.mutate({
-      vin: cleaned,
-      mileage: mileage && mileage > 0 ? mileage : undefined,
-      conditionGrade: parseFloat(conditionGrade) || 3,
-      vehicleHistory: hasHistory ? {
-        owners,
-        accidents,
-        titleStatus,
-        frameDamage: hasFrameDamage,
-        airbagDeploy: hasAirbagDeploy,
-        floodDamage: hasFloodDamage,
-      } : undefined,
-    });
+
+    setClassicVinDecode(null);
+    setProvenanceChecked(new Set());
+
+    const isModernVin = /^[A-HJ-NPR-Z0-9]{17}$/.test(cleaned);
+
+    if (isModernVin) {
+      const mileage = mileageInput.trim() ? parseInt(mileageInput.replace(/,/g, "")) : undefined;
+      const owners = parseInt(numOwners) || 1;
+      const accidents = parseInt(numAccidents) || 0;
+      const hasHistory = owners > 1 || accidents > 0 || titleStatus !== "clean" || hasFrameDamage || hasAirbagDeploy || hasFloodDamage;
+      decodeMutation.mutate({
+        vin: cleaned,
+        mileage: mileage && mileage > 0 ? mileage : undefined,
+        conditionGrade: parseFloat(conditionGrade) || 3,
+        vehicleHistory: hasHistory ? {
+          owners,
+          accidents,
+          titleStatus,
+          frameDamage: hasFrameDamage,
+          airbagDeploy: hasAirbagDeploy,
+          floodDamage: hasFloodDamage,
+        } : undefined,
+      });
+    } else {
+      classicVinDecodeMutation.mutate({
+        vin: cleaned,
+        year: mmyYear.trim() || undefined,
+        make: mmyMake.trim() || undefined,
+      });
+    }
   };
 
   const handleMmySearch = () => {
@@ -638,6 +782,20 @@ export default function ClassicValuator() {
 
   const multiplier = getVehicleMultiplier(decoded?.vehicleType || null, decoded?.bodyStyle || null);
 
+  const provenanceBonus = useMemo(() => {
+    if (provenanceChecked.size === 0) return { totalPct: 0, items: [] as { label: string; pct: number }[] };
+    const items: { label: string; pct: number }[] = [];
+    let totalPct = 0;
+    for (const item of PROVENANCE_ITEMS) {
+      if (provenanceChecked.has(item.id)) {
+        const avgBonus = Math.round((item.bonusMin + item.bonusMax) / 2);
+        items.push({ label: item.label, pct: avgBonus });
+        totalPct += avgBonus;
+      }
+    }
+    return { totalPct, items };
+  }, [provenanceChecked]);
+
   const { totalRepairDeductions, deductionDetails } = useMemo(() => {
     let total = 0;
     const details: { label: string; cost: number }[] = [];
@@ -693,10 +851,14 @@ export default function ClassicValuator() {
     };
   }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded, classicValuation]);
 
-  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
+  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail, provenanceWsBonus, provenancePpBonus, provenanceRtBonus } = useMemo(() => {
     const wsVal = classicValuation?.valuation?.adjustedValue || decoded?.wholesaleValue || decoded?.estimatedValueLow;
     const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.15) : decoded?.estimatedValueHigh;
     const rtVal = classicValuation?.valuation?.rangeHigh || decoded?.retailValue;
+
+    const provWsBonus = wsVal && provenanceBonus.totalPct > 0 ? Math.round(wsVal * provenanceBonus.totalPct / 100) : 0;
+    const provPpBonus = ppVal && provenanceBonus.totalPct > 0 ? Math.round(ppVal * provenanceBonus.totalPct / 100) : 0;
+    const provRtBonus = rtVal && provenanceBonus.totalPct > 0 ? Math.round(rtVal * provenanceBonus.totalPct / 100) : 0;
 
     const repairTotal = totalRepairDeductions;
     const histWs = historyDeductions.wholesaleDeduction;
@@ -706,11 +868,11 @@ export default function ClassicValuator() {
     const totalWs = repairTotal + histWs;
     const totalPP = repairTotal + histPP;
     const totalRt = repairTotal + histRt;
-    const low = wsVal ? Math.max(0, wsVal - totalWs) : null;
-    const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
-    const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
-    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
-  }, [decoded, classicValuation, totalRepairDeductions, historyDeductions]);
+    const low = wsVal ? Math.max(0, (wsVal + provWsBonus) - totalWs) : null;
+    const high = ppVal ? Math.max(0, (ppVal + provPpBonus) - totalPP) : null;
+    const retail = rtVal ? Math.max(0, (rtVal + provRtBonus) - totalRt) : null;
+    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail, provenanceWsBonus: provWsBonus, provenancePpBonus: provPpBonus, provenanceRtBonus: provRtBonus };
+  }, [decoded, classicValuation, totalRepairDeductions, historyDeductions, provenanceBonus]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -853,20 +1015,20 @@ export default function ClassicValuator() {
                     <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                     <Input
                       data-testid="classic-input-vin"
-                      placeholder="Enter 17-character VIN"
+                      placeholder="Enter VIN (5-17 characters)"
                       value={vinInput}
                       onChange={(e) => setVinInput(e.target.value.toUpperCase())}
                       onKeyDown={handleKeyDown}
                       className="pl-9 font-mono text-sm tracking-wider"
                       maxLength={17}
-                      disabled={decodeMutation.isPending}
+                      disabled={decodeMutation.isPending || classicVinDecodeMutation.isPending}
                     />
                   </div>
                   <Button
                     size="icon"
                     variant="outline"
                     onClick={() => setShowScanner(true)}
-                    disabled={decodeMutation.isPending}
+                    disabled={decodeMutation.isPending || classicVinDecodeMutation.isPending}
                     className="lg:hidden"
                     data-testid="classic-button-scan-vin"
                   >
@@ -875,16 +1037,20 @@ export default function ClassicValuator() {
                   <Button
                     data-testid="classic-button-decode-vin"
                     onClick={handleDecode}
-                    disabled={decodeMutation.isPending}
+                    disabled={decodeMutation.isPending || classicVinDecodeMutation.isPending}
                   >
-                    {decodeMutation.isPending ? (
+                    {(decodeMutation.isPending || classicVinDecodeMutation.isPending) ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Search className="w-4 h-4" />
                     )}
-                    <span>{decodeMutation.isPending ? "Decoding..." : "Decode VIN"}</span>
+                    <span>{(decodeMutation.isPending || classicVinDecodeMutation.isPending) ? "Decoding..." : "Decode VIN"}</span>
                   </Button>
                 </div>
+                <p className="text-xs text-muted-foreground flex items-center gap-1">
+                  <Info className="w-3 h-3 shrink-0" />
+                  Supports both modern 17-character VINs and pre-1981 classic VINs (5-13 characters). Classic VINs are decoded using AI analysis.
+                </p>
               </TabsContent>
 
               <TabsContent value="mmy" className="mt-4 space-y-3">
@@ -1115,6 +1281,160 @@ export default function ClassicValuator() {
                   </div>
                 ))}
               </div>
+
+              {classicVinDecode && (
+                <>
+                  <div className="flex items-center gap-2 pb-1 border-b">
+                    <Fingerprint className="w-4 h-4 text-amber-400" />
+                    <span className="text-sm font-medium">Classic VIN Decode (AI Analysis)</span>
+                    <Badge variant="secondary" className="ml-auto text-[10px]">
+                      {classicVinDecode.confidence}% confidence
+                    </Badge>
+                  </div>
+
+                  <div className="rounded-lg border p-4 space-y-3 bg-muted/20">
+                    {classicVinDecode.isPerformanceModel && (
+                      <div data-testid="classic-vin-performance-badge" className="flex items-center gap-2 text-sm">
+                        <Crown className="w-4 h-4 text-amber-500" />
+                        <span className="font-medium text-amber-500">Performance / Special Model Verified</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {classicVinDecode.engineCode && (
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Engine Code</span>
+                          <p className="text-sm font-mono font-medium" data-testid="classic-vin-engine-code">{classicVinDecode.engineCode}</p>
+                        </div>
+                      )}
+                      {classicVinDecode.engineDescription && (
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Engine</span>
+                          <p className="text-sm font-medium" data-testid="classic-vin-engine-desc">{classicVinDecode.engineDescription}</p>
+                        </div>
+                      )}
+                      {classicVinDecode.factoryCode && (
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Assembly Plant</span>
+                          <p className="text-sm font-medium" data-testid="classic-vin-factory">{classicVinDecode.factoryCode}</p>
+                        </div>
+                      )}
+                      {classicVinDecode.sequenceNumber && (
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Sequence #</span>
+                          <p className="text-sm font-mono font-medium" data-testid="classic-vin-sequence">{classicVinDecode.sequenceNumber}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {classicVinDecode.decodingNotes && (
+                      <p className="text-xs text-muted-foreground italic leading-relaxed" data-testid="classic-vin-notes">
+                        {classicVinDecode.decodingNotes}
+                      </p>
+                    )}
+
+                    {classicVinDecode.warnings && classicVinDecode.warnings.length > 0 && (
+                      <div className="space-y-1.5">
+                        {classicVinDecode.warnings.map((warning, i) => (
+                          <div key={i} className="flex items-start gap-2 text-xs rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2" data-testid={`classic-vin-warning-${i}`}>
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                            <span className="text-amber-600 dark:text-amber-400">{warning}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <ScrollText className="w-4 h-4 text-amber-400" />
+                <span className="text-sm font-medium">Provenance & Paperwork</span>
+                {provenanceBonus.totalPct > 0 && (
+                  <Badge variant="secondary" className="ml-auto text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                    +{provenanceBonus.totalPct}% bonus
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Documented provenance adds measurable value. Check all that apply — each factor adds a percentage bonus to the base valuation.
+              </p>
+              <div className="space-y-1.5">
+                {PROVENANCE_ITEMS.map(item => {
+                  const isChecked = provenanceChecked.has(item.id);
+                  return (
+                    <label
+                      key={item.id}
+                      data-testid={`classic-checkbox-provenance-${item.id}`}
+                      className={`flex items-start gap-3 py-2.5 px-3 rounded-md border cursor-pointer transition-colors ${isChecked ? "border-emerald-500/50 bg-emerald-500/5" : "hover:bg-muted/50"}`}
+                    >
+                      <Checkbox
+                        checked={isChecked}
+                        onCheckedChange={() => {
+                          setProvenanceChecked(prev => {
+                            const next = new Set(prev);
+                            if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+                            return next;
+                          });
+                        }}
+                        className="mt-0.5"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          {item.icon === "matching" && <Fingerprint className="w-3.5 h-3.5 text-emerald-500" />}
+                          {item.icon === "paper" && <ScrollText className="w-3.5 h-3.5 text-emerald-500" />}
+                          {item.icon === "survivor" && <Crown className="w-3.5 h-3.5 text-emerald-500" />}
+                          <span className="text-sm font-medium">{item.label}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
+                      </div>
+                      <span className="text-sm font-mono text-emerald-500 whitespace-nowrap">+{item.bonusMin}–{item.bonusMax}%</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {provenanceBonus.totalPct > 0 && hasValuation && (
+                <div className="border-t pt-3 space-y-2">
+                  <div className="space-y-0.5">
+                    {provenanceBonus.items.map((item, i) => (
+                      <div key={i} className="flex items-center justify-between gap-4 text-xs">
+                        <span className="text-muted-foreground">{item.label}</span>
+                        <span className="font-mono text-emerald-500">+{item.pct}%</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-4 py-2 border-y">
+                    <span className="text-sm font-medium">Total Provenance Bonus</span>
+                    <span data-testid="classic-text-provenance-total-pct" className="text-base font-semibold font-mono text-emerald-500">
+                      +{provenanceBonus.totalPct}%
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Wholesale Bonus</label>
+                      <div data-testid="classic-text-provenance-wholesale" className="rounded-md border bg-emerald-500/5 px-3 py-2 text-base font-semibold text-emerald-500 font-mono">
+                        +${provenanceWsBonus.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Private Party Bonus</label>
+                      <div data-testid="classic-text-provenance-private" className="rounded-md border bg-emerald-500/5 px-3 py-2 text-base font-semibold text-emerald-500 font-mono">
+                        +${provenancePpBonus.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Dealer/Show Bonus</label>
+                      <div data-testid="classic-text-provenance-retail" className="rounded-md border bg-emerald-500/5 px-3 py-2 text-base font-semibold text-emerald-500 font-mono">
+                        +${provenanceRtBonus.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Provenance bonuses are calculated as a percentage of the base auction value. Midpoint of the range is used for calculations.
+                  </p>
+                </div>
+              )}
 
               <div className="flex items-center gap-2 pb-1 border-b">
                 <Gavel className="w-4 h-4 text-amber-400" />
@@ -1954,10 +2274,16 @@ export default function ClassicValuator() {
                       <span className="font-mono text-red-500">-${historyDeductions.wholesaleDeduction.toLocaleString()}</span>
                     </div>
                   )}
+                  {provenanceBonus.totalPct > 0 && (
+                    <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                      <span>+ Provenance bonus (wholesale)</span>
+                      <span className="font-mono text-emerald-500">+${provenanceWsBonus.toLocaleString()}</span>
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Final Adjusted Values (repairs {historyDeductions.totalPct > 0 ? "+ history" : ""})
+                      Final Adjusted Values (repairs{historyDeductions.totalPct > 0 ? " + history" : ""}{provenanceBonus.totalPct > 0 ? " + provenance" : ""})
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1.5">
@@ -1997,7 +2323,7 @@ export default function ClassicValuator() {
                   </div>
 
                   <p className="text-xs text-muted-foreground">
-                    Restoration cost estimates are averages for classic/vintage vehicles.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""}{historyDeductions.totalPct > 0 ? ` History deduction of ${historyDeductions.totalPct}% applied to all tiers.` : ""} Actual costs may vary by region and shop.
+                    Restoration cost estimates are averages for classic/vintage vehicles.{multiplier !== 1.0 ? ` Costs adjusted ${multiplier}x for ${decoded?.vehicleType || decoded?.bodyStyle || "vehicle"} type.` : ""}{historyDeductions.totalPct > 0 ? ` History deduction of ${historyDeductions.totalPct}% applied to all tiers.` : ""}{provenanceBonus.totalPct > 0 ? ` Provenance bonus of +${provenanceBonus.totalPct}% applied to all tiers.` : ""} Actual costs may vary by region and shop.
                   </p>
                 </div>
               </div>
