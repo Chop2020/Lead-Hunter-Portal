@@ -69,6 +69,10 @@ export const leads = pgTable("leads", {
   agentStatus: agentStatusEnum("agent_status").default("Analyzing"),
   pipelineStatus: pipelineStatusEnum("pipeline_status").default("New"),
   duplicateOf: integer("duplicate_of"),
+  dealScore: integer("deal_score"),
+  marketValue: integer("market_value"),
+  daysOnMarket: integer("days_on_market"),
+  dealScoreBreakdown: text("deal_score_breakdown"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

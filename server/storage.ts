@@ -23,6 +23,7 @@ export interface IStorage {
   getScrapeById(id: number): Promise<Scrape | undefined>;
   createLead(lead: InsertLead): Promise<Lead>;
   createLeads(leadsList: InsertLead[]): Promise<Lead[]>;
+  getLeadById(id: number): Promise<Lead | undefined>;
   getLeadsByScrapeId(scrapeId: number): Promise<Lead[]>;
   deleteScrape(id: number): Promise<void>;
   getLeadsByIds(ids: number[]): Promise<Lead[]>;
@@ -100,6 +101,11 @@ export class DatabaseStorage implements IStorage {
     if (leadsList.length === 0) return [];
     const result = await db.insert(leads).values(leadsList).returning();
     return result;
+  }
+
+  async getLeadById(id: number): Promise<Lead | undefined> {
+    const result = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
+    return result[0];
   }
 
   async getLeadsByScrapeId(scrapeId: number): Promise<Lead[]> {

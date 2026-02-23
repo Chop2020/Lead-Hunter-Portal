@@ -155,6 +155,106 @@ function parsePrice(val: any): number | null {
   return cleaned ? parseInt(cleaned) : null;
 }
 
+interface DealScoreBreakdown {
+  motivationComponent: number;
+  priceComponent: number;
+  ageComponent: number;
+  bonuses: string[];
+  penalties: string[];
+  total: number;
+}
+
+function computeDealScore(lead: {
+  motivationScore?: number | null;
+  price?: number | null;
+  year?: number | null;
+  make?: string | null;
+  model?: string | null;
+  title?: string | null;
+  createdAt?: Date | null;
+  mileage?: number | null;
+  marketValue?: number | null;
+}): { score: number; breakdown: DealScoreBreakdown } {
+  const bonuses: string[] = [];
+  const penalties: string[] = [];
+
+  let motivationComponent = 0;
+  if (lead.motivationScore != null) {
+    motivationComponent = Math.round((lead.motivationScore / 100) * 40);
+  } else {
+    motivationComponent = 15;
+  }
+
+  let priceComponent = 20;
+  if (lead.price && lead.price > 0) {
+    let estimatedValue = lead.marketValue || 0;
+    if (!estimatedValue && lead.year && lead.price) {
+      const age = new Date().getFullYear() - lead.year;
+      if (age <= 3) estimatedValue = lead.price * 1.3;
+      else if (age <= 7) estimatedValue = lead.price * 1.15;
+      else if (age <= 12) estimatedValue = lead.price * 1.05;
+      else estimatedValue = lead.price * 0.95;
+    }
+
+    if (estimatedValue > 0) {
+      const priceDiffPct = ((estimatedValue - lead.price) / estimatedValue) * 100;
+      if (priceDiffPct >= 30) { priceComponent = 35; bonuses.push("Priced 30%+ below value"); }
+      else if (priceDiffPct >= 20) { priceComponent = 30; bonuses.push("Priced 20%+ below value"); }
+      else if (priceDiffPct >= 10) { priceComponent = 25; bonuses.push("Below market value"); }
+      else if (priceDiffPct >= 0) { priceComponent = 20; }
+      else if (priceDiffPct >= -10) { priceComponent = 15; }
+      else if (priceDiffPct >= -20) { priceComponent = 10; penalties.push("Above market value"); }
+      else { priceComponent = 5; penalties.push("Significantly overpriced"); }
+    }
+
+    if (lead.price < 3000 && lead.price > 500) {
+      priceComponent = Math.min(35, priceComponent + 5);
+      bonuses.push("Low asking price");
+    }
+  }
+
+  let ageComponent = 15;
+  if (lead.createdAt) {
+    const daysOld = Math.floor((Date.now() - new Date(lead.createdAt).getTime()) / (1000 * 60 * 60 * 24));
+    if (daysOld <= 1) { ageComponent = 25; bonuses.push("Fresh listing (< 24h)"); }
+    else if (daysOld <= 3) { ageComponent = 20; bonuses.push("Recent listing"); }
+    else if (daysOld <= 7) { ageComponent = 15; }
+    else if (daysOld <= 14) { ageComponent = 10; }
+    else { ageComponent = 5; penalties.push("Stale listing (14+ days)"); }
+  }
+
+  if (lead.title) {
+    const lower = lead.title.toLowerCase();
+    if (lower.includes("one owner") || lower.includes("1 owner")) bonuses.push("One owner");
+    if (lower.includes("clean title")) bonuses.push("Clean title");
+    if (lower.includes("low miles") || lower.includes("low mileage")) bonuses.push("Low mileage");
+    if (lower.includes("dealer") || lower.includes("dealership")) penalties.push("Dealer listing");
+  }
+
+  if (lead.mileage) {
+    if (lead.mileage < 50000) bonuses.push("Under 50k miles");
+    else if (lead.mileage > 150000) penalties.push("High mileage (150k+)");
+  }
+
+  const bonusPoints = Math.min(10, bonuses.length * 2);
+  const penaltyPoints = Math.min(10, penalties.length * 3);
+
+  let total = motivationComponent + priceComponent + ageComponent + bonusPoints - penaltyPoints;
+  total = Math.max(0, Math.min(100, total));
+
+  return {
+    score: total,
+    breakdown: {
+      motivationComponent,
+      priceComponent,
+      ageComponent,
+      bonuses,
+      penalties,
+      total,
+    },
+  };
+}
+
 async function runBackgroundAiAnalysis(
   leadsToAnalyze: Array<{ id: number; title: string; price: number | null; dealerName: string | null; isHot: number | null }>,
   scrapeId: number,
@@ -230,6 +330,28 @@ async function runBackgroundAiAnalysis(
           decision,
           timestamp: new Date().toISOString(),
         });
+      }
+    }
+
+    broadcastToClients({
+      type: "scrape_update",
+      scrapeId,
+      message: `Computing Deal Scores for ${leadsToAnalyze.length} leads...`,
+      logType: "info",
+      status: "running",
+    });
+    for (const lead of leadsToAnalyze) {
+      try {
+        const updatedLead = await storage.getLeadById(lead.id);
+        if (updatedLead) {
+          const dealScoreResult = computeDealScore(updatedLead);
+          await storage.updateLead(lead.id, {
+            dealScore: dealScoreResult.score,
+            dealScoreBreakdown: JSON.stringify(dealScoreResult.breakdown),
+          });
+        }
+      } catch (e: any) {
+        console.error(`[DealScore] Failed for lead ${lead.id}: ${e.message}`);
       }
     }
 
@@ -3010,6 +3132,118 @@ Use your knowledge of REAL auction data. If you don't have good data on this spe
       const leadType = (req.query.leadType as string) || "regular";
       const messages = await storage.getSmsMessagesByLeadId(leadId, leadType);
       res.json(messages);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/quick-scan", async (req: Request, res: Response) => {
+    try {
+      const { vin } = req.body;
+      if (!vin || typeof vin !== "string") {
+        return res.status(400).json({ message: "VIN is required" });
+      }
+
+      const cleanVin = vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+      if (cleanVin.length !== 17) {
+        return res.status(400).json({ message: "VIN must be 17 characters" });
+      }
+
+      const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
+      const nhtsaRes = await fetch(nhtsaUrl);
+      const nhtsaData = await nhtsaRes.json() as any;
+      const result = nhtsaData?.Results?.[0];
+
+      if (!result || !result.Make) {
+        return res.status(404).json({ message: "Could not decode VIN" });
+      }
+
+      const year = parseInt(result.ModelYear) || 0;
+      const make = result.Make || "";
+      const model = result.Model || "";
+      const trim = result.Trim || "";
+      const bodyStyle = result.BodyClass || "";
+      const engineType = result.EngineModel || result.FuelTypePrimary || "";
+      const cylinders = result.EngineCylinders || "";
+      const displacement = result.DisplacementL ? `${result.DisplacementL}L` : "";
+      const transmission = result.TransmissionStyle || "";
+      const driveType = result.DriveType || "";
+
+      let estimatedValueLow = 0;
+      let estimatedValueHigh = 0;
+      let wholesaleValue = 0;
+      let retailValue = 0;
+
+      const openaiKey = process.env.OPENAI_API_KEY;
+      if (openaiKey) {
+        try {
+          const OpenAI = (await import("openai")).default;
+          const openai = new OpenAI({ apiKey: openaiKey });
+          const valPrompt = `You are a car valuation expert. Provide a quick market valuation for this vehicle:
+${year} ${make} ${model} ${trim}
+Assume average condition, average mileage for the year.
+Return ONLY valid JSON: {"wholesaleValue": number, "retailValue": number, "privateParyValue": number, "summary": "one sentence summary"}`;
+          const valRes = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [{ role: "user", content: valPrompt }],
+            temperature: 0.3,
+            max_tokens: 300,
+            response_format: { type: "json_object" },
+          });
+          const valContent = valRes.choices[0]?.message?.content;
+          if (valContent) {
+            const valParsed = JSON.parse(valContent);
+            wholesaleValue = valParsed.wholesaleValue || 0;
+            retailValue = valParsed.retailValue || 0;
+            estimatedValueLow = wholesaleValue;
+            estimatedValueHigh = retailValue;
+          }
+        } catch (e: any) {
+          log(`Quick scan AI valuation error: ${e.message}`, "vin");
+        }
+      }
+
+      res.json({
+        vin: cleanVin,
+        year,
+        make,
+        model,
+        trim,
+        bodyStyle,
+        engineType,
+        cylinders,
+        displacement,
+        transmission,
+        driveType,
+        wholesaleValue,
+        retailValue,
+        estimatedValueLow,
+        estimatedValueHigh,
+        summary: `${year} ${make} ${model}${trim ? ` ${trim}` : ""}`,
+      });
+    } catch (error: any) {
+      log(`Quick scan error: ${error.message}`, "vin");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/leads/recalculate-deal-scores", async (req: Request, res: Response) => {
+    try {
+      const { scrapeId } = req.body;
+      if (!scrapeId) {
+        return res.status(400).json({ message: "scrapeId required" });
+      }
+      const leads = await storage.getLeadsByScrapeId(scrapeId);
+      let updated = 0;
+      for (const lead of leads) {
+        const result = computeDealScore(lead);
+        await storage.updateLead(lead.id, {
+          dealScore: result.score,
+          dealScoreBreakdown: JSON.stringify(result.breakdown),
+        });
+        updated++;
+      }
+      res.json({ updated, total: leads.length });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

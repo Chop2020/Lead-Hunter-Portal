@@ -10,6 +10,7 @@ import ClassicValuator from "@/pages/classic-valuator";
 import Settings from "@/pages/settings";
 import AppraisalTool from "@/pages/appraisal-tool";
 import Pipeline from "@/pages/pipeline";
+import QuickScan from "@/pages/quick-scan";
 import { useEffect } from "react";
 
 function Router() {
@@ -21,6 +22,7 @@ function Router() {
       <Route path="/settings" component={Settings} />
       <Route path="/appraisal" component={AppraisalTool} />
       <Route path="/pipeline" component={Pipeline} />
+      <Route path="/quick-scan" component={QuickScan} />
       <Route component={NotFound} />
     </Switch>
   );

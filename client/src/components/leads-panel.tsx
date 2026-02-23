@@ -35,6 +35,9 @@ import {
   Trash2,
   Check,
   Send,
+  TrendingUp,
+  TrendingDown,
+  Target,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -66,6 +69,40 @@ function MotivationBar({ score }: { score: number | null }) {
         />
       </div>
       <span className={`text-xs font-bold tabular-nums ${textColor}`}>{score}</span>
+    </div>
+  );
+}
+
+function DealScoreBar({ score, breakdown }: { score: number | null; breakdown?: string | null }) {
+  if (score == null) return null;
+  const color = score >= 75 ? "bg-emerald-500" : score >= 50 ? "bg-amber-500" : score >= 30 ? "bg-orange-500" : "bg-red-500";
+  const textColor = score >= 75 ? "text-emerald-400" : score >= 50 ? "text-amber-400" : score >= 30 ? "text-orange-400" : "text-red-400";
+  const label = score >= 75 ? "Hot Deal" : score >= 50 ? "Good Deal" : score >= 30 ? "Fair" : "Weak";
+  let parsed: any = null;
+  try { if (breakdown) parsed = JSON.parse(breakdown); } catch {}
+
+  return (
+    <div className="space-y-1" data-testid="deal-score-bar">
+      <div className="flex items-center gap-2 w-full">
+        <Target className="w-3 h-3 text-muted-foreground shrink-0" />
+        <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
+          <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${Math.min(score, 100)}%` }} />
+        </div>
+        <span className={`text-xs font-bold tabular-nums whitespace-nowrap ${textColor}`}>{score} {label}</span>
+      </div>
+      {parsed && (
+        <div className="flex items-center gap-2 text-[10px] text-muted-foreground pl-5 flex-wrap">
+          <span>M:{parsed.motivationComponent}</span>
+          <span>P:{parsed.priceComponent}</span>
+          <span>A:{parsed.ageComponent}</span>
+          {parsed.bonuses?.length > 0 && parsed.bonuses.slice(0, 2).map((b: string, i: number) => (
+            <span key={i} className="text-emerald-500">+{b}</span>
+          ))}
+          {parsed.penalties?.length > 0 && parsed.penalties.slice(0, 1).map((p: string, i: number) => (
+            <span key={i} className="text-red-400">-{p}</span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -391,6 +428,13 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 {formatPrice(detailLead.price)}
               </span>
             </div>
+
+            {detailLead.dealScore != null && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Deal Score</span>
+                <DealScoreBar score={detailLead.dealScore} breakdown={detailLead.dealScoreBreakdown} />
+              </div>
+            )}
 
             {detailLead.motivationScore != null && (
               <div className="space-y-1.5">
@@ -869,11 +913,15 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
         </div>
       </div>
 
-      {lead.motivationScore != null && (
+      {lead.dealScore != null ? (
+        <div className="pl-6">
+          <DealScoreBar score={lead.dealScore} breakdown={lead.dealScoreBreakdown} />
+        </div>
+      ) : lead.motivationScore != null ? (
         <div className="pl-6">
           <MotivationBar score={lead.motivationScore} />
         </div>
-      )}
+      ) : null}
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap pl-6">
         {lead.mileage && (
