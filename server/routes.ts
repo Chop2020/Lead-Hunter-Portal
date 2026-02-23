@@ -2566,7 +2566,7 @@ Respond ONLY with valid JSON (no markdown):
           const OpenAI = (await import("openai")).default;
           const openai = new OpenAI({ apiKey: openaiKey });
 
-          const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, and Hagerty valuation guides.
+          const prompt = `You are an expert classic/vintage car appraiser with deep knowledge of auction results from Bring a Trailer, Cars & Bids, Mecum, Barrett-Jackson, RM Sotheby's, and Hagerty valuation guides. You also have deep "tribal knowledge" — you know the model-specific issues, common flaws, and hidden value killers that only experienced enthusiasts and mechanics know about.
 
 Appraise this vehicle: ${vehicleStr}
 Condition Grade: ${parsed.conditionGrade} (${conditionLabel})${parsed.mileage ? `\nMileage: ${parsed.mileage.toLocaleString()} miles` : ""}
@@ -2587,7 +2587,25 @@ Provide a JSON response with these fields:
   "appraisalNarrative": <string - 2-3 sentence professional appraisal narrative explaining the value, desirability factors, and market position>,
   "era": <string - e.g. "Pre-War", "1950s", "Muscle Era (1960s-70s)", "1980s", "Modern Classic (1990s-2000s)">,
   "desirabilityFactors": [<string array of what makes this car valuable or not, e.g. "Iconic muscle car", "Strong collector following", "Limited production">],
-  "investmentOutlook": <"Strong Buy" | "Buy" | "Hold" | "Sell" - investment recommendation>
+  "investmentOutlook": <"Strong Buy" | "Buy" | "Hold" | "Sell" - investment recommendation>,
+  "knownIssues": [
+    {
+      "issue": "<specific known problem for this exact make/model/year, e.g. IMS bearing failure on 996 Porsche, cab corner rust on Squarebody Chevy, timing chain tensioner on M62 BMW>",
+      "severity": <"Critical" | "Major" | "Moderate" | "Minor">,
+      "estimatedCost": <number - typical repair cost in USD>,
+      "question": "<yes/no question to ask the buyer, e.g. Has the IMS bearing been replaced?, Are the cab corners solid?>",
+      "context": "<1 sentence explaining why this matters for value>"
+    }
+  ],
+  "marketVelocity": {
+    "auctionSellThroughPct": <number 0-100 - estimated percentage of these cars that sell when brought to auction>,
+    "avgDaysOnMarket": <number - estimated average days a listing stays active before selling>,
+    "priceDirection12Month": <number - estimated percentage price change over last 12 months, positive or negative>,
+    "bubbleRisk": <"Low" | "Medium" | "High" - risk that current prices are inflated beyond sustainable levels>,
+    "bubbleRiskReason": <string - 1 sentence explanation>,
+    "demandLevel": <"Very High" | "High" | "Moderate" | "Low" | "Niche">,
+    "buyerPool": <string - describe the typical buyer, e.g. "Baby boomer nostalgia buyers", "Young enthusiast restorers", "Institutional collectors">
+  }
 }
 
 Condition Multiplier Guidelines:
@@ -2597,13 +2615,21 @@ Condition Multiplier Guidelines:
 - Grade 4 (Fair): 0.65-0.80x base (runs/drives, needs cosmetic/mechanical attention)
 - Grade 5 (Project): 0.30-0.50x base (needs major restoration, may not run)
 
+IMPORTANT for knownIssues: Think like a mechanic or enthusiast who has owned this exact car. What are the 2-5 specific, well-known problems that EVERY buyer of this make/model should check? These should be model-specific "tribal knowledge" issues, NOT generic car problems. For example:
+- Porsche 911 (996): IMS bearing failure ($3,000-5,000 if not done)
+- Squarebody Chevy truck: Cab corner rust, rocker panel rot
+- E30 BMW: Timing belt (interference engine), subframe cracks
+- Ford 289/302: Timing chain stretch, valve seal leaks
+- Pontiac GTO: Frame rot at body mount points
+- Datsun 240Z: Floorpan rust, strut tower rust-through
+
 Use your knowledge of REAL auction data. If you don't have good data on this specific model, lower your confidence score accordingly. Return ONLY valid JSON.`;
 
           const response = await openai.chat.completions.create({
             model: "gpt-4o-mini",
             messages: [{ role: "user", content: prompt }],
             temperature: 0.3,
-            max_tokens: 1500,
+            max_tokens: 2500,
           });
 
           const content = response.choices[0]?.message?.content || "";

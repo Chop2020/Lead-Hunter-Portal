@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings, TrendingUp, Minus, Award, Star, Shield, ScrollText, Crown, Fingerprint, AlertCircle, CheckCircle2, Info } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Gavel, Crosshair, Settings, TrendingUp, Minus, Award, Star, Shield, ScrollText, Crown, Fingerprint, AlertCircle, CheckCircle2, Info, Skull, Activity, Timer, TrendingDown, Zap, Target, CircleDot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Link } from "wouter";
@@ -119,6 +119,22 @@ interface ClassicValuationResponse {
     era: string;
     desirabilityFactors: string[];
     investmentOutlook: "Strong Buy" | "Buy" | "Hold" | "Sell";
+    knownIssues?: Array<{
+      issue: string;
+      severity: "Critical" | "Major" | "Moderate" | "Minor";
+      estimatedCost: number;
+      question: string;
+      context: string;
+    }>;
+    marketVelocity?: {
+      auctionSellThroughPct: number;
+      avgDaysOnMarket: number;
+      priceDirection12Month: number;
+      bubbleRisk: "Low" | "Medium" | "High";
+      bubbleRiskReason: string;
+      demandLevel: "Very High" | "High" | "Moderate" | "Low" | "Niche";
+      buyerPool: string;
+    };
   } | null;
   comparables: {
     listings: Array<{title: string; price: string; url: string; location: string}>;
@@ -1638,6 +1654,133 @@ export default function ClassicValuator() {
                             <span className="text-muted-foreground truncate flex-1">{result.notes}</span>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {classicValuation.valuation.knownIssues && classicValuation.valuation.knownIssues.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Skull className="w-4 h-4 text-red-500" />
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Known Issues & Value Killers</label>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Model-specific problems that experienced buyers always check. Ask these questions before making an offer.
+                      </p>
+                      <div className="space-y-2">
+                        {classicValuation.valuation.knownIssues.map((issue, i) => (
+                          <div key={i} data-testid={`classic-known-issue-${i}`} className={`rounded-lg border p-3 space-y-1.5 ${
+                            issue.severity === "Critical" ? "border-red-500/40 bg-red-500/5" :
+                            issue.severity === "Major" ? "border-amber-500/40 bg-amber-500/5" :
+                            issue.severity === "Moderate" ? "border-yellow-500/30 bg-yellow-500/5" :
+                            "border-muted"
+                          }`}>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <Badge variant="outline" className={`text-[10px] ${
+                                  issue.severity === "Critical" ? "border-red-500/50 text-red-500" :
+                                  issue.severity === "Major" ? "border-amber-500/50 text-amber-500" :
+                                  issue.severity === "Moderate" ? "border-yellow-500/50 text-yellow-500" :
+                                  "text-muted-foreground"
+                                }`}>
+                                  {issue.severity}
+                                </Badge>
+                                <span className="text-sm font-medium">{issue.issue}</span>
+                              </div>
+                              <span className="text-xs font-mono text-red-500 whitespace-nowrap">
+                                ~${issue.estimatedCost.toLocaleString()} to fix
+                              </span>
+                            </div>
+                            <div className="flex items-start gap-2 rounded-md bg-muted/50 px-2.5 py-2">
+                              <CircleDot className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                              <span className="text-xs font-medium">{issue.question}</span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">{issue.context}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground italic">
+                        Total potential risk if all issues are present: ${classicValuation.valuation.knownIssues.reduce((sum, i) => sum + i.estimatedCost, 0).toLocaleString()}
+                      </p>
+                    </div>
+                  )}
+
+                  {classicValuation.valuation.marketVelocity && (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Activity className="w-4 h-4 text-blue-500" />
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Market Velocity & Demand</label>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="rounded-md border px-3 py-2.5 space-y-1 text-center">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Sell-Through</div>
+                          <div className="text-lg font-semibold text-foreground" data-testid="classic-text-sell-through">
+                            {classicValuation.valuation.marketVelocity.auctionSellThroughPct}%
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">at auction</div>
+                        </div>
+                        <div className="rounded-md border px-3 py-2.5 space-y-1 text-center">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Avg Days Listed</div>
+                          <div className="text-lg font-semibold text-foreground" data-testid="classic-text-days-on-market">
+                            {classicValuation.valuation.marketVelocity.avgDaysOnMarket}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">to sell</div>
+                        </div>
+                        <div className="rounded-md border px-3 py-2.5 space-y-1 text-center">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">12-Month Trend</div>
+                          <div className={`text-lg font-semibold ${classicValuation.valuation.marketVelocity.priceDirection12Month >= 0 ? "text-emerald-500" : "text-red-500"}`} data-testid="classic-text-price-trend">
+                            {classicValuation.valuation.marketVelocity.priceDirection12Month >= 0 ? "+" : ""}{classicValuation.valuation.marketVelocity.priceDirection12Month}%
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">price change</div>
+                        </div>
+                        <div className="rounded-md border px-3 py-2.5 space-y-1 text-center">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Demand</div>
+                          <div className={`text-sm font-semibold ${
+                            classicValuation.valuation.marketVelocity.demandLevel === "Very High" || classicValuation.valuation.marketVelocity.demandLevel === "High"
+                              ? "text-emerald-500"
+                              : classicValuation.valuation.marketVelocity.demandLevel === "Moderate"
+                              ? "text-amber-500"
+                              : "text-muted-foreground"
+                          }`} data-testid="classic-text-demand-level">
+                            {classicValuation.valuation.marketVelocity.demandLevel}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">level</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-muted-foreground">Bubble Risk:</span>
+                          <Badge
+                            variant="secondary"
+                            className={
+                              classicValuation.valuation.marketVelocity.bubbleRisk === "Low"
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                : classicValuation.valuation.marketVelocity.bubbleRisk === "Medium"
+                                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                : "bg-red-500/10 text-red-600 dark:text-red-400"
+                            }
+                            data-testid="classic-badge-bubble-risk"
+                          >
+                            {classicValuation.valuation.marketVelocity.bubbleRisk === "Low" && <CheckCircle2 className="w-3 h-3 mr-1" />}
+                            {classicValuation.valuation.marketVelocity.bubbleRisk === "Medium" && <AlertTriangle className="w-3 h-3 mr-1" />}
+                            {classicValuation.valuation.marketVelocity.bubbleRisk === "High" && <AlertCircle className="w-3 h-3 mr-1" />}
+                            {classicValuation.valuation.marketVelocity.bubbleRisk}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      {classicValuation.valuation.marketVelocity.bubbleRiskReason && (
+                        <p className="text-xs text-muted-foreground">{classicValuation.valuation.marketVelocity.bubbleRiskReason}</p>
+                      )}
+
+                      <div className="flex items-start gap-2 text-xs rounded-md border bg-muted/30 px-3 py-2">
+                        <Target className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-medium">Buyer Profile: </span>
+                          <span className="text-muted-foreground">{classicValuation.valuation.marketVelocity.buyerPool}</span>
+                        </div>
                       </div>
                     </div>
                   )}
