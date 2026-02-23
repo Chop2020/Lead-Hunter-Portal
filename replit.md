@@ -37,7 +37,7 @@ A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. Th
 -   **PostgreSQL**: Primary database for all application data.
 -   **Apify Client**: Used for programmatic interaction with Apify scrapers (`apify/cheerio-scraper`, `apify/facebook-marketplace-scraper`, `trudax/reddit-scraper`, `igolaizola/offerup-scraper`, `ecomscrape/hemmings-cars-search-scraper`, `ecomscrape/classiccars-com-search-scraper`, `parseforge/copart-public-search-scraper`, `parseforge/bringatrailer-auctions-scraper`, `ivanvs/cars-and-bids-scraper`).
 -   **OpenAI GPT-4o-mini**: Integrated for server-side AI analysis of lead motivation and vehicle valuation.
--   **Twilio**: For sending SMS messages to leads.
+-   **Twilio**: For sending SMS messages to leads. User declined Replit connector — needs manual secrets: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER via Secrets panel.
 -   **NHTSA API**: Used for VIN decoding and vehicle information retrieval in the Appraisal Tool.
 -   **`ws` library**: For WebSocket communication.
 -   **Drizzle ORM + Drizzle Kit**: For database interaction and schema management.
