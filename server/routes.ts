@@ -1165,16 +1165,49 @@ Return ONLY valid JSON.`;
 
       if (!data) {
         log(`Decoding VIN: ${cleaned} via NHTSA API directly`, "vin");
-        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleaned}?format=json`;
-        const nhtsaResponse = await fetch(nhtsaUrl);
-        if (!nhtsaResponse.ok) {
-          throw new Error(`NHTSA API responded with status ${nhtsaResponse.status}`);
+        try {
+          const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleaned}?format=json`;
+          const nhtsaResponse = await fetch(nhtsaUrl, {
+            headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+          });
+          if (nhtsaResponse.ok) {
+            const nhtsaText = await nhtsaResponse.text();
+            if (nhtsaText.startsWith("{")) {
+              const nhtsaData = JSON.parse(nhtsaText);
+              if (nhtsaData.Results && Array.isArray(nhtsaData.Results) && nhtsaData.Results.length > 0) {
+                data = nhtsaData.Results[0];
+              }
+            }
+          }
+        } catch (nhtsaErr: any) {
+          log(`NHTSA API unavailable, falling back to AI decode: ${nhtsaErr.message}`, "vin");
         }
-        const nhtsaData = await nhtsaResponse.json();
-        if (nhtsaData.Results && Array.isArray(nhtsaData.Results) && nhtsaData.Results.length > 0) {
-          data = nhtsaData.Results[0];
-        } else {
-          throw new Error("No results returned from NHTSA API");
+      }
+
+      if (!data) {
+        log(`Falling back to AI VIN decode for: ${cleaned}`, "vin");
+        const openaiKey = process.env.OPENAI_API_KEY;
+        if (openaiKey) {
+          try {
+            const OpenAI = (await import("openai")).default;
+            const openai = new OpenAI({ apiKey: openaiKey });
+            const decodeRes = await openai.chat.completions.create({
+              model: "gpt-4o-mini",
+              messages: [{ role: "user", content: `Decode this VIN: ${cleaned}. Return JSON with keys: Make, Model, ModelYear, Trim, BodyClass, EngineModel, FuelTypePrimary, EngineCylinders, DisplacementL, TransmissionStyle, DriveType. Use empty string for unknown fields.` }],
+              temperature: 0.2,
+              max_tokens: 300,
+              response_format: { type: "json_object" },
+            });
+            const content = decodeRes.choices[0]?.message?.content;
+            if (content) {
+              data = JSON.parse(content);
+            }
+          } catch (aiErr: any) {
+            log(`AI VIN decode error: ${aiErr.message}`, "vin");
+          }
+        }
+        if (!data) {
+          throw new Error("Could not decode VIN via NHTSA or AI fallback");
         }
       }
 
@@ -3149,45 +3182,69 @@ Use your knowledge of REAL auction data. If you don't have good data on this spe
         return res.status(400).json({ message: "VIN must be 17 characters" });
       }
 
-      const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
-      const nhtsaRes = await fetch(nhtsaUrl);
-      const nhtsaData = await nhtsaRes.json() as any;
-      const result = nhtsaData?.Results?.[0];
-
-      if (!result || !result.Make) {
-        return res.status(404).json({ message: "Could not decode VIN" });
-      }
-
-      const year = parseInt(result.ModelYear) || 0;
-      const make = result.Make || "";
-      const model = result.Model || "";
-      const trim = result.Trim || "";
-      const bodyStyle = result.BodyClass || "";
-      const engineType = result.EngineModel || result.FuelTypePrimary || "";
-      const cylinders = result.EngineCylinders || "";
-      const displacement = result.DisplacementL ? `${result.DisplacementL}L` : "";
-      const transmission = result.TransmissionStyle || "";
-      const driveType = result.DriveType || "";
-
+      let year = 0;
+      let make = "";
+      let model = "";
+      let trim = "";
+      let bodyStyle = "";
+      let engineType = "";
+      let cylinders = "";
+      let displacement = "";
+      let transmission = "";
+      let driveType = "";
       let estimatedValueLow = 0;
       let estimatedValueHigh = 0;
       let wholesaleValue = 0;
       let retailValue = 0;
+      let summary = "";
+
+      try {
+        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
+        const nhtsaRes = await fetch(nhtsaUrl, {
+          headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+        });
+        if (nhtsaRes.ok) {
+          const nhtsaText = await nhtsaRes.text();
+          if (nhtsaText.startsWith("{")) {
+            const nhtsaData = JSON.parse(nhtsaText);
+            const result = nhtsaData?.Results?.[0];
+            if (result && result.Make) {
+              year = parseInt(result.ModelYear) || 0;
+              make = result.Make || "";
+              model = result.Model || "";
+              trim = result.Trim || "";
+              bodyStyle = result.BodyClass || "";
+              engineType = result.EngineModel || result.FuelTypePrimary || "";
+              cylinders = result.EngineCylinders || "";
+              displacement = result.DisplacementL ? `${result.DisplacementL}L` : "";
+              transmission = result.TransmissionStyle || "";
+              driveType = result.DriveType || "";
+            }
+          }
+        }
+      } catch (e: any) {
+        log(`NHTSA API error (falling back to AI): ${e.message}`, "vin");
+      }
 
       const openaiKey = process.env.OPENAI_API_KEY;
       if (openaiKey) {
         try {
           const OpenAI = (await import("openai")).default;
           const openai = new OpenAI({ apiKey: openaiKey });
-          const valPrompt = `You are a car valuation expert. Provide a quick market valuation for this vehicle:
-${year} ${make} ${model} ${trim}
+          const needsDecode = !make;
+          const decodeInstruction = needsDecode
+            ? `First decode this VIN: ${cleanVin}. Identify the year, make, model, trim, body style, engine type, cylinders, displacement, transmission, and drive type.`
+            : "";
+          const vehicleDesc = needsDecode ? `VIN: ${cleanVin}` : `${year} ${make} ${model} ${trim}`;
+          const valPrompt = `You are a car valuation expert. ${decodeInstruction}
+Provide a quick market valuation for this vehicle: ${vehicleDesc}
 Assume average condition, average mileage for the year.
-Return ONLY valid JSON: {"wholesaleValue": number, "retailValue": number, "privateParyValue": number, "summary": "one sentence summary"}`;
+Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "trim": "string", "bodyStyle": "string", "engineType": "string", "cylinders": "string", "displacement": "string", "transmission": "string", "driveType": "string", "wholesaleValue": number, "retailValue": number, "summary": "one sentence summary"}`;
           const valRes = await openai.chat.completions.create({
             model: "gpt-4o-mini",
             messages: [{ role: "user", content: valPrompt }],
             temperature: 0.3,
-            max_tokens: 300,
+            max_tokens: 500,
             response_format: { type: "json_object" },
           });
           const valContent = valRes.choices[0]?.message?.content;
@@ -3197,10 +3254,27 @@ Return ONLY valid JSON: {"wholesaleValue": number, "retailValue": number, "priva
             retailValue = valParsed.retailValue || 0;
             estimatedValueLow = wholesaleValue;
             estimatedValueHigh = retailValue;
+            summary = valParsed.summary || "";
+            if (needsDecode) {
+              year = valParsed.year || year;
+              make = valParsed.make || make;
+              model = valParsed.model || model;
+              trim = valParsed.trim || trim;
+              bodyStyle = valParsed.bodyStyle || bodyStyle;
+              engineType = valParsed.engineType || engineType;
+              cylinders = valParsed.cylinders || cylinders;
+              displacement = valParsed.displacement || displacement;
+              transmission = valParsed.transmission || transmission;
+              driveType = valParsed.driveType || driveType;
+            }
           }
         } catch (e: any) {
           log(`Quick scan AI valuation error: ${e.message}`, "vin");
         }
+      }
+
+      if (!make) {
+        return res.status(404).json({ message: "Could not decode VIN. Please check the VIN and try again." });
       }
 
       res.json({

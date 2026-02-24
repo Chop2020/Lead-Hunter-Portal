@@ -52,7 +52,6 @@ import {
   Trash2,
   CalendarDays,
   Check,
-  Car,
   ScanLine,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
