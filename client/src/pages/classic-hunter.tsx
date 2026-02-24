@@ -209,7 +209,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
             )}
             <h3 className="text-lg font-semibold" data-testid="text-detail-title">{detailLead.title}</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div><span className="text-xs text-muted-foreground">Price</span><p className="font-semibold">{formatPrice(detailLead.price)}</p></div>
+              <div><span className="text-xs text-muted-foreground">{detailLead.source === "hibid" ? "Current Bid" : "Price"}</span><p className="font-semibold">{formatPrice(detailLead.price)}</p></div>
               <div><span className="text-xs text-muted-foreground">Year</span><p className="font-medium">{detailLead.year || "N/A"}</p></div>
               <div><span className="text-xs text-muted-foreground">Make</span><p className="font-medium">{detailLead.make || "N/A"}</p></div>
               <div><span className="text-xs text-muted-foreground">Model</span><p className="font-medium">{detailLead.model || "N/A"}</p></div>
@@ -447,7 +447,14 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
                       <span className="text-sm font-medium truncate">{lead.title}</span>
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                      <span className="text-sm font-bold text-primary">{formatPrice(lead.price)}</span>
+                      <span className="text-sm font-bold text-primary">
+                        {lead.source === "hibid" && lead.price ? (
+                          <span className="flex items-center gap-1">
+                            <span className="text-[10px] font-normal text-amber-400 uppercase">Bid:</span>
+                            {formatPrice(lead.price)}
+                          </span>
+                        ) : formatPrice(lead.price)}
+                      </span>
                       {lead.era && <Badge variant="outline" className="text-[10px] px-1.5 py-0">{lead.era}</Badge>}
                       {lead.restorationStatus && (
                         <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{lead.restorationStatus}</Badge>

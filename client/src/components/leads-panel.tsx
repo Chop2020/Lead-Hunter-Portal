@@ -902,7 +902,12 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <span data-testid={`text-price-${lead.id}`} className="text-base font-bold text-primary">
-              {formatPrice(lead.price)}
+              {lead.source === "hibid" && lead.price ? (
+                <span className="flex items-center gap-1">
+                  <span className="text-[10px] font-normal text-amber-400 uppercase">Bid:</span>
+                  {formatPrice(lead.price)}
+                </span>
+              ) : formatPrice(lead.price)}
             </span>
             {(lead.make || lead.model) && (
               <span className="text-xs text-muted-foreground">
