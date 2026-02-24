@@ -2684,6 +2684,9 @@ Respond ONLY with valid JSON (no markdown):
   // =============================================
   // Classic Car Market Valuator
   // =============================================
+  const classicValuationCache = new Map<string, { response: any; timestamp: number }>();
+  const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
   app.post("/api/classic-valuator", async (req, res) => {
     try {
       const validAreas = ["newyork", "losangeles", "chicago", "houston", "phoenix", "philadelphia", "dallas", "atlanta", "miami", "detroit", "seattle", "denver", "nashville", "portland", "lasvegas", "austin", "charlotte", "sandiego", "sfbay", "tampa", "sanantonio", "boston", "orlando", "minneapolis", "raleigh", "stlouis", "sacramento", "kansascity", "indianapolis", "cleveland"];
@@ -2708,13 +2711,19 @@ Respond ONLY with valid JSON (no markdown):
       const conditionLabel = conditionLabels[parsed.conditionGrade] || "Unknown";
       const vehicleStr = `${parsed.year} ${parsed.make} ${parsed.model}${parsed.trim ? " " + parsed.trim : ""}`;
 
+      const cacheKey = `${parsed.year}-${parsed.make.toLowerCase()}-${parsed.model.toLowerCase()}-${(parsed.trim || "").toLowerCase()}-${parsed.conditionGrade}-${parsed.mileage || 0}-${parsed.area}`;
+
       log(`Classic Valuator: Appraising ${vehicleStr}, Condition ${parsed.conditionGrade} (${conditionLabel})`, "vin");
 
-      // Run OpenAI valuation and Craigslist comps in parallel
+      const cached = classicValuationCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+        log(`Classic Valuator: Full cache hit for ${vehicleStr}`, "vin");
+        return res.json(cached.response);
+      }
+
       const openaiKey = process.env.OPENAI_API_KEY;
       const apifyToken = process.env.APIFY_API_TOKEN;
 
-      // 1. OpenAI auction-based valuation
       let valuation: any = null;
       if (openaiKey) {
         try {
@@ -2770,20 +2779,28 @@ Ensure the final baseAuctionAverage is the WEIGHTED average, not a simple averag
 Appraise this vehicle: ${vehicleStr}
 Condition Grade: ${parsed.conditionGrade} (${conditionLabel})${parsed.mileage ? `\nMileage: ${parsed.mileage.toLocaleString()} miles` : ""}
 ${sourceWeightInstructions}
+
+CRITICAL VALUATION METHODOLOGY — follow these steps precisely:
+1. RECALL specific, real auction results for this exact make/model (or closest variant) from Bring a Trailer, Mecum, Barrett-Jackson, Cars & Bids, RM Sotheby's, and other major auction houses. For each result, you MUST provide the auction house name, the approximate sale date (month and year), the hammer price in USD, and a brief note about the car's condition or significance. Do NOT fabricate results — only cite sales you have data on.
+2. APPLY the source weights above to compute a weighted average of these results. Show your work by including the weight applied to each notable result.
+3. APPLY the condition multiplier to the weighted average to get the adjusted value.
+4. DERIVE rangeLow and rangeHigh from the spread of actual comparable sales, not by arbitrary percentage offsets.
+5. SET your confidence score based on: (a) how many real comparable sales you found, (b) how recent they are, (c) how closely they match this exact configuration. If you have fewer than 3 strong comparables, confidence should be below 60.
+
 Provide a JSON response with these fields:
 {
   "baseAuctionAverage": <number - WEIGHTED average of recent auction results in USD for this model in Good/driver condition, applying the source weights above>,
   "adjustedValue": <number - value adjusted for the specified condition grade>,
-  "rangeLow": <number - low end of the value range for this condition>,
-  "rangeHigh": <number - high end of the value range for this condition>,
-  "confidence": <number 1-100 - how confident you are in this estimate>,
+  "rangeLow": <number - low end of the value range for this condition, derived from lowest comparable sale adjusted for condition>,
+  "rangeHigh": <number - high end of the value range for this condition, derived from highest comparable sale adjusted for condition>,
+  "confidence": <number 1-100 - how confident you are based on number and quality of comparables>,
   "marketHeat": <"Rising" | "Stable" | "Cooling" - based on whether recent sales trend higher, flat, or lower than historical average>,
-  "marketHeatReason": <string - brief explanation of the market trend>,
+  "marketHeatReason": <string - brief explanation of the market trend citing specific price movements>,
   "conditionMultiplier": <number - the multiplier applied (e.g. 1.4 for Concours, 1.0 for Good, 0.4 for Project)>,
   "notableAuctionResults": [
-    {"venue": "<auction house>", "price": <number>, "date": "<approximate date>", "notes": "<brief note about the sale>"}
+    {"venue": "<auction house name>", "price": <number - hammer price in USD>, "date": "<month and year of sale, e.g. March 2024>", "notes": "<condition, mileage, or notable features of that specific car>", "weight": <number - source weight applied>}
   ],
-  "appraisalNarrative": <string - 2-3 sentence professional appraisal narrative explaining the value, desirability factors, and market position>,
+  "appraisalNarrative": <string - 2-3 sentence professional appraisal narrative explaining the value, referencing specific comparable sales, and noting desirability factors>,
   "era": <string - e.g. "Pre-War", "1950s", "Muscle Era (1960s-70s)", "1980s", "Modern Classic (1990s-2000s)">,
   "desirabilityFactors": [<string array of what makes this car valuable or not, e.g. "Iconic muscle car", "Strong collector following", "Limited production">],
   "investmentOutlook": <"Strong Buy" | "Buy" | "Hold" | "Sell" - investment recommendation>,
@@ -2822,13 +2839,19 @@ IMPORTANT for knownIssues: Think like a mechanic or enthusiast who has owned thi
 - Pontiac GTO: Frame rot at body mount points
 - Datsun 240Z: Floorpan rust, strut tower rust-through
 
-Use your knowledge of REAL auction data. If you don't have good data on this specific model, lower your confidence score accordingly. Return ONLY valid JSON.`;
+ACCURACY REQUIREMENTS:
+- Only cite auction results you have actual knowledge of. Do not invent prices or dates.
+- If you have limited data on this specific model, say so in the narrative and lower confidence.
+- The baseAuctionAverage MUST be mathematically derivable from the notableAuctionResults you provide.
+- Be consistent: if you run this appraisal again for the same vehicle, your cited results and values should be the same because they're based on real data points.
+
+Return ONLY valid JSON.`;
 
           const response = await openai.chat.completions.create({
             model: "gpt-4o-mini",
-            messages: [{ role: "user", content: prompt }],
-            temperature: 0.3,
-            max_tokens: 2500,
+            messages: [{ role: "system", content: "You are a precise, data-driven classic car appraiser. Always cite specific, real auction results. Be deterministic — the same vehicle query should produce the same valuation." }, { role: "user", content: prompt }],
+            temperature: 0.05,
+            max_tokens: 3000,
           });
 
           const content = response.choices[0]?.message?.content || "";
@@ -2920,7 +2943,7 @@ Use your knowledge of REAL auction data. If you don't have good data on this spe
       const lowestComp = compPrices.length > 0 ? Math.min(...compPrices) : null;
       const highestComp = compPrices.length > 0 ? Math.max(...compPrices) : null;
 
-      res.json({
+      const fullResponse = {
         success: true,
         vehicle: vehicleStr,
         year: parsed.year,
@@ -2938,7 +2961,14 @@ Use your knowledge of REAL auction data. If you don't have good data on this spe
           highestPrice: highestComp,
           area: parsed.area,
         },
-      });
+      };
+
+      if (valuation) {
+        classicValuationCache.set(cacheKey, { response: fullResponse, timestamp: Date.now() });
+        log(`Classic Valuator: Cached full response for ${vehicleStr}`, "vin");
+      }
+
+      res.json(fullResponse);
     } catch (error: any) {
       log(`Classic Valuator error: ${error.message}`, "vin");
       res.status(500).json({ message: `Valuation failed: ${error.message}` });
