@@ -773,6 +773,8 @@ export default function ClassicHunter() {
                           <SelectItem value="50">50 miles</SelectItem>
                           <SelectItem value="100">100 miles</SelectItem>
                           <SelectItem value="200">200 miles</SelectItem>
+                          <SelectItem value="250">250 miles</SelectItem>
+                          <SelectItem value="500">500 miles</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>

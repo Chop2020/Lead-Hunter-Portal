@@ -353,6 +353,9 @@ export default function LeadHunter() {
                           <SelectItem value="10" data-testid="select-radius-10">10 miles</SelectItem>
                           <SelectItem value="25" data-testid="select-radius-25">25 miles</SelectItem>
                           <SelectItem value="50" data-testid="select-radius-50">50 miles</SelectItem>
+                          <SelectItem value="100" data-testid="select-radius-100">100 miles</SelectItem>
+                          <SelectItem value="250" data-testid="select-radius-250">250 miles</SelectItem>
+                          <SelectItem value="500" data-testid="select-radius-500">500 miles</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
