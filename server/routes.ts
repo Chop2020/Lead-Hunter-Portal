@@ -817,16 +817,31 @@ async function runDirectApifyScrape(
         const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
         const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
 
-        const hibidLeads = hibidItems.map((item: any) => ({
-          title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
-          price: item.currentBid || item.highBid || item.price || item.startingBid || null,
-          url: item.url || item.lotUrl || item.link || null,
-          listing_url: item.url || item.lotUrl || item.link || null,
-          image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
-          location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
-          source: "hibid",
-          dealerName: item.companyName || item.auctioneerName || (item.auctionInfo && item.auctionInfo.Auctioneer) || null,
-        }));
+        const cityName_lc = cityName.toLowerCase();
+        const stateName_lc = stateSlug.replace(/-/g, " ");
+
+        const hibidLeads = hibidItems
+          .filter((item: any) => {
+            const bid = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
+            if (!bid || bid <= 0) return false;
+            const bidCount = parseInt(String(item.bidCount || item.numberOfBids || 0));
+            if (bidCount <= 0 && !item.currentBid && !item.highBid) return false;
+            const loc = (item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || "").toLowerCase();
+            if (loc && stateName_lc && !loc.includes(stateName_lc) && !loc.includes(cityName_lc)) {
+              return false;
+            }
+            return true;
+          })
+          .map((item: any) => ({
+            title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
+            price: item.currentBid || item.highBid || item.price || item.startingBid || null,
+            url: item.url || item.lotUrl || item.link || null,
+            listing_url: item.url || item.lotUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+            location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
+            source: "hibid",
+            dealerName: item.companyName || item.auctioneerName || (item.auctionInfo && item.auctionInfo.Auctioneer) || null,
+          }));
 
         allLeads.push(...hibidLeads);
 
@@ -2622,20 +2637,35 @@ Respond ONLY with valid JSON (no markdown):
           const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
           const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
 
-          const hibidLeads = hibidItems.map((item: any) => ({
-            title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
-            price: item.currentBid || item.highBid || item.price || item.startingBid || null,
-            url: item.url || item.lotUrl || item.link || null,
-            listing_url: item.url || item.lotUrl || item.link || null,
-            image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
-            location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
-            source: "hibid",
-            year: item.year || null,
-            make: item.make || null,
-            model: item.model || null,
-            vin: item.vin || null,
-            mileage: item.mileage || item.odometer || null,
-          }));
+          const classicCityName = area.replace(/,.*$/, "").trim().toLowerCase();
+          const classicStateName = stateSlug.replace(/-/g, " ");
+
+          const hibidLeads = hibidItems
+            .filter((item: any) => {
+              const bid = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
+              if (!bid || bid <= 0) return false;
+              const bidCount = parseInt(String(item.bidCount || item.numberOfBids || 0));
+              if (bidCount <= 0 && !item.currentBid && !item.highBid) return false;
+              const loc = (item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || "").toLowerCase();
+              if (loc && classicStateName && !loc.includes(classicStateName) && !loc.includes(classicCityName)) {
+                return false;
+              }
+              return true;
+            })
+            .map((item: any) => ({
+              title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
+              price: item.currentBid || item.highBid || item.price || item.startingBid || null,
+              url: item.url || item.lotUrl || item.link || null,
+              listing_url: item.url || item.lotUrl || item.link || null,
+              image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+              location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
+              source: "hibid",
+              year: item.year || null,
+              make: item.make || null,
+              model: item.model || null,
+              vin: item.vin || null,
+              mileage: item.mileage || item.odometer || null,
+            }));
 
           allLeads.push(...hibidLeads);
 
@@ -3176,7 +3206,7 @@ Return ONLY valid JSON.`;
 
   app.post("/api/leads/:id/notes", async (req: Request, res: Response) => {
     try {
-      const leadId = parseInt(req.params.id);
+      const leadId = parseInt(req.params.id as string);
       const { note, followUpDate, leadType } = req.body;
       if (!note || !note.trim()) {
         return res.status(400).json({ message: "Note text is required" });
@@ -3196,7 +3226,7 @@ Return ONLY valid JSON.`;
 
   app.get("/api/leads/:id/notes", async (req: Request, res: Response) => {
     try {
-      const leadId = parseInt(req.params.id);
+      const leadId = parseInt(req.params.id as string);
       const leadType = (req.query.leadType as string) || "regular";
       const notes = await storage.getNotesByLeadId(leadId, leadType);
       res.json(notes);
@@ -3207,7 +3237,7 @@ Return ONLY valid JSON.`;
 
   app.patch("/api/notes/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(req.params.id as string);
       const updated = await storage.updateLeadNote(id, req.body);
       if (!updated) return res.status(404).json({ message: "Note not found" });
       res.json(updated);
@@ -3218,7 +3248,7 @@ Return ONLY valid JSON.`;
 
   app.delete("/api/notes/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(req.params.id as string);
       await storage.deleteLeadNote(id);
       res.json({ success: true });
     } catch (error: any) {
@@ -3269,7 +3299,7 @@ Return ONLY valid JSON.`;
 
   app.delete("/api/saved-searches/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(req.params.id as string);
       await storage.deleteSavedSearch(id);
       res.json({ success: true });
     } catch (error: any) {
@@ -3293,7 +3323,7 @@ Return ONLY valid JSON.`;
 
   app.patch("/api/leads/:id/pipeline", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(req.params.id as string);
       const { pipelineStatus, leadType } = req.body;
       const validStatuses = ["New", "Contacted", "Negotiating", "Purchased", "Passed"];
       if (!validStatuses.includes(pipelineStatus)) {
@@ -3406,7 +3436,7 @@ Return ONLY valid JSON.`;
 
   app.get("/api/sms/history/:leadId", async (req: Request, res: Response) => {
     try {
-      const leadId = parseInt(req.params.leadId);
+      const leadId = parseInt(req.params.leadId as string);
       const leadType = (req.query.leadType as string) || "regular";
       const messages = await storage.getSmsMessagesByLeadId(leadId, leadType);
       res.json(messages);

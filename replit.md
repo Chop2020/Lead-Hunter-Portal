@@ -1,6 +1,6 @@
 # Overview
 
-This project is a **Lead Hunter** application designed for car dealerships. It scrapes car-by-owner listings from various online marketplaces (Craigslist, Facebook Marketplace, Reddit, OfferUp, Hemmings, ClassicCars.com, Copart, Bring a Trailer, Cars & Bids) based on user-defined criteria. The application provides real-time scrape progress, classifies "HOT" leads using keyword analysis and price thresholds, and stores all data in a PostgreSQL database. Key features include exporting leads to Google Sheets, sending leads to an integrated Appraisal Tool for instant deal analysis, and a Classic Valuation Tool for vintage vehicles. The system aims to streamline the lead acquisition and valuation process for car dealerships, offering tools for lead management, communication, and profit calculation.
+This project is a **Lead Hunter** application designed for car dealerships. It scrapes car-by-owner listings from various online marketplaces (Craigslist, Facebook Marketplace, Reddit, OfferUp, Hemmings, ClassicCars.com, Copart, Bring a Trailer, Cars & Bids, HiBid) based on user-defined criteria. The application provides real-time scrape progress, classifies "HOT" leads using keyword analysis and price thresholds, and stores all data in a PostgreSQL database. Key features include exporting leads to Google Sheets, sending leads to an integrated Appraisal Tool for instant deal analysis, and a Classic Valuation Tool for vintage vehicles. The system aims to streamline the lead acquisition and valuation process for car dealerships, offering tools for lead management, communication, and profit calculation.
 
 # User Preferences
 
@@ -18,17 +18,19 @@ The backend uses Express 5 on Node.js with TypeScript. It integrates a WebSocket
 
 ## Data Layer
 
-A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. The schema is defined in `shared/schema.ts` and includes tables for `users`, `scrapes`, `leads`, `ai_activity_log`, `audit_logs`, `sms_messages`, `lead_notes`, and `saved_searches`.
+A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. The schema is defined in `shared/schema.ts` and includes tables for `users`, `scrapes`, `leads`, `classic_scrapes`, `classic_leads`, `ai_activity_log`, `audit_logs`, `sms_messages`, `lead_notes`, `saved_searches`, `auction_comps`, and `settings`.
 
 ## Features and Modules
 
--   **Appraisal Tool**: A comprehensive tool for vehicle valuation. It decodes VINs via NHTSA API, performs make/model/year lookups, provides AI-estimated market value ranges, and searches for local comparables. It includes detailed vehicle history deductions, condition adjustments, and a profit calculator.
+-   **Appraisal Tool**: A comprehensive tool for vehicle valuation. It decodes VINs via NHTSA API, performs make/model/year lookups, provides AI-estimated market value ranges, and searches for local comparables. Includes detailed vehicle history deductions, condition adjustments, profit calculator, and auction comparables section showing sold HiBid auction data.
 -   **Classic Valuation Tool**: An auction-based valuation tool for classic/vintage vehicles, with AI-powered classic VIN decoding (supports pre-1981 short VINs, 5-13 characters), provenance & paperwork multiplier (Matching Numbers, Paper Trail, Survivor Status bonuses), "tribal knowledge" known issues/value killers with severity ratings and buyer questions, market velocity & demand analytics (sell-through rate, days on market, 12-month trend, bubble risk, buyer profile), and detailed condition adjustments.
 -   **Direct Apify Scraping**: The application directly utilizes Apify actors for scraping various online marketplaces without external workflow tools like n8n.
--   **SMS Messaging**: Integration with Twilio for sending individual and bulk SMS messages to leads, including template support and message history tracking.
--   **Lead Notes & Follow-up Tracking**: Functionality to add notes to leads, set follow-up dates, and track completion.
--   **Saved Search Profiles**: Users can save search configurations for quick re-use.
--   **Lead Pipeline / Status Board**: A Kanban-style board to manage lead status through different stages (New, Contacted, Negotiating, Purchased, Passed).
+-   **HiBid Integration**: Dual-purpose HiBid scraping — active listings with bids feed both Lead Hunter and Classic Hunter as leads, completed/sold listings are stored in `auction_comps` table for valuation comparables. Zero-bid listings are excluded, and location proximity filtering ensures results match the search area.
+-   **SMS Messaging**: Integration with Twilio for sending individual and bulk SMS messages to leads, including template support and message history tracking. SMS settings page for configuring default message template.
+-   **Lead Notes & Follow-up Tracking**: Functionality to add notes to leads (both regular and classic), set follow-up dates, and track completion.
+-   **Saved Search Profiles**: Users can save search configurations for quick re-use on both Lead Hunter and Classic Hunter.
+-   **Lead Pipeline / Status Board**: A Kanban-style board (`/pipeline`) to manage lead status through different stages (New, Contacted, Negotiating, Purchased, Passed). Supports both regular and classic leads.
+-   **Profit Calculator**: Built into the Appraisal Tool, calculates total investment, projected sale price, estimated profit, and profit margin with color-coded display.
 -   **Deal Score v2**: Composite lead scoring (0-100) combining seller motivation (40%), price-vs-market-value (35%), and listing age (25%) with bonus/penalty signals. Computed server-side after AI analysis, stored in `deal_score` and `deal_score_breakdown` columns. Displayed as a visual bar with component breakdown on lead cards and detail views.
 -   **Quick Scan Mode**: Mobile-optimized page (`/quick-scan`) for rapid VIN scanning at auctions or lots. Opens camera, scans VIN barcode, instantly decodes via NHTSA + AI valuation — no extra taps. Shows wholesale/retail estimates with option to go to full appraisal.
 -   **Duplicate Detection**: Flags duplicate listings across scrapes.
@@ -37,7 +39,7 @@ A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. Th
 # External Dependencies
 
 -   **PostgreSQL**: Primary database for all application data.
--   **Apify Client**: Used for programmatic interaction with Apify scrapers (`apify/cheerio-scraper`, `apify/facebook-marketplace-scraper`, `trudax/reddit-scraper`, `igolaizola/offerup-scraper`, `ecomscrape/hemmings-cars-search-scraper`, `ecomscrape/classiccars-com-search-scraper`, `parseforge/copart-public-search-scraper`, `parseforge/bringatrailer-auctions-scraper`, `ivanvs/cars-and-bids-scraper`).
+-   **Apify Client**: Used for programmatic interaction with Apify scrapers (`apify/cheerio-scraper`, `apify/facebook-marketplace-scraper`, `trudax/reddit-scraper`, `igolaizola/offerup-scraper`, `ecomscrape/hemmings-cars-search-scraper`, `ecomscrape/classiccars-com-search-scraper`, `parseforge/copart-public-search-scraper`, `parseforge/bringatrailer-auctions-scraper`, `ivanvs/cars-and-bids-scraper`, `lexis-solutions/hibid-com-scraper`).
 -   **OpenAI GPT-4o-mini**: Integrated for server-side AI analysis of lead motivation and vehicle valuation.
 -   **Twilio**: For sending SMS messages to leads. User declined Replit connector — needs manual secrets: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER via Secrets panel.
 -   **NHTSA API**: Used for VIN decoding and vehicle information retrieval in the Appraisal Tool.

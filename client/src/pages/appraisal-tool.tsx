@@ -288,6 +288,86 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   );
 }
 
+function AuctionCompsSection({ make, model, year }: { make: string; model: string; year?: number | string }) {
+  const yearNum = year ? parseInt(String(year)) : undefined;
+  const yearMin = yearNum ? yearNum - 3 : undefined;
+  const yearMax = yearNum ? yearNum + 3 : undefined;
+  const queryParams = new URLSearchParams({ make, model });
+  if (yearMin) queryParams.set("yearMin", String(yearMin));
+  if (yearMax) queryParams.set("yearMax", String(yearMax));
+
+  const { data: comps = [], isLoading } = useQuery<any[]>({
+    queryKey: ["/api/auction-comps", make, model, yearMin, yearMax],
+    queryFn: async () => {
+      const res = await fetch(`/api/auction-comps?${queryParams.toString()}`);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!make && !!model,
+  });
+
+  if (isLoading) {
+    return (
+      <Card className="p-4">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Loading auction comparables...</span>
+        </div>
+      </Card>
+    );
+  }
+
+  if (comps.length === 0) return null;
+
+  const avgPrice = Math.round(comps.reduce((sum: number, c: any) => sum + (c.soldPrice || 0), 0) / comps.length);
+
+  return (
+    <Card className="overflow-visible" data-testid="section-auction-comps">
+      <div className="p-4 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2 pb-1 border-b">
+          <Gavel className="w-4 h-4 text-amber-500" />
+          <h3 className="text-sm font-semibold">Auction Comparables</h3>
+          <span className="text-xs text-muted-foreground ml-auto">{comps.length} sold results</span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div>
+            <p className="text-xs text-muted-foreground">Avg Sold Price</p>
+            <p className="text-lg font-bold text-green-400" data-testid="text-avg-auction-price">${avgPrice.toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Low</p>
+            <p className="text-sm font-semibold">${Math.min(...comps.map((c: any) => c.soldPrice || 0)).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">High</p>
+            <p className="text-sm font-semibold">${Math.max(...comps.map((c: any) => c.soldPrice || 0)).toLocaleString()}</p>
+          </div>
+        </div>
+
+        <div className="space-y-2 max-h-60 overflow-y-auto">
+          {comps.slice(0, 10).map((comp: any, i: number) => (
+            <div key={comp.id || i} className="flex items-center justify-between p-2 rounded bg-muted/30 text-sm" data-testid={`card-auction-comp-${i}`}>
+              <div className="flex-1 min-w-0">
+                <p className="font-medium truncate">{comp.title}</p>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  {comp.auctionHouse && <span>{comp.auctionHouse}</span>}
+                  {comp.auctionDate && <span>{comp.auctionDate}</span>}
+                  {comp.location && <span>{comp.location}</span>}
+                </div>
+              </div>
+              <div className="text-right ml-2">
+                <p className="font-bold text-green-400">${(comp.soldPrice || 0).toLocaleString()}</p>
+                {comp.bidCount && <p className="text-xs text-muted-foreground">{comp.bidCount} bids</p>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function AppraisalTool() {
   const { toast } = useToast();
   const [searchTab, setSearchTab] = useState("vin");
@@ -1148,7 +1228,7 @@ export default function AppraisalTool() {
         </Card>
 
         {hasValuation && decoded?.make && decoded?.model && (
-          <AuctionCompsSection make={decoded.make} model={decoded.model} year={decoded.year} />
+          <AuctionCompsSection make={decoded.make} model={decoded.model} year={decoded.year || undefined} />
         )}
 
         {hasValuation && (
