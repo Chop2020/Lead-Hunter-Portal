@@ -454,7 +454,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
                       )}
                       {lead.source && (
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                          {lead.source === "craigslist" ? "CL" : lead.source === "facebook" ? "FB" : lead.source === "hemmings" ? "Hemmings" : lead.source === "classiccars" ? "CC.com" : lead.source === "copart" ? "Copart" : lead.source === "bat" ? "BaT" : lead.source === "carsandbids" ? "C&B" : lead.source}
+                          {lead.source === "craigslist" ? "CL" : lead.source === "facebook" ? "FB" : lead.source === "hemmings" ? "Hemmings" : lead.source === "classiccars" ? "CC.com" : lead.source === "copart" ? "Copart" : lead.source === "bat" ? "BaT" : lead.source === "carsandbids" ? "C&B" : lead.source === "hibid" ? "HiBid" : lead.source}
                         </Badge>
                       )}
                     </div>
@@ -485,7 +485,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
 export default function ClassicHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("50");
-  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; hemmings: boolean; classiccars: boolean; copart: boolean; bat: boolean; carsandbids: boolean }>({ craigslist: true, facebook: false, hemmings: false, classiccars: false, copart: false, bat: false, carsandbids: false });
+  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; hemmings: boolean; classiccars: boolean; copart: boolean; bat: boolean; carsandbids: boolean; hibid: boolean }>({ craigslist: true, facebook: false, hemmings: false, classiccars: false, copart: false, bat: false, carsandbids: false, hibid: false });
   const [searchKeywords, setSearchKeywords] = useState("");
   const [era, setEra] = useState("all");
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -514,6 +514,7 @@ export default function ClassicHunter() {
         ...(sources.copart ? ["copart"] : []),
         ...(sources.bat ? ["bat"] : []),
         ...(sources.carsandbids ? ["carsandbids"] : []),
+        ...(sources.hibid ? ["hibid"] : []),
       ].join(",");
       await apiRequest("POST", "/api/saved-searches", {
         name,
@@ -554,6 +555,7 @@ export default function ClassicHunter() {
       copart: srcs.includes("copart"),
       bat: srcs.includes("bat"),
       carsandbids: srcs.includes("carsandbids"),
+      hibid: srcs.includes("hibid"),
     });
     if (search.searchKeywords) setSearchKeywords(search.searchKeywords);
     if (search.era) setEra(search.era);
@@ -617,6 +619,7 @@ export default function ClassicHunter() {
         ...(sources.copart ? ["copart"] : []),
         ...(sources.bat ? ["bat"] : []),
         ...(sources.carsandbids ? ["carsandbids"] : []),
+        ...(sources.hibid ? ["hibid"] : []),
       ];
       const res = await apiRequest("POST", "/api/classic/scrapes/launch", {
         targetArea,
@@ -660,7 +663,7 @@ export default function ClassicHunter() {
   });
 
   const handleLaunch = () => {
-    const anySourceSelected = sources.craigslist || sources.facebook || sources.hemmings || sources.classiccars || sources.copart || sources.bat || sources.carsandbids;
+    const anySourceSelected = sources.craigslist || sources.facebook || sources.hemmings || sources.classiccars || sources.copart || sources.bat || sources.carsandbids || sources.hibid;
     if (!anySourceSelected) {
       toast({ title: "Source Required", description: "Select at least one source to search.", variant: "destructive" });
       return;
@@ -672,7 +675,7 @@ export default function ClassicHunter() {
     setLogs([]);
     setSelectedScrapeId(null);
     setIsHunting(true);
-    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook", sources.hemmings && "Hemmings", sources.classiccars && "ClassicCars.com", sources.copart && "Copart", sources.bat && "Bring a Trailer", sources.carsandbids && "Cars & Bids"].filter(Boolean).join(" + ");
+    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook", sources.hemmings && "Hemmings", sources.classiccars && "ClassicCars.com", sources.copart && "Copart", sources.bat && "Bring a Trailer", sources.carsandbids && "Cars & Bids", sources.hibid && "HiBid"].filter(Boolean).join(" + ");
     addLog(`Initializing classic car search for ${targetArea}...`, "searching");
     addLog(`Sources: ${sourceNames} | Radius: ${searchRadius} mi | Era: ${era === "all" ? "All Eras" : era}`, "info");
     if (searchKeywords) addLog(`Keywords: ${searchKeywords}`, "info");
@@ -834,6 +837,10 @@ export default function ClassicHunter() {
                     <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-copart">
                       <Checkbox checked={sources.copart} onCheckedChange={(checked) => setSources(s => ({ ...s, copart: !!checked }))} disabled={isHunting} />
                       <span className="text-sm">Copart</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hibid">
+                      <Checkbox checked={sources.hibid} onCheckedChange={(checked) => setSources(s => ({ ...s, hibid: !!checked }))} disabled={isHunting} />
+                      <span className="text-sm">HiBid</span>
                     </label>
                   </div>
                 </div>

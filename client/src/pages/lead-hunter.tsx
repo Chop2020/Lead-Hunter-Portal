@@ -27,7 +27,7 @@ import type { Scrape, SavedSearch } from "@shared/schema";
 export default function LeadHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("25");
-  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; reddit: boolean; offerup: boolean }>({ craigslist: true, facebook: false, reddit: false, offerup: false });
+  const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; reddit: boolean; offerup: boolean; hibid: boolean }>({ craigslist: true, facebook: false, reddit: false, offerup: false, hibid: false });
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
   const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
@@ -56,6 +56,7 @@ export default function LeadHunter() {
         ...(sources.facebook ? ["facebook"] : []),
         ...(sources.reddit ? ["reddit"] : []),
         ...(sources.offerup ? ["offerup"] : []),
+        ...(sources.hibid ? ["hibid"] : []),
       ].join(",");
       await apiRequest("POST", "/api/saved-searches", {
         name,
@@ -91,6 +92,7 @@ export default function LeadHunter() {
       facebook: srcs.includes("facebook"),
       reddit: srcs.includes("reddit"),
       offerup: srcs.includes("offerup"),
+      hibid: srcs.includes("hibid"),
     });
     toast({ title: "Search Loaded", description: `Loaded "${search.name}"` });
   };
@@ -168,6 +170,7 @@ export default function LeadHunter() {
         ...(sources.facebook ? ["facebook"] : []),
         ...(sources.reddit ? ["reddit"] : []),
         ...(sources.offerup ? ["offerup"] : []),
+        ...(sources.hibid ? ["hibid"] : []),
       ];
       const res = await apiRequest("POST", "/api/scrapes/launch", {
         targetArea,
@@ -192,7 +195,7 @@ export default function LeadHunter() {
   });
 
   const handleLaunch = () => {
-    if (!sources.craigslist && !sources.facebook && !sources.reddit && !sources.offerup) {
+    if (!sources.craigslist && !sources.facebook && !sources.reddit && !sources.offerup && !sources.hibid) {
       toast({
         title: "Source Required",
         description: "Select at least one marketplace source to search.",
@@ -211,7 +214,7 @@ export default function LeadHunter() {
     setLogs([]);
     setSelectedScrapeId(null);
     setIsHunting(true);
-    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook Marketplace", sources.reddit && "Reddit", sources.offerup && "OfferUp"].filter(Boolean).join(" + ");
+    const sourceNames = [sources.craigslist && "Craigslist", sources.facebook && "Facebook Marketplace", sources.reddit && "Reddit", sources.offerup && "OfferUp", sources.hibid && "HiBid"].filter(Boolean).join(" + ");
     addLog(`Initializing scraper for ${targetArea}...`, "searching");
     addLog(`Sources: ${sourceNames} | Radius: ${searchRadius} miles`, "info");
     launchMutation.mutate();
@@ -393,6 +396,14 @@ export default function LeadHunter() {
                       />
                       <span className="text-sm">OfferUp</span>
                     </label>
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-hibid">
+                      <Checkbox
+                        checked={sources.hibid}
+                        onCheckedChange={(checked) => setSources(s => ({ ...s, hibid: !!checked }))}
+                        disabled={isHunting}
+                      />
+                      <span className="text-sm">HiBid Auctions</span>
+                    </label>
                   </div>
                 </div>
 
@@ -479,7 +490,7 @@ export default function LeadHunter() {
                     }}
                   />
                   <div className="text-xs text-muted-foreground">
-                    Saves: {targetArea || "—"}, {searchRadius}mi, {[sources.craigslist && "CL", sources.facebook && "FB", sources.reddit && "Reddit", sources.offerup && "OfferUp"].filter(Boolean).join(", ") || "No sources"}
+                    Saves: {targetArea || "—"}, {searchRadius}mi, {[sources.craigslist && "CL", sources.facebook && "FB", sources.reddit && "Reddit", sources.offerup && "OfferUp", sources.hibid && "HiBid"].filter(Boolean).join(", ") || "No sources"}
                   </div>
                   <Button
                     data-testid="button-confirm-save-search"

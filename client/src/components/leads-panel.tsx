@@ -896,7 +896,7 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
             )}
             {lead.source && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
-                {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source}
+                {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source === "hibid" ? "HiBid" : lead.source}
               </Badge>
             )}
           </div>

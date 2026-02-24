@@ -238,6 +238,38 @@ export const insertSavedSearchSchema = createInsertSchema(savedSearches).omit({
 export type InsertSavedSearch = z.infer<typeof insertSavedSearchSchema>;
 export type SavedSearch = typeof savedSearches.$inferSelect;
 
+export const auctionComps = pgTable("auction_comps", {
+  id: serial("id").primaryKey(),
+  source: text("source").notNull().default("hibid"),
+  title: text("title").notNull(),
+  year: integer("year"),
+  make: text("make"),
+  model: text("model"),
+  trim: text("trim"),
+  vin: text("vin"),
+  mileage: integer("mileage"),
+  soldPrice: integer("sold_price"),
+  auctionDate: text("auction_date"),
+  auctionHouse: text("auction_house"),
+  location: text("location"),
+  condition: text("condition"),
+  imageUrl: text("image_url"),
+  listingUrl: text("listing_url"),
+  lotNumber: text("lot_number"),
+  bidCount: integer("bid_count"),
+  buyerPremium: text("buyer_premium"),
+  status: text("status").notNull().default("sold"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertAuctionCompSchema = createInsertSchema(auctionComps).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertAuctionComp = z.infer<typeof insertAuctionCompSchema>;
+export type AuctionComp = typeof auctionComps.$inferSelect;
+
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   key: text("key").notNull().unique(),

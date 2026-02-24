@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
@@ -55,6 +55,9 @@ export interface IStorage {
   deleteSavedSearch(id: number): Promise<void>;
   getAllLeadsForPipeline(): Promise<Lead[]>;
   getAllClassicLeadsForPipeline(): Promise<ClassicLead[]>;
+  createAuctionComps(comps: InsertAuctionComp[]): Promise<AuctionComp[]>;
+  getAuctionComps(make: string, model: string, yearRange?: { min: number; max: number }): Promise<AuctionComp[]>;
+  getRecentAuctionComps(limit?: number): Promise<AuctionComp[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -253,6 +256,30 @@ export class DatabaseStorage implements IStorage {
 
   async getAllClassicLeadsForPipeline(): Promise<ClassicLead[]> {
     return db.select().from(classicLeads).orderBy(desc(classicLeads.createdAt)).limit(200);
+  }
+
+  async createAuctionComps(comps: InsertAuctionComp[]): Promise<AuctionComp[]> {
+    if (comps.length === 0) return [];
+    const result = await db.insert(auctionComps).values(comps).returning();
+    return result;
+  }
+
+  async getAuctionComps(make: string, model: string, yearRange?: { min: number; max: number }): Promise<AuctionComp[]> {
+    const conditions = [
+      eq(auctionComps.make, make),
+      eq(auctionComps.model, model),
+    ];
+    if (yearRange) {
+      conditions.push(gte(auctionComps.year!, yearRange.min));
+    }
+    return db.select().from(auctionComps)
+      .where(and(...conditions))
+      .orderBy(desc(auctionComps.createdAt))
+      .limit(20);
+  }
+
+  async getRecentAuctionComps(limit: number = 50): Promise<AuctionComp[]> {
+    return db.select().from(auctionComps).orderBy(desc(auctionComps.createdAt)).limit(limit);
   }
 }
 

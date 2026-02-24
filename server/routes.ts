@@ -791,6 +791,90 @@ async function runDirectApifyScrape(
       }
     }
 
+    if (sources.includes("hibid")) {
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `Searching HiBid auctions in ${area}...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      try {
+        const cityName = area.replace(/,.*$/, "").trim();
+        const stateSlug = area.includes(",") ? area.split(",")[1].trim().toLowerCase().replace(/\s+/g, "-") : "";
+        const hibidBaseUrl = stateSlug
+          ? `https://hibid.com/${stateSlug}/lots/40010/cars-and-vehicles/cars`
+          : `https://hibid.com/lots/40010/cars-and-vehicles/cars`;
+
+        const hibidInput = {
+          keyword: cityName + " car",
+          startUrls: [{ url: hibidBaseUrl }],
+          maxPages: 3,
+        };
+
+        log(`Starting HiBid Apify scrape for ${area}...`, "scraper");
+        const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
+        const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+
+        const hibidLeads = hibidItems.map((item: any) => ({
+          title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
+          price: item.currentBid || item.highBid || item.price || item.startingBid || null,
+          url: item.url || item.lotUrl || item.link || null,
+          listing_url: item.url || item.lotUrl || item.link || null,
+          image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+          location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
+          source: "hibid",
+          dealerName: item.companyName || item.auctioneerName || (item.auctionInfo && item.auctionInfo.Auctioneer) || null,
+        }));
+
+        allLeads.push(...hibidLeads);
+
+        const auctionCompsToStore = hibidItems
+          .filter((item: any) => {
+            const status = (item.status || item.lotStatus || "").toLowerCase();
+            return status.includes("sold") || status.includes("closed") || status.includes("ended");
+          })
+          .map((item: any) => ({
+            source: "hibid" as string,
+            title: item.title || item.name || item.lotTitle || "Untitled",
+            soldPrice: parsePrice(item.soldPrice || item.highBid || item.currentBid || item.price),
+            auctionDate: item.saleDate || item.endDate || (item.auctionInfo && item.auctionInfo["Date(s)"]) || null,
+            auctionHouse: item.companyName || item.auctioneerName || null,
+            location: item.location || item.auctionLocation || area,
+            imageUrl: item.image || item.imageUrl || item.primaryImage || null,
+            listingUrl: item.url || item.lotUrl || null,
+            lotNumber: item.lotNumber || item.lotNum || null,
+            bidCount: item.bidCount || null,
+            buyerPremium: item.buyerPremium || (item.auctionInfo && item.auctionInfo["Buyer Premium"]) || null,
+            status: "sold" as string,
+          }));
+
+        if (auctionCompsToStore.length > 0) {
+          await storage.createAuctionComps(auctionCompsToStore);
+          log(`Stored ${auctionCompsToStore.length} HiBid sold auction comps`, "scraper");
+        }
+
+        log(`HiBid scrape returned ${hibidLeads.length} listings`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `HiBid: found ${hibidLeads.length} auction listings (${auctionCompsToStore.length} completed sales stored)`,
+          logType: "info",
+          status: "running",
+        });
+      } catch (hibidErr: any) {
+        log(`HiBid scrape error: ${hibidErr.message}`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `HiBid scrape error: ${hibidErr.message}`,
+          logType: "warning",
+          status: "running",
+        });
+      }
+    }
+
     if (allLeads.length === 0) {
       await storage.updateScrape(scrapeId, { status: "completed" });
       broadcastToClients({
@@ -2513,6 +2597,93 @@ Respond ONLY with valid JSON (no markdown):
         }
       }
 
+      if (sources.includes("hibid")) {
+        broadcastToClients({
+          type: "classic_scrape_update",
+          scrapeId,
+          message: `Searching HiBid auctions for classic vehicles...`,
+          logType: "searching",
+          status: "running",
+        });
+
+        try {
+          const hibidSearch = customTerms[0] || "classic car";
+          const stateSlug = area.includes(",") ? area.split(",")[1].trim().toLowerCase().replace(/\s+/g, "-") : "";
+          const hibidBaseUrl = stateSlug
+            ? `https://hibid.com/${stateSlug}/lots/40010/cars-and-vehicles/cars`
+            : `https://hibid.com/lots/40010/cars-and-vehicles/cars`;
+
+          const hibidInput = {
+            keyword: hibidSearch,
+            startUrls: [{ url: hibidBaseUrl }],
+            maxPages: 3,
+          };
+
+          const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
+          const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+
+          const hibidLeads = hibidItems.map((item: any) => ({
+            title: item.title || item.name || item.lotTitle || item.itemName || "Untitled",
+            price: item.currentBid || item.highBid || item.price || item.startingBid || null,
+            url: item.url || item.lotUrl || item.link || null,
+            listing_url: item.url || item.lotUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+            location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
+            source: "hibid",
+            year: item.year || null,
+            make: item.make || null,
+            model: item.model || null,
+            vin: item.vin || null,
+            mileage: item.mileage || item.odometer || null,
+          }));
+
+          allLeads.push(...hibidLeads);
+
+          const auctionCompsToStore = hibidItems
+            .filter((item: any) => {
+              const status = (item.status || item.lotStatus || "").toLowerCase();
+              return status.includes("sold") || status.includes("closed") || status.includes("ended");
+            })
+            .map((item: any) => ({
+              source: "hibid" as string,
+              title: item.title || item.name || item.lotTitle || "Untitled",
+              year: item.year ? parseInt(String(item.year)) : null,
+              make: item.make || null,
+              model: item.model || null,
+              soldPrice: parsePrice(item.soldPrice || item.highBid || item.currentBid || item.price),
+              auctionDate: item.saleDate || item.endDate || (item.auctionInfo && item.auctionInfo["Date(s)"]) || null,
+              auctionHouse: item.companyName || item.auctioneerName || null,
+              location: item.location || item.auctionLocation || area,
+              imageUrl: item.image || item.imageUrl || item.primaryImage || null,
+              listingUrl: item.url || item.lotUrl || null,
+              lotNumber: item.lotNumber || item.lotNum || null,
+              bidCount: item.bidCount || null,
+              buyerPremium: item.buyerPremium || (item.auctionInfo && item.auctionInfo["Buyer Premium"]) || null,
+              status: "sold" as string,
+            }));
+
+          if (auctionCompsToStore.length > 0) {
+            await storage.createAuctionComps(auctionCompsToStore);
+          }
+
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `HiBid returned ${hibidLeads.length} auction listings (${auctionCompsToStore.length} completed sales stored as comps)`,
+            logType: "info",
+            status: "running",
+          });
+        } catch (hibidErr: any) {
+          broadcastToClients({
+            type: "classic_scrape_update",
+            scrapeId,
+            message: `HiBid error: ${hibidErr.message}`,
+            logType: "warning",
+            status: "running",
+          });
+        }
+      }
+
       const seenTitles = new Set<string>();
       const dedupedLeads = allLeads.filter(item => {
         const key = (item.title || "").toLowerCase().trim();
@@ -3134,6 +3305,24 @@ Return ONLY valid JSON.`;
       } else {
         const updated = await storage.updateLead(id, { pipelineStatus });
         res.json(updated);
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== AUCTION COMPS =====
+
+  app.get("/api/auction-comps", async (req: Request, res: Response) => {
+    try {
+      const { make, model, yearMin, yearMax } = req.query;
+      if (make && model) {
+        const yearRange = yearMin && yearMax ? { min: parseInt(yearMin as string), max: parseInt(yearMax as string) } : undefined;
+        const comps = await storage.getAuctionComps(make as string, model as string, yearRange);
+        res.json(comps);
+      } else {
+        const comps = await storage.getRecentAuctionComps(50);
+        res.json(comps);
       }
     } catch (error: any) {
       res.status(500).json({ message: error.message });
