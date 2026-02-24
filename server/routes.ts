@@ -1339,29 +1339,38 @@ STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - These stack (capped at 85% max total)
 
 STEP 5 — SEGMENT FACTORS:
-- Trucks/body-on-frame SUVs: use the HIGHER end of the % range above
-- Luxury (BMW, Mercedes, Audi, Lexus): use LOWER end, they depreciate faster
+- Trucks/body-on-frame SUVs (F-150, Silverado, Tahoe, 4Runner): use the HIGHER end of the % range above, +5-10% retention
 - Japanese mainstream (Toyota, Honda): use higher end, +5-8% retention bonus
 - Korean (Hyundai, Kia): roughly average, no adjustment
-- Domestic (Ford, Chevy, Dodge sedans): use lower end
+- Domestic sedans (Ford, Chevy, Dodge sedans): use LOWER end, -5% from baseline
+- Domestic minivans (Dodge Grand Caravan, Chrysler Town & Country, Chrysler Pacifica): use LOWEST end, -10-15% from baseline. Minivans are among the FASTEST depreciating vehicles — fleet use is heavy, supply is high, demand is very low at auction. A 10+ year old Grand Caravan is typically a $2,500-$5,500 wholesale vehicle.
+- Luxury (BMW, Mercedes, Audi): use LOWER end, they depreciate faster, -8-12% from baseline
+- Lexus/Acura: moderate retention, roughly average to slightly above
 - EVs: depreciate 2x faster, use lower end minus additional 10-15%
+- Nissan/Infiniti: below average retention, -3-5% from baseline
 
 === MMR CALIBRATION BENCHMARKS (Grade 3, clean title, average miles) ===
-Use these REAL MMR values to calibrate your output:
+Use these REAL MMR values to calibrate your output. These are ACTUAL Manheim auction values:
 - 2021 Toyota Camry LE (35k mi): wholesale ~$17,500-$19,200
 - 2020 Honda CR-V EX (48k mi): wholesale ~$18,800-$20,500
 - 2019 Ford F-150 XLT 4x4 (60k mi): wholesale ~$22,500-$25,800
 - 2018 Chevrolet Equinox LT (72k mi): wholesale ~$10,200-$12,400
 - 2017 Nissan Altima 2.5 S (85k mi): wholesale ~$6,800-$8,200
+- 2016 Dodge Grand Caravan SXT (95k mi): wholesale ~$5,200-$6,800
 - 2016 Hyundai Sonata SE (90k mi): wholesale ~$5,800-$7,200
+- 2015 Dodge Grand Caravan SXT (110k mi): wholesale ~$3,800-$5,200
+- 2015 Chrysler Town & Country Touring (105k mi): wholesale ~$4,200-$5,800
 - 2015 Honda Civic LX (95k mi): wholesale ~$7,800-$9,400
+- 2015 Honda Odyssey EX (100k mi): wholesale ~$8,200-$10,400
 - 2014 Mazda CX-5 Touring (80k mi): wholesale ~$6,200-$7,800
 - 2014 Toyota RAV4 XLE (85k mi): wholesale ~$8,200-$10,100
+- 2014 Dodge Grand Caravan SE (120k mi): wholesale ~$2,800-$4,200
 - 2013 Ford Escape SE (100k mi): wholesale ~$4,200-$5,800
+- 2013 Chrysler Town & Country (115k mi): wholesale ~$3,200-$4,600
 - 2012 Honda Accord LX (110k mi): wholesale ~$4,500-$6,200
 - 2010 Toyota Camry LE (130k mi): wholesale ~$3,200-$4,800
 - 2008 Honda CR-V EX (150k mi): wholesale ~$2,800-$4,200
-If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history).
+If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history). If it is MORE than $1,500 above the closest benchmark, you are almost certainly too high — REDUCE.
 
 STEP 6 — OUTPUT:
 1. "wholesale" = Manheim auction wholesale value (what a dealer pays at auction TODAY)
@@ -1372,9 +1381,10 @@ STEP 6 — OUTPUT:
 - ALWAYS err on the LOW side. It is far better to be $500-$1,000 too low than $500 too high. Dealers will reject your tool if values are inflated.
 - Your wholesale value = what a dealer would ACTUALLY BID at a Manheim auction lane. This is NOT retail, NOT private party.
 - For vehicles 8+ years old: wholesale is almost always under $12,000 unless it's a truck, Toyota/Lexus SUV, or specialty vehicle.
-- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs.
+- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs/minivans.
+- For domestic minivans 8+ years old: wholesale is almost always under $6,500. Grand Caravans and Town & Countrys with 100k+ miles are typically $3,000-$5,500.
 - NEVER output round numbers ending in 000 or 500. Use precise values like $6,725 or $4,275 or $8,850.
-- Cross-check your answer against the calibration benchmarks above. If your value is more than 20% above a similar benchmark, REDUCE it.
+- Cross-check your answer against the calibration benchmarks above. If your value is more than 15% above a similar benchmark, REDUCE it.
 
 Respond ONLY with valid JSON (no markdown):
 {"wholesale": 6725, "retail": 10450, "privateParty": 8125, "note": "Brief explanation"}`,
@@ -1585,29 +1595,38 @@ STEP 4 — VEHICLE HISTORY ADJUSTMENT:
 - These stack (capped at 85% max total)
 
 STEP 5 — SEGMENT FACTORS:
-- Trucks/body-on-frame SUVs: use the HIGHER end of the % range above
-- Luxury (BMW, Mercedes, Audi, Lexus): use LOWER end, they depreciate faster
+- Trucks/body-on-frame SUVs (F-150, Silverado, Tahoe, 4Runner): use the HIGHER end of the % range above, +5-10% retention
 - Japanese mainstream (Toyota, Honda): use higher end, +5-8% retention bonus
 - Korean (Hyundai, Kia): roughly average, no adjustment
-- Domestic (Ford, Chevy, Dodge sedans): use lower end
+- Domestic sedans (Ford, Chevy, Dodge sedans): use LOWER end, -5% from baseline
+- Domestic minivans (Dodge Grand Caravan, Chrysler Town & Country, Chrysler Pacifica): use LOWEST end, -10-15% from baseline. Minivans are among the FASTEST depreciating vehicles — fleet use is heavy, supply is high, demand is very low at auction. A 10+ year old Grand Caravan is typically a $2,500-$5,500 wholesale vehicle.
+- Luxury (BMW, Mercedes, Audi): use LOWER end, they depreciate faster, -8-12% from baseline
+- Lexus/Acura: moderate retention, roughly average to slightly above
 - EVs: depreciate 2x faster, use lower end minus additional 10-15%
+- Nissan/Infiniti: below average retention, -3-5% from baseline
 
 === MMR CALIBRATION BENCHMARKS (Grade 3, clean title, average miles) ===
-Use these REAL MMR values to calibrate your output:
+Use these REAL MMR values to calibrate your output. These are ACTUAL Manheim auction values:
 - 2021 Toyota Camry LE (35k mi): wholesale ~$17,500-$19,200
 - 2020 Honda CR-V EX (48k mi): wholesale ~$18,800-$20,500
 - 2019 Ford F-150 XLT 4x4 (60k mi): wholesale ~$22,500-$25,800
 - 2018 Chevrolet Equinox LT (72k mi): wholesale ~$10,200-$12,400
 - 2017 Nissan Altima 2.5 S (85k mi): wholesale ~$6,800-$8,200
+- 2016 Dodge Grand Caravan SXT (95k mi): wholesale ~$5,200-$6,800
 - 2016 Hyundai Sonata SE (90k mi): wholesale ~$5,800-$7,200
+- 2015 Dodge Grand Caravan SXT (110k mi): wholesale ~$3,800-$5,200
+- 2015 Chrysler Town & Country Touring (105k mi): wholesale ~$4,200-$5,800
 - 2015 Honda Civic LX (95k mi): wholesale ~$7,800-$9,400
+- 2015 Honda Odyssey EX (100k mi): wholesale ~$8,200-$10,400
 - 2014 Mazda CX-5 Touring (80k mi): wholesale ~$6,200-$7,800
 - 2014 Toyota RAV4 XLE (85k mi): wholesale ~$8,200-$10,100
+- 2014 Dodge Grand Caravan SE (120k mi): wholesale ~$2,800-$4,200
 - 2013 Ford Escape SE (100k mi): wholesale ~$4,200-$5,800
+- 2013 Chrysler Town & Country (115k mi): wholesale ~$3,200-$4,600
 - 2012 Honda Accord LX (110k mi): wholesale ~$4,500-$6,200
 - 2010 Toyota Camry LE (130k mi): wholesale ~$3,200-$4,800
 - 2008 Honda CR-V EX (150k mi): wholesale ~$2,800-$4,200
-If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history).
+If the vehicle you're valuing is similar to any benchmark above, your wholesale value MUST be in the same range (adjusted for condition/miles/history). If it is MORE than $1,500 above the closest benchmark, you are almost certainly too high — REDUCE.
 
 Also identify the vehicle's body type, engine info, drivetrain, and other details based on your knowledge.
 
@@ -1620,9 +1639,10 @@ STEP 6 — OUTPUT:
 - ALWAYS err on the LOW side. It is far better to be $500-$1,000 too low than $500 too high. Dealers will reject your tool if values are inflated.
 - Your wholesale value = what a dealer would ACTUALLY BID at a Manheim auction lane. This is NOT retail, NOT private party.
 - For vehicles 8+ years old: wholesale is almost always under $12,000 unless it's a truck, Toyota/Lexus SUV, or specialty vehicle.
-- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs.
+- For vehicles 10+ years old: wholesale is almost always under $8,000 for mainstream sedans/SUVs/minivans.
+- For domestic minivans 8+ years old: wholesale is almost always under $6,500. Grand Caravans and Town & Countrys with 100k+ miles are typically $3,000-$5,500.
 - NEVER output round numbers ending in 000 or 500. Use precise values like $6,725 or $4,275 or $8,850.
-- Cross-check your answer against the calibration benchmarks above. If your value is more than 20% above a similar benchmark, REDUCE it.
+- Cross-check your answer against the calibration benchmarks above. If your value is more than 15% above a similar benchmark, REDUCE it.
 
 Respond ONLY with valid JSON (no markdown):
 {"wholesale": 6725, "retail": 10450, "privateParty": 8125, "note": "Brief explanation", "bodyStyle": "SUV", "vehicleType": "PASSENGER CAR", "engineType": "2.5L 4-Cylinder", "driveType": "AWD", "transmission": "Automatic", "fuelType": "Gasoline", "cylinders": "4", "displacement": "2.5", "doors": "4", "msrp": 25000}`,
