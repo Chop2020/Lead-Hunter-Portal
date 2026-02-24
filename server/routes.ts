@@ -527,10 +527,12 @@ async function runDirectApifyScrape(
 
       try {
         const areaSlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "").replace(/[^a-z]/g, "");
-        const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=`;
+        const postalCode = await getZipCodeForArea(area);
+        const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=${postalCode}`;
+        const fallbackUrl = `https://www.craigslist.org/search/cto?search_distance=${radius}&postal=${postalCode}`;
 
         const input = {
-          startUrls: [{ url: searchUrl }],
+          startUrls: [{ url: searchUrl }, { url: fallbackUrl }],
           pageFunction: `async function pageFunction(context) {
             const { $, request } = context;
             const results = [];
@@ -822,14 +824,9 @@ async function runDirectApifyScrape(
 
         const hibidLeads = hibidItems
           .filter((item: any) => {
-            const bid = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
-            if (!bid || bid <= 0) return false;
-            const bidCount = parseInt(String(item.bidCount || item.numberOfBids || 0));
-            if (bidCount <= 0 && !item.currentBid && !item.highBid) return false;
-            const loc = (item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || "").toLowerCase();
-            if (loc && stateName_lc && !loc.includes(stateName_lc) && !loc.includes(cityName_lc)) {
-              return false;
-            }
+            const hasBid = item.currentBid || item.highBid;
+            const price = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
+            if (!hasBid && price <= 0) return false;
             return true;
           })
           .map((item: any) => ({
@@ -2216,12 +2213,14 @@ Respond ONLY with valid JSON (no markdown):
 
         try {
           const areaSlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "").replace(/[^a-z]/g, "");
+          const classicPostalCode = await getZipCodeForArea(area);
 
           for (const term of customTerms.slice(0, 3)) {
-            const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&query=${encodeURIComponent(term)}`;
+            const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=${classicPostalCode}&query=${encodeURIComponent(term)}`;
+            const fallbackUrl = `https://www.craigslist.org/search/cto?search_distance=${radius}&postal=${classicPostalCode}&query=${encodeURIComponent(term)}`;
 
             const input = {
-              startUrls: [{ url: searchUrl }],
+              startUrls: [{ url: searchUrl }, { url: fallbackUrl }],
               pageFunction: `async function pageFunction(context) {
                 const { $, request } = context;
                 const results = [];
@@ -2642,14 +2641,9 @@ Respond ONLY with valid JSON (no markdown):
 
           const hibidLeads = hibidItems
             .filter((item: any) => {
-              const bid = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
-              if (!bid || bid <= 0) return false;
-              const bidCount = parseInt(String(item.bidCount || item.numberOfBids || 0));
-              if (bidCount <= 0 && !item.currentBid && !item.highBid) return false;
-              const loc = (item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || "").toLowerCase();
-              if (loc && classicStateName && !loc.includes(classicStateName) && !loc.includes(classicCityName)) {
-                return false;
-              }
+              const hasBid = item.currentBid || item.highBid;
+              const price = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
+              if (!hasBid && price <= 0) return false;
               return true;
             })
             .map((item: any) => ({
