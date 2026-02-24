@@ -288,7 +288,7 @@
 }
 
 @media print {
-  body {
+  body, html {
     background: white !important;
     color: black !important;
     -webkit-print-color-adjust: exact;
@@ -302,8 +302,67 @@
   }
   .min-h-screen {
     min-height: auto !important;
+    background: white !important;
   }
   * {
     box-shadow: none !important;
+  }
+  div, section, main, article, aside, footer, header, form, fieldset, details, summary,
+  [class*="bg-background"], [class*="bg-card"], [class*="bg-muted"],
+  [class*="bg-popover"], [class*="bg-accent"], [class*="bg-secondary"] {
+    background-color: white !important;
+    color: black !important;
+  }
+  [class*="border"] {
+    border-color: #d1d5db !important;
+  }
+  p, span, h1, h2, h3, h4, h5, h6, label, li, td, th, dt, dd {
+    color: black !important;
+  }
+  [class*="text-muted-foreground"] {
+    color: #6b7280 !important;
+  }
+  [class*="text-primary"] {
+    color: #2563eb !important;
+  }
+  [class*="text-emerald"], [class*="text-green"] {
+    color: #059669 !important;
+  }
+  [class*="text-amber"], [class*="text-yellow"] {
+    color: #d97706 !important;
+  }
+  [class*="text-red"], [class*="text-destructive"] {
+    color: #dc2626 !important;
+  }
+  [class*="text-blue"] {
+    color: #2563eb !important;
+  }
+  [class*="text-purple"], [class*="text-violet"] {
+    color: #7c3aed !important;
+  }
+  [class*="text-orange"] {
+    color: #ea580c !important;
+  }
+  [class*="bg-emerald"], [class*="bg-green"] {
+    background-color: #059669 !important;
+    color: white !important;
+  }
+  [class*="bg-amber"], [class*="bg-yellow"] {
+    background-color: #d97706 !important;
+    color: white !important;
+  }
+  [class*="bg-red"], [class*="bg-destructive"] {
+    background-color: #dc2626 !important;
+    color: white !important;
+  }
+  [class*="bg-blue"] {
+    background-color: #2563eb !important;
+    color: white !important;
+  }
+  [class*="bg-primary/5"], [class*="bg-primary/10"], [class*="bg-muted/30"],
+  [class*="bg-muted/50"], [class*="bg-amber-500/5"], [class*="bg-emerald-500/5"],
+  [class*="bg-red-500/5"], [class*="bg-blue-500/5"] {
+    background-color: #f9fafb !important;
+    color: black !important;
   }
 }
