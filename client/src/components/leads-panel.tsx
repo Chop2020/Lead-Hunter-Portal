@@ -896,13 +896,13 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
             )}
             {lead.source && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
-                {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source === "hibid" ? "HiBid" : lead.source}
+                {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source === "hibid" ? "HiBid" : lead.source === "carsandbids" ? "C&B" : lead.source}
               </Badge>
             )}
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <span data-testid={`text-price-${lead.id}`} className="text-base font-bold text-primary">
-              {lead.source === "hibid" && lead.price ? (
+              {(lead.source === "hibid" || lead.source === "carsandbids") && lead.price ? (
                 <span className="flex items-center gap-1">
                   <span className="text-[10px] font-normal text-amber-400 uppercase">Bid:</span>
                   {formatPrice(lead.price)}

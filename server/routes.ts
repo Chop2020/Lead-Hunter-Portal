@@ -887,6 +887,88 @@ async function runDirectApifyScrape(
       }
     }
 
+    if (sources.includes("carsandbids")) {
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId,
+        message: `Searching Cars & Bids auctions...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      try {
+        const cabInput = {
+          urls: [{ url: "https://carsandbids.com/" }],
+          onlyLiveAuctions: false,
+          maxNumberOfResults: 30,
+        };
+
+        log(`Starting Cars & Bids Apify scrape...`, "scraper");
+        const cabRun = await client.actor("ivanvs/cars-and-bids-scraper").call(cabInput, { waitSecs: 120 });
+        const { items: cabItems } = await client.dataset(cabRun.defaultDatasetId).listItems();
+
+        const cabActiveLeads = cabItems
+          .filter((item: any) => {
+            const status = (item.status || item.auctionStatus || "").toLowerCase();
+            return !status.includes("sold") && !status.includes("ended") && !status.includes("closed");
+          })
+          .map((item: any) => ({
+            title: item.title || item.name || item.carTitle || "Untitled",
+            price: item.currentBid || item.price || item.highestBid || null,
+            url: item.url || item.auctionUrl || item.link || null,
+            listing_url: item.url || item.auctionUrl || item.link || null,
+            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            location: item.location || item.sellerLocation || area,
+            source: "carsandbids",
+          }));
+
+        allLeads.push(...cabActiveLeads);
+
+        const cabComps = cabItems
+          .filter((item: any) => {
+            const status = (item.status || item.auctionStatus || "").toLowerCase();
+            return status.includes("sold") || status.includes("ended") || status.includes("closed");
+          })
+          .map((item: any) => ({
+            source: "carsandbids" as string,
+            title: item.title || item.name || item.carTitle || "Untitled",
+            soldPrice: parsePrice(item.soldPrice || item.currentBid || item.highestBid || item.price),
+            auctionDate: item.endDate || item.soldDate || item.auctionEndDate || null,
+            auctionHouse: "Cars & Bids",
+            location: item.location || item.sellerLocation || "",
+            imageUrl: item.image || item.imageUrl || item.thumbnailUrl || null,
+            listingUrl: item.url || item.auctionUrl || null,
+            lotNumber: null,
+            bidCount: item.bidCount || item.numberOfBids || null,
+            buyerPremium: item.buyerPremium || null,
+            status: "sold" as string,
+          }));
+
+        if (cabComps.length > 0) {
+          await storage.createAuctionComps(cabComps);
+          log(`Stored ${cabComps.length} Cars & Bids sold auction comps`, "scraper");
+        }
+
+        log(`Cars & Bids scrape returned ${cabActiveLeads.length} active + ${cabComps.length} completed`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Cars & Bids: ${cabActiveLeads.length} active auctions, ${cabComps.length} completed sales stored`,
+          logType: "info",
+          status: "running",
+        });
+      } catch (cabErr: any) {
+        log(`Cars & Bids scrape error: ${cabErr.message}`, "scraper");
+        broadcastToClients({
+          type: "scrape_update",
+          scrapeId,
+          message: `Cars & Bids error: ${cabErr.message}`,
+          logType: "warning",
+          status: "running",
+        });
+      }
+    }
+
     if (allLeads.length === 0) {
       await storage.updateScrape(scrapeId, { status: "completed" });
       broadcastToClients({
@@ -2577,26 +2659,59 @@ Respond ONLY with valid JSON (no markdown):
           const cabRun = await client.actor("ivanvs/cars-and-bids-scraper").call(cabInput, { waitSecs: 120 });
           const { items: cabItems } = await client.dataset(cabRun.defaultDatasetId).listItems();
 
-          const cabLeads = cabItems.map((item: any) => ({
-            title: item.title || item.name || item.carTitle || "Untitled",
-            price: item.currentBid || item.price || item.highestBid || item.soldPrice || null,
-            url: item.url || item.auctionUrl || item.link || null,
-            listing_url: item.url || item.auctionUrl || item.link || null,
-            image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
-            location: item.location || item.sellerLocation || "",
-            source: "carsandbids",
-            year: item.year || null,
-            make: item.make || null,
-            model: item.model || null,
-            vin: item.vin || null,
-            mileage: item.mileage || item.odometer || null,
-          }));
+          const cabActiveLeads = cabItems
+            .filter((item: any) => {
+              const status = (item.status || item.auctionStatus || "").toLowerCase();
+              return !status.includes("sold") && !status.includes("ended") && !status.includes("closed");
+            })
+            .map((item: any) => ({
+              title: item.title || item.name || item.carTitle || "Untitled",
+              price: item.currentBid || item.price || item.highestBid || null,
+              url: item.url || item.auctionUrl || item.link || null,
+              listing_url: item.url || item.auctionUrl || item.link || null,
+              image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+              location: item.location || item.sellerLocation || "",
+              source: "carsandbids",
+              year: item.year || null,
+              make: item.make || null,
+              model: item.model || null,
+              vin: item.vin || null,
+              mileage: item.mileage || item.odometer || null,
+            }));
 
-          allLeads.push(...cabLeads);
+          allLeads.push(...cabActiveLeads);
+
+          const cabClassicComps = cabItems
+            .filter((item: any) => {
+              const status = (item.status || item.auctionStatus || "").toLowerCase();
+              return status.includes("sold") || status.includes("ended") || status.includes("closed");
+            })
+            .map((item: any) => ({
+              source: "carsandbids" as string,
+              title: item.title || item.name || item.carTitle || "Untitled",
+              year: item.year ? parseInt(String(item.year)) : null,
+              make: item.make || null,
+              model: item.model || null,
+              soldPrice: parsePrice(item.soldPrice || item.currentBid || item.highestBid || item.price),
+              auctionDate: item.endDate || item.soldDate || item.auctionEndDate || null,
+              auctionHouse: "Cars & Bids",
+              location: item.location || item.sellerLocation || "",
+              imageUrl: item.image || item.imageUrl || item.thumbnailUrl || null,
+              listingUrl: item.url || item.auctionUrl || null,
+              lotNumber: null,
+              bidCount: item.bidCount || item.numberOfBids || null,
+              buyerPremium: item.buyerPremium || null,
+              status: "sold" as string,
+            }));
+
+          if (cabClassicComps.length > 0) {
+            await storage.createAuctionComps(cabClassicComps);
+          }
+
           broadcastToClients({
             type: "classic_scrape_update",
             scrapeId,
-            message: `Cars & Bids returned ${cabLeads.length} auction listings`,
+            message: `Cars & Bids: ${cabActiveLeads.length} active auctions, ${cabClassicComps.length} completed sales stored`,
             logType: "info",
             status: "running",
           });
