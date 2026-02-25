@@ -803,24 +803,15 @@ async function runDirectApifyScrape(
       });
 
       try {
-        const cityName = area.replace(/,.*$/, "").trim();
-        const stateSlug = area.includes(",") ? area.split(",")[1].trim().toLowerCase().replace(/\s+/g, "-") : "";
-        const hibidBaseUrl = stateSlug
-          ? `https://hibid.com/${stateSlug}/lots/40010/cars-and-vehicles/cars`
-          : `https://hibid.com/lots/40010/cars-and-vehicles/cars`;
-
         const hibidInput = {
-          keyword: cityName + " car",
-          startUrls: [{ url: hibidBaseUrl }],
-          maxPages: 3,
+          keyword: "car",
+          startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
+          maxPages: 5,
         };
 
         log(`Starting HiBid Apify scrape for ${area}...`, "scraper");
         const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
         const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
-
-        const cityName_lc = cityName.toLowerCase();
-        const stateName_lc = stateSlug.replace(/-/g, " ");
 
         const hibidLeads = hibidItems
           .filter((item: any) => {
@@ -2737,22 +2728,15 @@ Respond ONLY with valid JSON (no markdown):
 
         try {
           const hibidSearch = customTerms[0] || "classic car";
-          const stateSlug = area.includes(",") ? area.split(",")[1].trim().toLowerCase().replace(/\s+/g, "-") : "";
-          const hibidBaseUrl = stateSlug
-            ? `https://hibid.com/${stateSlug}/lots/40010/cars-and-vehicles/cars`
-            : `https://hibid.com/lots/40010/cars-and-vehicles/cars`;
 
           const hibidInput = {
             keyword: hibidSearch,
-            startUrls: [{ url: hibidBaseUrl }],
-            maxPages: 3,
+            startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
+            maxPages: 5,
           };
 
           const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
           const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
-
-          const classicCityName = area.replace(/,.*$/, "").trim().toLowerCase();
-          const classicStateName = stateSlug.replace(/-/g, " ");
 
           const hibidLeads = hibidItems
             .filter((item: any) => {
