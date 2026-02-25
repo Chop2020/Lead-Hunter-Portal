@@ -529,14 +529,16 @@ async function runDirectApifyScrape(
         const areaSlug = area.toLowerCase().replace(/,.*$/, "").trim().replace(/\s+/g, "").replace(/[^a-z]/g, "");
         const postalCode = await getZipCodeForArea(area);
         const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=${postalCode}`;
-        const fallbackUrl = `https://www.craigslist.org/search/cto?search_distance=${radius}&postal=${postalCode}`;
 
         const input = {
-          startUrls: [{ url: searchUrl }, { url: fallbackUrl }],
+          startUrls: [{ url: searchUrl }],
           pageFunction: `async function pageFunction(context) {
             const { $, request } = context;
             const results = [];
             const seenTitles = new Set();
+            const pageUrl = request.url || '';
+            const isCarPage = pageUrl.includes('/cto') || pageUrl.includes('/cta') || pageUrl.includes('cars') || pageUrl.includes('auto');
+            if (!isCarPage) return results;
             $('li.cl-static-search-result, li.cl-search-result, .result-row, .cl-search-result-item, li[data-pid]').each((i, el) => {
               if (results.length >= 50) return false;
               const $el = $(el);
@@ -544,35 +546,19 @@ async function runDirectApifyScrape(
               const price = ($el.find('.priceinfo').text() || $el.find('.result-price').text() || $el.find('.price').text()).trim();
               const link = $el.find('a').attr('href') || '';
               const location = ($el.find('.meta .subreddit').text() || $el.find('.result-hood').text() || $el.find('.meta').text() || $el.find('.location').text()).trim();
-              if (title && title.length > 3 && !seenTitles.has(title)) {
-                seenTitles.add(title);
-                results.push({
-                  title,
-                  price: price || 'No price listed',
-                  url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
-                  location: location || '${area}',
-                  source: 'craigslist',
-                });
-              }
-            });
-            if (results.length === 0) {
-              $('a[href*="/cto/"], a[href*="/cta/"]').each((i, el) => {
-                if (results.length >= 50) return false;
-                const $a = $(el);
-                const title = $a.text().trim();
-                const link = $a.attr('href') || '';
-                if (title && title.length > 5 && !seenTitles.has(title)) {
-                  seenTitles.add(title);
-                  results.push({
-                    title,
-                    price: 'No price listed',
-                    url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
-                    location: '${area}',
-                    source: 'craigslist',
-                  });
-                }
+              if (!title || title.length < 4 || seenTitles.has(title)) return;
+              const lower = title.toLowerCase();
+              const junkWords = ['wanted', 'looking for', 'iso ', 'in search of', 'wtb', 'will buy', 'hiring', 'job', 'room for rent', 'apartment', 'house for', 'land for'];
+              if (junkWords.some(w => lower.includes(w))) return;
+              seenTitles.add(title);
+              results.push({
+                title,
+                price: price || 'No price listed',
+                url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                location: location || '${area}',
+                source: 'craigslist',
               });
-            }
+            });
             return results;
           }`,
           maxPagesPerCrawl: 3,
@@ -2290,14 +2276,16 @@ Respond ONLY with valid JSON (no markdown):
 
           for (const term of customTerms.slice(0, 3)) {
             const searchUrl = `https://${areaSlug}.craigslist.org/search/cto?search_distance=${radius}&postal=${classicPostalCode}&query=${encodeURIComponent(term)}`;
-            const fallbackUrl = `https://www.craigslist.org/search/cto?search_distance=${radius}&postal=${classicPostalCode}&query=${encodeURIComponent(term)}`;
 
             const input = {
-              startUrls: [{ url: searchUrl }, { url: fallbackUrl }],
+              startUrls: [{ url: searchUrl }],
               pageFunction: `async function pageFunction(context) {
                 const { $, request } = context;
                 const results = [];
                 const seenTitles = new Set();
+                const pageUrl = request.url || '';
+                const isCarPage = pageUrl.includes('/cto') || pageUrl.includes('/cta') || pageUrl.includes('cars') || pageUrl.includes('auto');
+                if (!isCarPage) return results;
                 $('li.cl-static-search-result, li.cl-search-result, .result-row, .cl-search-result-item, li[data-pid]').each((i, el) => {
                   if (results.length >= 30) return false;
                   const $el = $(el);
@@ -2305,16 +2293,18 @@ Respond ONLY with valid JSON (no markdown):
                   const price = ($el.find('.priceinfo').text() || $el.find('.result-price').text() || $el.find('.price').text()).trim();
                   const link = $el.find('a').attr('href') || '';
                   const location = ($el.find('.meta').text() || $el.find('.result-hood').text() || $el.find('.location').text()).trim();
-                  if (title && title.length > 3 && !seenTitles.has(title)) {
-                    seenTitles.add(title);
-                    results.push({
-                      title,
-                      price: price || 'No price listed',
-                      url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
-                      location: location || '${area}',
-                      source: 'craigslist',
-                    });
-                  }
+                  if (!title || title.length < 4 || seenTitles.has(title)) return;
+                  const lower = title.toLowerCase();
+                  const junkWords = ['wanted', 'looking for', 'iso ', 'in search of', 'wtb', 'will buy', 'hiring', 'job', 'room for rent', 'apartment', 'house for', 'land for'];
+                  if (junkWords.some(w => lower.includes(w))) return;
+                  seenTitles.add(title);
+                  results.push({
+                    title,
+                    price: price || 'No price listed',
+                    url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
+                    location: location || '${area}',
+                    source: 'craigslist',
+                  });
                 });
                 return results;
               }`,
