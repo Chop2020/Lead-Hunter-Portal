@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, serial, jsonb, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, real, timestamp, serial, jsonb, pgEnum } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -269,6 +269,42 @@ export const insertAuctionCompSchema = createInsertSchema(auctionComps).omit({
 
 export type InsertAuctionComp = z.infer<typeof insertAuctionCompSchema>;
 export type AuctionComp = typeof auctionComps.$inferSelect;
+
+export const savedAppraisals = pgTable("saved_appraisals", {
+  id: serial("id").primaryKey(),
+  vin: text("vin"),
+  year: text("year"),
+  make: text("make"),
+  model: text("model"),
+  trim: text("trim"),
+  bodyStyle: text("body_style"),
+  mileage: integer("mileage"),
+  conditionGrade: real("condition_grade"),
+  wholesaleValue: integer("wholesale_value"),
+  privatePartyValue: integer("private_party_value"),
+  retailValue: integer("retail_value"),
+  adjustedWholesale: integer("adjusted_wholesale"),
+  adjustedPrivateParty: integer("adjusted_private_party"),
+  adjustedRetail: integer("adjusted_retail"),
+  totalDeductions: integer("total_deductions"),
+  reconCosts: integer("recon_costs"),
+  auctionSource: text("auction_source"),
+  maxBid: integer("max_bid"),
+  buyerPremium: real("buyer_premium"),
+  transportCost: integer("transport_cost"),
+  psiCost: integer("psi_cost"),
+  targetProfit: integer("target_profit"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSavedAppraisalSchema = createInsertSchema(savedAppraisals).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertSavedAppraisal = z.infer<typeof insertSavedAppraisalSchema>;
+export type SavedAppraisal = typeof savedAppraisals.$inferSelect;
 
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),

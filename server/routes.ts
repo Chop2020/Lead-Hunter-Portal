@@ -3681,5 +3681,49 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.post("/api/saved-appraisals", async (req: Request, res: Response) => {
+    try {
+      const { insertSavedAppraisalSchema } = await import("@shared/schema");
+      const parsed = insertSavedAppraisalSchema.parse(req.body);
+      const appraisal = await storage.createSavedAppraisal(parsed);
+      res.json(appraisal);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid appraisal data", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/saved-appraisals", async (_req: Request, res: Response) => {
+    try {
+      const appraisals = await storage.getSavedAppraisals();
+      res.json(appraisals);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/saved-appraisals/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const appraisal = await storage.getSavedAppraisalById(id);
+      if (!appraisal) return res.status(404).json({ message: "Not found" });
+      res.json(appraisal);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/saved-appraisals/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteSavedAppraisal(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

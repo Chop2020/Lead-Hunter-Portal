@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
@@ -58,6 +58,10 @@ export interface IStorage {
   createAuctionComps(comps: InsertAuctionComp[]): Promise<AuctionComp[]>;
   getAuctionComps(make: string, model: string, yearRange?: { min: number; max: number }): Promise<AuctionComp[]>;
   getRecentAuctionComps(limit?: number): Promise<AuctionComp[]>;
+  createSavedAppraisal(appraisal: InsertSavedAppraisal): Promise<SavedAppraisal>;
+  getSavedAppraisals(): Promise<SavedAppraisal[]>;
+  getSavedAppraisalById(id: number): Promise<SavedAppraisal | undefined>;
+  deleteSavedAppraisal(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -280,6 +284,24 @@ export class DatabaseStorage implements IStorage {
 
   async getRecentAuctionComps(limit: number = 50): Promise<AuctionComp[]> {
     return db.select().from(auctionComps).orderBy(desc(auctionComps.createdAt)).limit(limit);
+  }
+
+  async createSavedAppraisal(appraisal: InsertSavedAppraisal): Promise<SavedAppraisal> {
+    const result = await db.insert(savedAppraisals).values(appraisal).returning();
+    return result[0];
+  }
+
+  async getSavedAppraisals(): Promise<SavedAppraisal[]> {
+    return db.select().from(savedAppraisals).orderBy(desc(savedAppraisals.createdAt));
+  }
+
+  async getSavedAppraisalById(id: number): Promise<SavedAppraisal | undefined> {
+    const result = await db.select().from(savedAppraisals).where(eq(savedAppraisals.id, id)).limit(1);
+    return result[0];
+  }
+
+  async deleteSavedAppraisal(id: number): Promise<void> {
+    await db.delete(savedAppraisals).where(eq(savedAppraisals.id, id));
   }
 }
 

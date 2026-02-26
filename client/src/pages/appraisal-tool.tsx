@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,8 +8,44 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck } from "lucide-react";
 import { Link } from "wouter";
+
+const TRANSPORT_BUFFER = 1200;
+const PSI_FEE = 150;
+
+function calculateAuctionFees(price: number, source: string) {
+  let buyerPremium = 0;
+  let premiumLabel = "";
+  if (source === "hibid") {
+    buyerPremium = price * 0.15;
+    premiumLabel = "15%";
+  } else if (source === "cars_and_bids") {
+    buyerPremium = Math.max(250, Math.min(price * 0.05, 7500));
+    premiumLabel = "5% (min $250, max $7,500)";
+  } else if (source === "wholesale") {
+    if (price < 5000) buyerPremium = 500;
+    else if (price < 15000) buyerPremium = 750;
+    else buyerPremium = 950;
+    premiumLabel = "Tiered flat fee";
+  }
+  return { buyerPremium, premiumLabel };
+}
+
+function r2(n: number) { return Math.round(n * 100) / 100; }
+
+function calculateMaxBid(marketValue: number, source: string, targetProfit: number = 2000) {
+  const { buyerPremium, premiumLabel } = calculateAuctionFees(marketValue, source);
+  const totalCosts = buyerPremium + TRANSPORT_BUFFER + PSI_FEE + targetProfit;
+  const maxBid = Math.max(0, marketValue - totalCosts);
+  return { maxBid: r2(maxBid), buyerPremium: r2(buyerPremium), premiumLabel, transportBuffer: TRANSPORT_BUFFER, psiFee: PSI_FEE, targetProfit, totalDeductions: r2(totalCosts) };
+}
+
+function getFeeBreakdown(hammerPrice: number, source: string) {
+  const { buyerPremium, premiumLabel } = calculateAuctionFees(hammerPrice, source);
+  const totalFees = buyerPremium + TRANSPORT_BUFFER + PSI_FEE;
+  return { hammerPrice, buyerPremium: r2(buyerPremium), premiumLabel, transportBuffer: TRANSPORT_BUFFER, psiFee: PSI_FEE, totalFees: r2(totalFees), totalOutOfPocket: r2(hammerPrice + totalFees) };
+}
 
 interface NhtsaRecall {
   nhtsaCampaignNumber: string | null;
@@ -397,6 +433,9 @@ export default function AppraisalTool() {
   const [profitBuyPrice, setProfitBuyPrice] = useState("");
   const [profitReconCost, setProfitReconCost] = useState("0");
   const [profitAdditionalCost, setProfitAdditionalCost] = useState("0");
+  const [auctionSource, setAuctionSource] = useState("hibid");
+  const [bidTargetProfit, setBidTargetProfit] = useState("2000");
+  const [hammerPriceInput, setHammerPriceInput] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -522,6 +561,50 @@ export default function AppraisalTool() {
       toast({ title: "Search Failed", description: msg, variant: "destructive" });
     },
   });
+
+  const saveMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", "/api/saved-appraisals", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/saved-appraisals"] });
+      toast({ title: "Appraisal Saved", description: "You can revisit it from the Saved Appraisals page." });
+    },
+    onError: () => {
+      toast({ title: "Save Failed", description: "Could not save appraisal.", variant: "destructive" });
+    },
+  });
+
+  const handleSaveAppraisal = () => {
+    if (!decoded) return;
+    const ws = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+    const bidCalc = calculateMaxBid(ws, auctionSource, parseInt(bidTargetProfit) || 2000);
+    saveMutation.mutate({
+      vin: vinInput || null,
+      year: decoded.year,
+      make: decoded.make,
+      model: decoded.model,
+      trim: decoded.trim,
+      bodyStyle: decoded.bodyStyle,
+      mileage: decoded.mileageUsed,
+      conditionGrade: decoded.conditionGrade,
+      wholesaleValue: decoded.wholesaleValue || decoded.estimatedValueLow,
+      privatePartyValue: decoded.estimatedValueHigh,
+      retailValue: decoded.retailValue || (decoded.estimatedValueHigh ? Math.round(decoded.estimatedValueHigh * 1.22) : null),
+      adjustedWholesale: adjustedLow,
+      adjustedPrivateParty: adjustedHigh,
+      adjustedRetail: adjustedRetail,
+      totalDeductions: totalWholesaleDeductions,
+      reconCosts: totalRepairDeductions,
+      auctionSource,
+      maxBid: bidCalc.maxBid,
+      buyerPremium: bidCalc.buyerPremium,
+      transportCost: TRANSPORT_BUFFER,
+      psiCost: PSI_FEE,
+      targetProfit: parseInt(bidTargetProfit) || 2000,
+    });
+  };
 
   const handleDecode = () => {
     const cleaned = vinInput.trim();
@@ -779,6 +862,24 @@ export default function AppraisalTool() {
               <Download className="w-4 h-4 mr-1.5" />
               <span className="hidden sm:inline">Save PDF</span>
             </Button>
+            {decoded && hasValuation && (
+              <Button
+                size="sm"
+                variant="default"
+                data-testid="button-save-appraisal"
+                onClick={handleSaveAppraisal}
+                disabled={saveMutation.isPending}
+              >
+                {saveMutation.isPending ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Bookmark className="w-4 h-4 mr-1.5" />}
+                <span className="hidden sm:inline">Save</span>
+              </Button>
+            )}
+            <Link href="/saved-appraisals">
+              <Button size="sm" variant="ghost" data-testid="button-view-saved-appraisals">
+                <Bookmark className="w-4 h-4 mr-1.5" />
+                <span className="hidden sm:inline">Saved</span>
+              </Button>
+            </Link>
           </div>
         </div>
 
@@ -1786,6 +1887,134 @@ export default function AppraisalTool() {
                 </div>
               </div>
             </Card>
+
+            {(() => {
+              const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
+              const tp = parseInt(bidTargetProfit) || 2000;
+              const bidResult = calculateMaxBid(wsVal, auctionSource, tp);
+              const hp = parseFloat(hammerPriceInput.replace(/,/g, "")) || 0;
+              const feeResult = hp > 0 ? getFeeBreakdown(hp, auctionSource) : null;
+
+              return (
+                <Card className="overflow-visible" data-testid="card-auction-bid-calculator">
+                  <div className="p-4 sm:p-6 space-y-5">
+                    <div className="flex items-center gap-2 pb-1 border-b">
+                      <Gavel className="w-4 h-4 text-amber-500" />
+                      <span className="text-sm font-medium">Auction Bid Calculator</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Calculate your maximum bid based on market value, auction fees, transport, and target profit.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Auction Source</label>
+                        <Select value={auctionSource} onValueChange={setAuctionSource}>
+                          <SelectTrigger data-testid="select-auction-source">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="hibid">HiBid (15% premium)</SelectItem>
+                            <SelectItem value="cars_and_bids">Cars & Bids (5%)</SelectItem>
+                            <SelectItem value="wholesale">Wholesale Auction</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Target Profit ($)</label>
+                        <div className="relative">
+                          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                          <Input
+                            data-testid="input-target-profit"
+                            placeholder="2000"
+                            value={bidTargetProfit}
+                            onChange={(e) => setBidTargetProfit(e.target.value.replace(/[^0-9]/g, ""))}
+                            className="pl-9 text-sm"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Market Value (Wholesale)</label>
+                        <div data-testid="text-bid-market-value" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
+                          ${wsVal.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t pt-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-3">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                            <Gavel className="w-3 h-3" /> Max Bid
+                          </label>
+                          <div data-testid="text-max-bid" className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xl font-bold text-emerald-500">
+                            ${bidResult.maxBid.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Buyer Premium</label>
+                          <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">
+                            ${bidResult.buyerPremium.toLocaleString()}
+                            <span className="text-xs text-muted-foreground ml-1">({bidResult.premiumLabel})</span>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Deductions</label>
+                          <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold text-red-400">
+                            -${bidResult.totalDeductions.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1"><Truck className="w-3 h-3" /> Transport: ${TRANSPORT_BUFFER.toLocaleString()}</span>
+                        <span className="flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> PSI: ${PSI_FEE}</span>
+                        <span className="flex items-center gap-1"><DollarSign className="w-3 h-3" /> Profit Target: ${tp.toLocaleString()}</span>
+                      </div>
+                    </div>
+
+                    <div className="border-t pt-4 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <BarChart3 className="w-4 h-4 text-blue-500" />
+                        <span className="text-sm font-medium">Fee Breakdown (If Won)</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Hammer Price ($)</label>
+                        <div className="relative max-w-xs">
+                          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                          <Input
+                            data-testid="input-hammer-price"
+                            placeholder="Enter winning bid amount"
+                            value={hammerPriceInput}
+                            onChange={(e) => setHammerPriceInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                            className="pl-9 text-sm"
+                          />
+                        </div>
+                      </div>
+                      {feeResult && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Hammer</label>
+                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">${feeResult.hammerPrice.toLocaleString()}</div>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Premium</label>
+                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">${feeResult.buyerPremium.toLocaleString()}</div>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Fees</label>
+                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold text-red-400">${feeResult.totalFees.toLocaleString()}</div>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Out-of-Pocket</label>
+                            <div data-testid="text-total-out-of-pocket" className="rounded-md border border-blue-500/30 bg-blue-500/5 px-3 py-2 text-base font-bold text-blue-500">${feeResult.totalOutOfPocket.toLocaleString()}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              );
+            })()}
 
             {(() => {
               const buyPrice = parseFloat(profitBuyPrice.replace(/,/g, "")) || 0;

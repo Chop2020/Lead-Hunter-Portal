@@ -18,11 +18,11 @@ The backend uses Express 5 on Node.js with TypeScript. It integrates a WebSocket
 
 ## Data Layer
 
-A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. The schema is defined in `shared/schema.ts` and includes tables for `users`, `scrapes`, `leads`, `classic_scrapes`, `classic_leads`, `ai_activity_log`, `audit_logs`, `sms_messages`, `lead_notes`, `saved_searches`, `auction_comps`, and `settings`.
+A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. The schema is defined in `shared/schema.ts` and includes tables for `users`, `scrapes`, `leads`, `classic_scrapes`, `classic_leads`, `ai_activity_log`, `audit_logs`, `sms_messages`, `lead_notes`, `saved_searches`, `auction_comps`, `saved_appraisals`, and `settings`.
 
 ## Features and Modules
 
--   **Appraisal Tool**: A comprehensive tool for vehicle valuation. It decodes VINs via NHTSA API, performs make/model/year lookups, provides AI-estimated market value ranges, and searches for local comparables. Includes detailed vehicle history deductions, condition adjustments, profit calculator, and auction comparables section showing sold HiBid auction data.
+-   **Appraisal Tool**: A comprehensive tool for vehicle valuation. It decodes VINs via NHTSA API, performs make/model/year lookups, provides AI-estimated market value ranges, and searches for local comparables. Includes detailed vehicle history deductions, condition adjustments, profit calculator, auction bid calculator with source-specific fee breakdowns (HiBid 15%, Cars & Bids 5%, Wholesale tiered), and auction comparables section showing sold HiBid auction data. Appraisals can be saved to a `saved_appraisals` table and revisited from the `/saved-appraisals` page.
 -   **Classic Valuation Tool**: An auction-based valuation tool for classic/vintage vehicles, with AI-powered classic VIN decoding (supports pre-1981 short VINs, 5-13 characters), provenance & paperwork multiplier (Matching Numbers, Paper Trail, Survivor Status bonuses), "tribal knowledge" known issues/value killers with severity ratings and buyer questions, market velocity & demand analytics (sell-through rate, days on market, 12-month trend, bubble risk, buyer profile), and detailed condition adjustments.
 -   **Direct Apify Scraping**: The application directly utilizes Apify actors for scraping various online marketplaces without external workflow tools like n8n.
 -   **HiBid Integration**: Dual-purpose HiBid scraping — active listings with bids feed both Lead Hunter and Classic Hunter as leads, completed/sold listings are stored in `auction_comps` table for valuation comparables. Zero-bid listings are excluded, and location proximity filtering ensures results match the search area.
