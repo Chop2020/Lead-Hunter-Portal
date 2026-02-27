@@ -22,7 +22,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Phone,
+  X,
+  Trash2,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Link } from "wouter";
 import type { Lead, ClassicLead } from "@shared/schema";
 
@@ -60,10 +73,12 @@ function getLeadPhone(lead: PipelineLead): string | null {
 function PipelineCard({
   lead,
   onMove,
+  onDelete,
   isMoving,
 }: {
   lead: PipelineLead;
   onMove: (id: number, leadType: string, newStatus: PipelineStatus) => void;
+  onDelete: (id: number, leadType: string) => void;
   isMoving: boolean;
 }) {
   const currentIndex = PIPELINE_COLUMNS.findIndex(
@@ -73,10 +88,20 @@ function PipelineCard({
 
   return (
     <div
-      className="rounded-lg border p-3 space-y-2 bg-background"
+      className="rounded-lg border p-3 space-y-2 bg-background group relative"
       data-testid={`pipeline-card-${lead._leadType}-${lead.id}`}
     >
-      <div className="flex items-start justify-between gap-2">
+      <Button
+        size="icon"
+        variant="ghost"
+        className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
+        onClick={() => onDelete(lead.id, lead._leadType)}
+        disabled={isMoving}
+        data-testid={`button-delete-${lead._leadType}-${lead.id}`}
+      >
+        <X className="w-3.5 h-3.5" />
+      </Button>
+      <div className="flex items-start justify-between gap-2 pr-6">
         <span className="text-sm font-medium leading-tight line-clamp-2" data-testid={`text-pipeline-title-${lead.id}`}>
           {getLeadTitle(lead)}
         </span>
@@ -167,6 +192,36 @@ export default function Pipeline() {
     queryKey: ["/api/pipeline"],
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async ({ id, leadType }: { id: number; leadType: string }) => {
+      await apiRequest("DELETE", `/api/leads/${id}/pipeline`, { leadType });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+      toast({ title: "Removed from pipeline" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Remove Failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const clearAllMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("DELETE", "/api/pipeline/clear");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+      toast({ title: "Pipeline cleared" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Clear Failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const handleDelete = (id: number, leadType: string) => {
+    deleteMutation.mutate({ id, leadType });
+  };
+
   const moveMutation = useMutation({
     mutationFn: async ({
       id,
@@ -251,8 +306,40 @@ export default function Pipeline() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="text-total-leads">
-          <span>{allLeads.length} total leads in pipeline</span>
+        <div className="flex items-center justify-between" data-testid="text-total-leads">
+          <span className="text-sm text-muted-foreground">{allLeads.length} total leads in pipeline</span>
+          {allLeads.length > 0 && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={clearAllMutation.isPending}
+                  data-testid="button-clear-all-pipeline"
+                >
+                  <Trash2 className="w-4 h-4 mr-1" />
+                  {clearAllMutation.isPending ? "Clearing..." : "Clear All"}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Clear entire pipeline?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This will remove all {allLeads.length} leads from the pipeline. The leads themselves won't be deleted — they'll just be removed from the board.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel data-testid="button-cancel-clear">Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => clearAllMutation.mutate()}
+                    data-testid="button-confirm-clear"
+                  >
+                    Clear All
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </div>
 
         {isLoading ? (
@@ -289,6 +376,7 @@ export default function Pipeline() {
                           key={`${lead._leadType}-${lead.id}`}
                           lead={lead}
                           onMove={handleMove}
+                          onDelete={handleDelete}
                           isMoving={movingId === `${lead._leadType}-${lead.id}`}
                         />
                       ))

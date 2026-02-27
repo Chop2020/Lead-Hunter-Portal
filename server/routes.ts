@@ -3424,6 +3424,45 @@ Return ONLY valid JSON.`;
     }
   });
 
+  app.delete("/api/leads/:id/pipeline", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      const { leadType } = req.body;
+      if (leadType === "classic") {
+        await storage.updateClassicLead(id, { pipelineStatus: null });
+      } else {
+        await storage.updateLead(id, { pipelineStatus: null });
+      }
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/pipeline/clear", async (_req: Request, res: Response) => {
+    try {
+      const [regularLeads, classicLeads] = await Promise.all([
+        storage.getAllLeadsForPipeline(),
+        storage.getAllClassicLeadsForPipeline(),
+      ]);
+      const updates: Promise<any>[] = [];
+      for (const lead of regularLeads) {
+        if (lead.pipelineStatus) {
+          updates.push(storage.updateLead(lead.id, { pipelineStatus: null }));
+        }
+      }
+      for (const lead of classicLeads) {
+        if (lead.pipelineStatus) {
+          updates.push(storage.updateClassicLead(lead.id, { pipelineStatus: null }));
+        }
+      }
+      await Promise.all(updates);
+      res.json({ success: true, cleared: updates.length });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== AUCTION COMPS =====
 
   app.get("/api/auction-comps", async (req: Request, res: Response) => {
