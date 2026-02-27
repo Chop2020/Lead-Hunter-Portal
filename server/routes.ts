@@ -3811,5 +3811,27 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.post("/api/vin-scan", async (req: Request, res: Response) => {
+    try {
+      const { vin } = req.body;
+      if (!vin || typeof vin !== "string") {
+        return res.status(400).json({ message: "VIN is required" });
+      }
+      const sanitized = vin.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "").slice(0, 17);
+      if (sanitized.length !== 17) {
+        return res.status(400).json({ message: "VIN must be exactly 17 valid characters" });
+      }
+      const { execFileSync } = await import("child_process");
+      const script = `import json,sys; from search.vin_scanner import scan_vin_text; print(json.dumps(scan_vin_text(sys.argv[1], quiet=True), default=str))`;
+      const json = execFileSync("python3", ["-c", script, sanitized], {
+        encoding: "utf-8",
+        timeout: 120000,
+      });
+      res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

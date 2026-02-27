@@ -10,12 +10,13 @@ CYAN = "\033[96m"
 RESET = "\033[0m"
 
 
-def calculate_retail_spread(landed_cost, vin=None, mileage=None, zip_code=None, title=None):
+def calculate_retail_spread(landed_cost, vin=None, mileage=None, zip_code=None, title=None, quiet=False):
     retail_result = get_retail_value(
         vin=vin,
         mileage=mileage,
         zip_code=zip_code,
         title=title,
+        quiet=quiet,
     )
 
     retail_price = retail_result.get("retail_price")

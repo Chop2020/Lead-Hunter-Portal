@@ -236,39 +236,43 @@ def _fallback_market_estimate(vin, year, make, model, mileage):
     }
 
 
-def get_retail_value(vin, mileage=None, zip_code=None, title=None):
+def get_retail_value(vin, mileage=None, zip_code=None, title=None, quiet=False):
     year, make, model = _extract_year_make_model(title)
 
-    print(f"\n  {BOLD}[Retail Checker]{RESET} — Looking up ICO / retail value")
-    print(f"      VIN:      {vin}")
-    print(f"      Vehicle:  {title or 'Unknown'}")
-    print(f"      Mileage:  {mileage or 'N/A'}")
-    print(f"      Zip:      {zip_code or 'N/A'}")
+    def _log(msg):
+        if not quiet:
+            print(msg)
+
+    _log(f"\n  {BOLD}[Retail Checker]{RESET} — Looking up ICO / retail value")
+    _log(f"      VIN:      {vin}")
+    _log(f"      Vehicle:  {title or 'Unknown'}")
+    _log(f"      Mileage:  {mileage or 'N/A'}")
+    _log(f"      Zip:      {zip_code or 'N/A'}")
 
     try:
-        print(f"      {CYAN}Trying Carvana...{RESET}")
+        _log(f"      {CYAN}Trying Carvana...{RESET}")
         result = check_carvana_retail(vin, mileage, zip_code, title)
-        print(f"      {GREEN}Carvana: ${result['retail_price']:,} ({result['match_type']}, {result.get('comps_count', 1)} comps){RESET}")
+        _log(f"      {GREEN}Carvana: ${result['retail_price']:,} ({result['match_type']}, {result.get('comps_count', 1)} comps){RESET}")
         return result
     except Exception as e:
-        print(f"      {YELLOW}Carvana failed: {e}{RESET}")
+        _log(f"      {YELLOW}Carvana failed: {e}{RESET}")
 
     try:
-        print(f"      {CYAN}Trying CarMax...{RESET}")
+        _log(f"      {CYAN}Trying CarMax...{RESET}")
         result = check_carmax_retail(vin, mileage, zip_code, title)
-        print(f"      {GREEN}CarMax: ${result['retail_price']:,} ({result['match_type']}, {result.get('comps_count', 1)} comps){RESET}")
+        _log(f"      {GREEN}CarMax: ${result['retail_price']:,} ({result['match_type']}, {result.get('comps_count', 1)} comps){RESET}")
         return result
     except Exception as e:
-        print(f"      {YELLOW}CarMax failed: {e}{RESET}")
+        _log(f"      {YELLOW}CarMax failed: {e}{RESET}")
 
-    print(f"      {YELLOW}Falling back to Market Average estimate...{RESET}")
+    _log(f"      {YELLOW}Falling back to Market Average estimate...{RESET}")
     fallback = _fallback_market_estimate(vin, year, make, model, mileage)
     if fallback:
-        print(f"      {GREEN}Market Est: ${fallback['retail_price']:,} (${fallback['retail_low']:,} - ${fallback['retail_high']:,}){RESET}")
-        print(f"      Method: {fallback['depreciation_pct']}% depreciation over {fallback['age']} years")
+        _log(f"      {GREEN}Market Est: ${fallback['retail_price']:,} (${fallback['retail_low']:,} - ${fallback['retail_high']:,}){RESET}")
+        _log(f"      Method: {fallback['depreciation_pct']}% depreciation over {fallback['age']} years")
         return fallback
 
-    print(f"      {RED}All sources failed — no estimate available{RESET}")
+    _log(f"      {RED}All sources failed — no estimate available{RESET}")
     return {
         "source": "none",
         "match_type": "failed",
