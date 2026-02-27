@@ -5,6 +5,7 @@ import psycopg2
 from intelligence_layers.vision_appraiser import analyze_vehicle_photos
 from intelligence_layers.finance_engine import get_fee_breakdown
 from intelligence_layers.valuation_engine import adjusted_mmr, full_valuation
+from intelligence_layers.arbitrage_logic import calculate_retail_spread, print_arbitrage_result
 
 ANALOG_ERA_MIN = 1995
 ANALOG_ERA_MAX = 2012
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS intelligence_results (
     landed_cost REAL,
     profit_gap REAL,
     repair_buffer REAL DEFAULT 0,
+    retail_price REAL,
+    retail_spread REAL,
+    quick_flip BOOLEAN DEFAULT FALSE,
     buy_score INTEGER,
     vision_details JSONB,
     created_at TIMESTAMP DEFAULT NOW()
@@ -89,8 +93,9 @@ def _store_result(result):
         """INSERT INTO intelligence_results
            (lead_id, lead_type, title, source, asking_price, base_value,
             predicted_autograde, critical_flag, adjustment_label, adjusted_mmr,
-            max_bid, buyer_premium, landed_cost, profit_gap, repair_buffer, buy_score, vision_details)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            max_bid, buyer_premium, landed_cost, profit_gap, repair_buffer,
+            retail_price, retail_spread, quick_flip, buy_score, vision_details)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            RETURNING id""",
         (
             result.get("lead_id"),
@@ -108,6 +113,9 @@ def _store_result(result):
             result.get("landed_cost"),
             result.get("profit_gap"),
             result.get("repair_buffer", 0),
+            result.get("retail_price"),
+            result.get("retail_spread"),
+            result.get("quick_flip", False),
             result.get("buy_score"),
             json.dumps(result.get("vision_details")) if result.get("vision_details") else None,
         ),
@@ -126,6 +134,9 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
     base_value = lead.get("wholesale_value") or lead.get("base_value") or asking_price
     lead_id = lead.get("id")
     lead_type = lead.get("lead_type", "regular")
+    vin = lead.get("vin")
+    mileage = lead.get("mileage")
+    zip_code = lead.get("zip_code") or lead.get("location")
 
     print(f"\n{CYAN}{BOLD}{'='*60}{RESET}")
     print(f"{CYAN}{BOLD}  INTELLIGENCE PIPELINE: {title}{RESET}")
@@ -186,15 +197,29 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
 
     profit_gap = raw_profit - repair_buffer
 
+    step = 4
     if repair_buffer > 0:
-        print(f"\n  {BOLD}[4] Repair Buffer{RESET}")
+        print(f"\n  {BOLD}[{step}] Repair Buffer{RESET}")
         print(f"      {YELLOW}Analog Era ({vehicle_year}) — ${repair_buffer:,} Mechanical Mystery buffer applied{RESET}")
         print(f"      Raw Profit:    ${raw_profit:>10,.0f}")
         print(f"      Buffer:        ${repair_buffer:>10,}")
         print(f"      {BOLD}Net Profit:    ${profit_gap:>10,.0f}{RESET}")
-        print(f"\n  {BOLD}[5] Profit Bar{RESET}")
+        step += 1
+
+    arb = {"retail_price": None, "retail_spread": None, "quick_flip": False}
+    if vin:
+        print(f"\n  {BOLD}[{step}] Retail Arbitrage{RESET} — Checking instant retail offers...")
+        arb = calculate_retail_spread(
+            landed_cost=landed_cost, vin=vin, mileage=mileage,
+            zip_code=zip_code, title=title,
+        )
+        print_arbitrage_result(arb)
+        step += 1
     else:
-        print(f"\n  {BOLD}[4] Profit Bar{RESET}")
+        print(f"\n  {BOLD}[{step}] Retail Arbitrage{RESET} — {YELLOW}No VIN, skipping retail check{RESET}")
+        step += 1
+
+    print(f"\n  {BOLD}[{step}] Profit Bar{RESET}")
     print(f"      {_profit_bar(profit_gap)}")
 
     result = {
@@ -213,6 +238,9 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
         "landed_cost": landed_cost,
         "profit_gap": profit_gap,
         "repair_buffer": repair_buffer,
+        "retail_price": arb.get("retail_price"),
+        "retail_spread": arb.get("retail_spread"),
+        "quick_flip": arb.get("quick_flip", False),
         "buy_score": mmr["buy_score"],
         "vision_details": vision_details,
     }
@@ -239,11 +267,17 @@ def process_leads_batch(leads, target_profit=2000):
     marginal = [r for r in results if r["buy_score"] > 0 and 0 < r["profit_gap"] < 3000]
     passes = [r for r in results if r["buy_score"] == 0 or r["profit_gap"] <= 0]
 
+    flips = [r for r in results if r.get("quick_flip")]
+
     print(f"\n{BOLD}{'='*60}{RESET}")
     print(f"{BOLD}  BATCH SUMMARY: {len(leads)} leads processed{RESET}")
-    print(f"    {GREEN}Strong Buys: {len(buys)}{RESET}")
-    print(f"    {YELLOW}Marginal:    {len(marginal)}{RESET}")
-    print(f"    {RED}Pass:        {len(passes)}{RESET}")
+    print(f"    {GREEN}Strong Buys:  {len(buys)}{RESET}")
+    print(f"    {YELLOW}Marginal:     {len(marginal)}{RESET}")
+    print(f"    {RED}Pass:         {len(passes)}{RESET}")
+    if flips:
+        print(f"    {GREEN}{BOLD}⚡ Quick Flips: {len(flips)}{RESET}")
+        for f in flips:
+            print(f"      → {f['title']} (spread ${f['retail_spread']:,})")
     print(f"{BOLD}{'='*60}{RESET}\n")
 
     return results
