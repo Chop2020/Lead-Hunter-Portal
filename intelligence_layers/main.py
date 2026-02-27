@@ -1,9 +1,14 @@
 import os
+import re
 import json
 import psycopg2
 from intelligence_layers.vision_appraiser import analyze_vehicle_photos
 from intelligence_layers.finance_engine import get_fee_breakdown
 from intelligence_layers.valuation_engine import adjusted_mmr, full_valuation
+
+ANALOG_ERA_MIN = 1995
+ANALOG_ERA_MAX = 2012
+MECHANICAL_MYSTERY_BUFFER = 1000
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
@@ -24,6 +29,7 @@ CREATE TABLE IF NOT EXISTS intelligence_results (
     buyer_premium REAL,
     landed_cost REAL,
     profit_gap REAL,
+    repair_buffer REAL DEFAULT 0,
     buy_score INTEGER,
     vision_details JSONB,
     created_at TIMESTAMP DEFAULT NOW()
@@ -37,6 +43,15 @@ CYAN = "\033[96m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 BAR_CHAR = "█"
+
+
+def _extract_year(title):
+    match = re.search(r'\b(19|20)\d{2}\b', title or "")
+    return int(match.group()) if match else None
+
+
+def _is_analog_era(year):
+    return year is not None and ANALOG_ERA_MIN <= year <= ANALOG_ERA_MAX
 
 
 def _profit_bar(profit_gap, width=30):
@@ -74,8 +89,8 @@ def _store_result(result):
         """INSERT INTO intelligence_results
            (lead_id, lead_type, title, source, asking_price, base_value,
             predicted_autograde, critical_flag, adjustment_label, adjusted_mmr,
-            max_bid, buyer_premium, landed_cost, profit_gap, buy_score, vision_details)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            max_bid, buyer_premium, landed_cost, profit_gap, repair_buffer, buy_score, vision_details)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            RETURNING id""",
         (
             result.get("lead_id"),
@@ -92,6 +107,7 @@ def _store_result(result):
             result.get("buyer_premium"),
             result.get("landed_cost"),
             result.get("profit_gap"),
+            result.get("repair_buffer", 0),
             result.get("buy_score"),
             json.dumps(result.get("vision_details")) if result.get("vision_details") else None,
         ),
@@ -161,9 +177,24 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
     print(f"      Max Bid:       ${bid['max_bid']:>10,.0f}")
     print(f"      Buy Score:     {mmr['buy_score']}/100")
 
-    profit_gap = mmr["adjusted_value"] - landed_cost
+    raw_profit = mmr["adjusted_value"] - landed_cost
 
-    print(f"\n  {BOLD}[4] Profit Bar{RESET}")
+    vehicle_year = _extract_year(title)
+    repair_buffer = 0
+    if _is_analog_era(vehicle_year):
+        repair_buffer = MECHANICAL_MYSTERY_BUFFER
+
+    profit_gap = raw_profit - repair_buffer
+
+    if repair_buffer > 0:
+        print(f"\n  {BOLD}[4] Repair Buffer{RESET}")
+        print(f"      {YELLOW}Analog Era ({vehicle_year}) — ${repair_buffer:,} Mechanical Mystery buffer applied{RESET}")
+        print(f"      Raw Profit:    ${raw_profit:>10,.0f}")
+        print(f"      Buffer:        ${repair_buffer:>10,}")
+        print(f"      {BOLD}Net Profit:    ${profit_gap:>10,.0f}{RESET}")
+        print(f"\n  {BOLD}[5] Profit Bar{RESET}")
+    else:
+        print(f"\n  {BOLD}[4] Profit Bar{RESET}")
     print(f"      {_profit_bar(profit_gap)}")
 
     result = {
@@ -181,6 +212,7 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
         "buyer_premium": bid["buyer_premium"],
         "landed_cost": landed_cost,
         "profit_gap": profit_gap,
+        "repair_buffer": repair_buffer,
         "buy_score": mmr["buy_score"],
         "vision_details": vision_details,
     }
