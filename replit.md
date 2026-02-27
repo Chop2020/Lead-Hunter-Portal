@@ -33,6 +33,7 @@ A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. Th
 -   **Profit Calculator**: Built into the Appraisal Tool, calculates total investment, projected sale price, estimated profit, and profit margin with color-coded display.
 -   **Deal Score v2**: Composite lead scoring (0-100) combining seller motivation (40%), price-vs-market-value (35%), and listing age (25%) with bonus/penalty signals. Computed server-side after AI analysis, stored in `deal_score` and `deal_score_breakdown` columns. Displayed as a visual bar with component breakdown on lead cards and detail views.
 -   **Quick Scan Mode**: Mobile-optimized page (`/quick-scan`) for rapid VIN scanning at auctions or lots. Opens camera, scans VIN barcode, instantly decodes via NHTSA + AI valuation — no extra taps. Shows wholesale/retail estimates with option to go to full appraisal.
+-   **Retail Checker**: `scrapers/retail_checker.py` — Looks up retail/ICO values for leads by VIN. Tries Carvana search scraper first, then CarMax, then falls back to an algorithmic Market Average estimate using NHTSA VIN decode + depreciation curve. Supports single and batch lookups.
 -   **Duplicate Detection**: Flags duplicate listings across scrapes.
 -   **Mobile-Friendly Design**: The application is designed to be responsive and mobile-friendly using Tailwind CSS, including features like a VIN barcode/QR scanner.
 
