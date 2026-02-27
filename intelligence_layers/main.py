@@ -147,11 +147,16 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
     print(f"      {BOLD}Landed Cost:   ${landed_cost:>10,.0f}{RESET}")
 
     print(f"\n  {BOLD}[3] Valuation Engine{RESET} — Computing Adjusted MMR...")
-    val = full_valuation(base_value, source, predicted_autograde, critical_flag, target_profit)
+    val = full_valuation(base_value, source, predicted_autograde, critical_flag, target_profit, title=title)
     mmr = val["mmr"]
     bid = val["bid_calculator"]
     print(f"      Base Value:    ${mmr['base_value']:>10,.0f}")
     print(f"      Adjustment:    {mmr['adjustment_label']}")
+    if mmr.get("pre_market_value") and mmr["pre_market_value"] != mmr["adjusted_value"]:
+        print(f"      Pre-Market:    ${mmr['pre_market_value']:>10,.0f}")
+    market = mmr.get("market_condition", {})
+    if market.get("applied_labels"):
+        print(f"      Market:        {', '.join(market['applied_labels'])} ({market['combined_multiplier']}x)")
     print(f"      {BOLD}Adjusted MMR:  ${mmr['adjusted_value']:>10,.0f}{RESET}")
     print(f"      Max Bid:       ${bid['max_bid']:>10,.0f}")
     print(f"      Buy Score:     {mmr['buy_score']}/100")
