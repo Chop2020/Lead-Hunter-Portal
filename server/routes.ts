@@ -3745,5 +3745,32 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.get("/api/arbitrage-report", async (_req: Request, res: Response) => {
+    try {
+      const { execSync } = await import("child_process");
+      const html = execSync(
+        'python3 -c "from intelligence_layers.dashboard_service import generate_arbitrage_report; print(generate_arbitrage_report())"',
+        { encoding: "utf-8", timeout: 15000 }
+      );
+      res.setHeader("Content-Type", "text/html");
+      res.send(html);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/arbitrage-report/data", async (_req: Request, res: Response) => {
+    try {
+      const { execSync } = await import("child_process");
+      const json = execSync(
+        'python3 -c "import json; from intelligence_layers.dashboard_service import generate_arbitrage_data; print(json.dumps(generate_arbitrage_data()))"',
+        { encoding: "utf-8", timeout: 15000 }
+      );
+      res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }
