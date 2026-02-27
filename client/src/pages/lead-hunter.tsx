@@ -312,8 +312,8 @@ export default function LeadHunter() {
           </div>
         </div>
 
-        <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
-          <div className="lg:col-span-1 space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="space-y-6">
             <Card className="overflow-visible">
               <div className="p-4 sm:p-6 space-y-5">
                 <div className="py-4">
@@ -539,26 +539,26 @@ export default function LeadHunter() {
             </Card>
           </div>
 
-          <div className={showLeadsPanel ? "lg:col-span-1 space-y-6" : "lg:col-span-2 space-y-6"}>
-            <Card className="h-[250px] sm:h-[300px] flex flex-col">
-              <StatusLog logs={logs} isActive={isHunting} />
-            </Card>
-            <div className="h-[230px] sm:h-[280px]">
-              <AuditFeed />
-            </div>
-          </div>
-
-          {showLeadsPanel && (
-            <div className="lg:col-span-2">
-              <div className="h-[400px] sm:h-[600px]">
+          <div className="space-y-6">
+            {showLeadsPanel ? (
+              <div className="h-[500px] sm:h-[700px]">
                 <LeadsPanel
                   scrapeId={selectedScrapeId}
                   targetArea={selectedScrapeArea}
                   onClose={() => setSelectedScrapeId(null)}
                 />
               </div>
-            </div>
-          )}
+            ) : (
+              <>
+                <Card className="h-[250px] sm:h-[300px] flex flex-col">
+                  <StatusLog logs={logs} isActive={isHunting} />
+                </Card>
+                <div className="h-[230px] sm:h-[280px]">
+                  <AuditFeed />
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
