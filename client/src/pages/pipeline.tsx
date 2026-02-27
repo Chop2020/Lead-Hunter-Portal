@@ -251,10 +251,14 @@ export default function Pipeline() {
           </div>
         </div>
 
+        <div className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="text-total-leads">
+          <span>{allLeads.length} total leads in pipeline</span>
+        </div>
+
         {isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="flex gap-4 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-visible">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="space-y-3">
+              <div key={i} className="min-w-[260px] lg:min-w-0 space-y-3">
                 <Skeleton className="h-8 w-full rounded-md" />
                 <Skeleton className="h-24 w-full rounded-lg" />
                 <Skeleton className="h-24 w-full rounded-lg" />
@@ -262,9 +266,9 @@ export default function Pipeline() {
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" data-testid="pipeline-board">
+          <div className="flex gap-4 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-visible" data-testid="pipeline-board">
             {columns.map((col) => (
-              <div key={col.key} className="space-y-3" data-testid={`pipeline-column-${col.key}`}>
+              <div key={col.key} className="min-w-[260px] lg:min-w-0 space-y-3" data-testid={`pipeline-column-${col.key}`}>
                 <div className="flex items-center gap-2">
                   <div className={`w-2.5 h-2.5 rounded-full ${col.color}`} />
                   <span className="text-sm font-medium">{col.label}</span>
@@ -273,7 +277,7 @@ export default function Pipeline() {
                   </span>
                 </div>
 
-                <ScrollArea className="h-[calc(100vh-200px)]">
+                <ScrollArea className="h-[calc(100vh-220px)]">
                   <div className="space-y-2 pr-2">
                     {col.leads.length === 0 ? (
                       <div className="rounded-lg border border-dashed p-4 text-center">

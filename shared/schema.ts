@@ -295,6 +295,7 @@ export const savedAppraisals = pgTable("saved_appraisals", {
   psiCost: integer("psi_cost"),
   targetProfit: integer("target_profit"),
   notes: text("notes"),
+  folder: text("folder"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

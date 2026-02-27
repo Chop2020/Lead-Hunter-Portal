@@ -3715,6 +3715,26 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.patch("/api/saved-appraisals/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { z } = await import("zod");
+      const patchSchema = z.object({
+        folder: z.string().nullable().optional(),
+        notes: z.string().nullable().optional(),
+      }).strict();
+      const parsed = patchSchema.parse(req.body);
+      const appraisal = await storage.updateSavedAppraisal(id, parsed);
+      if (!appraisal) return res.status(404).json({ message: "Not found" });
+      res.json(appraisal);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid update data", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.delete("/api/saved-appraisals/:id", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);

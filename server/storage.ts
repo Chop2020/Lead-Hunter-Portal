@@ -61,6 +61,7 @@ export interface IStorage {
   createSavedAppraisal(appraisal: InsertSavedAppraisal): Promise<SavedAppraisal>;
   getSavedAppraisals(): Promise<SavedAppraisal[]>;
   getSavedAppraisalById(id: number): Promise<SavedAppraisal | undefined>;
+  updateSavedAppraisal(id: number, updates: Partial<InsertSavedAppraisal>): Promise<SavedAppraisal | undefined>;
   deleteSavedAppraisal(id: number): Promise<void>;
 }
 
@@ -297,6 +298,11 @@ export class DatabaseStorage implements IStorage {
 
   async getSavedAppraisalById(id: number): Promise<SavedAppraisal | undefined> {
     const result = await db.select().from(savedAppraisals).where(eq(savedAppraisals.id, id)).limit(1);
+    return result[0];
+  }
+
+  async updateSavedAppraisal(id: number, updates: Partial<InsertSavedAppraisal>): Promise<SavedAppraisal | undefined> {
+    const result = await db.update(savedAppraisals).set(updates).where(eq(savedAppraisals.id, id)).returning();
     return result[0];
   }
 
