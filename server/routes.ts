@@ -3811,6 +3811,44 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.post("/api/search/initiate", async (req: Request, res: Response) => {
+    try {
+      const { location, radius, keyword } = req.body;
+      if (!location || typeof location !== "string") {
+        return res.status(400).json({ message: "Location is required" });
+      }
+      const rad = parseInt(radius) || 50;
+      const kw = keyword || "car";
+      const { execFileSync } = await import("child_process");
+      const script = `import json,sys; from search.search_module import initiate_search; print(json.dumps(initiate_search(sys.argv[1], radius=int(sys.argv[2]), keyword=sys.argv[3], quiet=True), default=str))`;
+      const json = execFileSync("python3", ["-c", script, location, String(rad), kw], {
+        encoding: "utf-8",
+        timeout: 300000,
+      });
+      res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/search/transport-quote", async (req: Request, res: Response) => {
+    try {
+      const { location } = req.body;
+      if (!location || typeof location !== "string") {
+        return res.status(400).json({ message: "Location is required" });
+      }
+      const { execFileSync } = await import("child_process");
+      const script = `import json,sys; from search.search_module import calculate_transport_for_lead; print(json.dumps(calculate_transport_for_lead(sys.argv[1]), default=str))`;
+      const json = execFileSync("python3", ["-c", script, location], {
+        encoding: "utf-8",
+        timeout: 30000,
+      });
+      res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/vin-scan", async (req: Request, res: Response) => {
     try {
       const { vin } = req.body;
