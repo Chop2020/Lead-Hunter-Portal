@@ -1,0 +1,244 @@
+import os
+import json
+import psycopg2
+from intelligence_layers.vision_appraiser import analyze_vehicle_photos
+from intelligence_layers.finance_engine import get_fee_breakdown
+from intelligence_layers.valuation_engine import adjusted_mmr, full_valuation
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+CREATE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS intelligence_results (
+    id SERIAL PRIMARY KEY,
+    lead_id INTEGER,
+    lead_type TEXT DEFAULT 'regular',
+    title TEXT,
+    source TEXT,
+    asking_price REAL,
+    base_value REAL,
+    predicted_autograde REAL,
+    critical_flag BOOLEAN DEFAULT FALSE,
+    adjustment_label TEXT,
+    adjusted_mmr REAL,
+    max_bid REAL,
+    buyer_premium REAL,
+    landed_cost REAL,
+    profit_gap REAL,
+    buy_score INTEGER,
+    vision_details JSONB,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+"""
+
+GREEN = "\033[92m"
+RED = "\033[91m"
+YELLOW = "\033[93m"
+CYAN = "\033[96m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+BAR_CHAR = "█"
+
+
+def _profit_bar(profit_gap, width=30):
+    if profit_gap >= 3000:
+        color = GREEN
+        label = "STRONG BUY"
+    elif profit_gap > 0:
+        color = YELLOW
+        label = "MARGINAL"
+    else:
+        color = RED
+        label = "NO DEAL"
+
+    max_range = 6000
+    ratio = max(0, min(1, abs(profit_gap) / max_range))
+    filled = int(ratio * width)
+    bar = BAR_CHAR * filled + "░" * (width - filled)
+    sign = "+" if profit_gap >= 0 else "-"
+    return f"{color}{bar} {sign}${abs(profit_gap):,.0f} [{label}]{RESET}"
+
+
+def _init_db():
+    conn = psycopg2.connect(DATABASE_URL)
+    cur = conn.cursor()
+    cur.execute(CREATE_TABLE_SQL)
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def _store_result(result):
+    conn = psycopg2.connect(DATABASE_URL)
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO intelligence_results
+           (lead_id, lead_type, title, source, asking_price, base_value,
+            predicted_autograde, critical_flag, adjustment_label, adjusted_mmr,
+            max_bid, buyer_premium, landed_cost, profit_gap, buy_score, vision_details)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+           RETURNING id""",
+        (
+            result.get("lead_id"),
+            result.get("lead_type", "regular"),
+            result.get("title"),
+            result.get("source"),
+            result.get("asking_price"),
+            result.get("base_value"),
+            result.get("predicted_autograde"),
+            result.get("critical_flag", False),
+            result.get("adjustment_label"),
+            result.get("adjusted_mmr"),
+            result.get("max_bid"),
+            result.get("buyer_premium"),
+            result.get("landed_cost"),
+            result.get("profit_gap"),
+            result.get("buy_score"),
+            json.dumps(result.get("vision_details")) if result.get("vision_details") else None,
+        ),
+    )
+    row_id = cur.fetchone()[0]
+    conn.commit()
+    cur.close()
+    conn.close()
+    return row_id
+
+
+def process_lead(lead, photo_urls=None, target_profit=2000):
+    title = lead.get("title", "Unknown Vehicle")
+    source = lead.get("source", "hibid")
+    asking_price = lead.get("price", 0)
+    base_value = lead.get("wholesale_value") or lead.get("base_value") or asking_price
+    lead_id = lead.get("id")
+    lead_type = lead.get("lead_type", "regular")
+
+    print(f"\n{CYAN}{BOLD}{'='*60}{RESET}")
+    print(f"{CYAN}{BOLD}  INTELLIGENCE PIPELINE: {title}{RESET}")
+    print(f"{CYAN}{'='*60}{RESET}")
+
+    predicted_autograde = None
+    critical_flag = False
+    vision_details = None
+
+    if photo_urls:
+        print(f"\n  {BOLD}[1] Vision AI{RESET} — Analyzing {len(photo_urls)} photo(s)...")
+        try:
+            vision = analyze_vehicle_photos(photo_urls)
+            predicted_autograde = vision.get("predicted_autograde")
+            critical_flag = vision.get("critical_flag", False)
+            vision_details = vision.get("findings")
+            grade_color = GREEN if predicted_autograde >= 4 else (YELLOW if predicted_autograde >= 2.5 else RED)
+            print(f"      AutoGrade: {grade_color}{predicted_autograde}/5.0{RESET}")
+            if critical_flag:
+                print(f"      {RED}{BOLD}⚠ CRITICAL: Warning light detected — Buy Score forced to 0{RESET}")
+            if vision.get("detected_warning_lights"):
+                print(f"      Lights: {', '.join(vision['detected_warning_lights'])}")
+        except Exception as e:
+            print(f"      {YELLOW}Vision skipped: {e}{RESET}")
+    else:
+        print(f"\n  {BOLD}[1] Vision AI{RESET} — No photos provided, skipping")
+
+    print(f"\n  {BOLD}[2] Finance Engine{RESET} — Calculating landed cost...")
+    fees = get_fee_breakdown(asking_price, source)
+    landed_cost = fees["total_out_of_pocket"]
+    print(f"      Hammer Price:  ${asking_price:>10,.0f}")
+    print(f"      Buyer Premium: ${fees['buyer_premium']:>10,.0f}  ({fees['buyer_premium_rate']})")
+    print(f"      Transport:     ${fees['transport_buffer']:>10,}")
+    print(f"      PSI:           ${fees['psi_fee']:>10,}")
+    print(f"      {BOLD}Landed Cost:   ${landed_cost:>10,.0f}{RESET}")
+
+    print(f"\n  {BOLD}[3] Valuation Engine{RESET} — Computing Adjusted MMR...")
+    val = full_valuation(base_value, source, predicted_autograde, critical_flag, target_profit)
+    mmr = val["mmr"]
+    bid = val["bid_calculator"]
+    print(f"      Base Value:    ${mmr['base_value']:>10,.0f}")
+    print(f"      Adjustment:    {mmr['adjustment_label']}")
+    print(f"      {BOLD}Adjusted MMR:  ${mmr['adjusted_value']:>10,.0f}{RESET}")
+    print(f"      Max Bid:       ${bid['max_bid']:>10,.0f}")
+    print(f"      Buy Score:     {mmr['buy_score']}/100")
+
+    profit_gap = mmr["adjusted_value"] - landed_cost
+
+    print(f"\n  {BOLD}[4] Profit Bar{RESET}")
+    print(f"      {_profit_bar(profit_gap)}")
+
+    result = {
+        "lead_id": lead_id,
+        "lead_type": lead_type,
+        "title": title,
+        "source": source,
+        "asking_price": asking_price,
+        "base_value": base_value,
+        "predicted_autograde": predicted_autograde,
+        "critical_flag": critical_flag,
+        "adjustment_label": mmr["adjustment_label"],
+        "adjusted_mmr": mmr["adjusted_value"],
+        "max_bid": bid["max_bid"],
+        "buyer_premium": bid["buyer_premium"],
+        "landed_cost": landed_cost,
+        "profit_gap": profit_gap,
+        "buy_score": mmr["buy_score"],
+        "vision_details": vision_details,
+    }
+
+    try:
+        _init_db()
+        row_id = _store_result(result)
+        print(f"\n  {GREEN}Stored as intelligence_results #{row_id}{RESET}")
+    except Exception as e:
+        print(f"\n  {RED}DB store failed: {e}{RESET}")
+
+    print(f"{CYAN}{'='*60}{RESET}\n")
+    return result
+
+
+def process_leads_batch(leads, target_profit=2000):
+    results = []
+    for lead in leads:
+        photo_urls = lead.get("photo_urls") or lead.get("photos")
+        r = process_lead(lead, photo_urls=photo_urls, target_profit=target_profit)
+        results.append(r)
+
+    buys = [r for r in results if r["buy_score"] > 0 and r["profit_gap"] >= 3000]
+    marginal = [r for r in results if r["buy_score"] > 0 and 0 < r["profit_gap"] < 3000]
+    passes = [r for r in results if r["buy_score"] == 0 or r["profit_gap"] <= 0]
+
+    print(f"\n{BOLD}{'='*60}{RESET}")
+    print(f"{BOLD}  BATCH SUMMARY: {len(leads)} leads processed{RESET}")
+    print(f"    {GREEN}Strong Buys: {len(buys)}{RESET}")
+    print(f"    {YELLOW}Marginal:    {len(marginal)}{RESET}")
+    print(f"    {RED}Pass:        {len(passes)}{RESET}")
+    print(f"{BOLD}{'='*60}{RESET}\n")
+
+    return results
+
+
+if __name__ == "__main__":
+    test_leads = [
+        {
+            "id": 1,
+            "title": "2019 Honda Accord EX-L — Clean Title",
+            "source": "hibid",
+            "price": 12000,
+            "wholesale_value": 16500,
+            "lead_type": "regular",
+        },
+        {
+            "id": 2,
+            "title": "2017 Ford F-150 XLT — Runs Great",
+            "source": "cars_and_bids",
+            "price": 18000,
+            "wholesale_value": 22000,
+            "lead_type": "regular",
+        },
+        {
+            "id": 3,
+            "title": "2015 BMW 328i — Needs Work",
+            "source": "wholesale",
+            "price": 6000,
+            "wholesale_value": 8500,
+            "lead_type": "regular",
+        },
+    ]
+
+    print(f"\n{BOLD}Running Intelligence Pipeline (no photos — vision skipped){RESET}\n")
+    process_leads_batch(test_leads)
