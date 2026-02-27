@@ -6,6 +6,7 @@ from intelligence_layers.vision_appraiser import analyze_vehicle_photos
 from intelligence_layers.finance_engine import get_fee_breakdown
 from intelligence_layers.valuation_engine import adjusted_mmr, full_valuation
 from intelligence_layers.arbitrage_logic import calculate_retail_spread, print_arbitrage_result
+from intelligence_layers.dashboard_service import print_verification_section, enrich_result_with_links
 
 ANALOG_ERA_MIN = 1995
 ANALOG_ERA_MAX = 2012
@@ -221,11 +222,23 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
 
     print(f"\n  {BOLD}[{step}] Profit Bar{RESET}")
     print(f"      {_profit_bar(profit_gap)}")
+    step += 1
+
+    if vin:
+        print(f"\n  {BOLD}[{step}] Manual Verification{RESET}")
+        print_verification_section(
+            vin=vin,
+            buy_score=mmr["buy_score"],
+            retail_spread=arb.get("retail_spread"),
+            quick_flip=arb.get("quick_flip", False),
+            title=title,
+        )
 
     result = {
         "lead_id": lead_id,
         "lead_type": lead_type,
         "title": title,
+        "vin": vin,
         "source": source,
         "asking_price": asking_price,
         "base_value": base_value,
@@ -244,6 +257,8 @@ def process_lead(lead, photo_urls=None, target_profit=2000):
         "buy_score": mmr["buy_score"],
         "vision_details": vision_details,
     }
+
+    result = enrich_result_with_links(result)
 
     try:
         _init_db()
