@@ -99,7 +99,7 @@ def _fetch_leads_with_retail():
     cur = conn.cursor()
     cur.execute("""
         SELECT id, title, source, asking_price, landed_cost, retail_price,
-               retail_spread, quick_flip, buy_score, created_at
+               retail_spread, quick_flip, buy_score, created_at, vin
         FROM intelligence_results
         WHERE retail_price IS NOT NULL
         ORDER BY retail_spread DESC NULLS LAST
@@ -239,6 +239,7 @@ def generate_arbitrage_report():
 
 def generate_arbitrage_data():
     leads = _fetch_leads_with_retail()
+    now = datetime.utcnow().isoformat() + "Z"
     results = []
     for lead in leads:
         year, make, model = _parse_title(lead["title"])
@@ -248,9 +249,21 @@ def generate_arbitrage_data():
         flip_margin = retail_offer - landed_cost
         category, _ = _flip_category(flip_margin)
 
+        vin = lead.get("vin") or ""
+        year_int = 0
+        try:
+            year_int = int(year)
+        except (ValueError, TypeError):
+            pass
+
+        carmax_link = ""
+        if vin:
+            carmax_link = f"{CARMAX_OFFER_URL}?vin={quote(vin)}"
+
         results.append({
             "id": lead["id"],
             "year": year,
+            "year_int": year_int,
             "make": make,
             "model": model,
             "source": lead.get("source", ""),
@@ -260,8 +273,11 @@ def generate_arbitrage_data():
             "flip_margin": flip_margin,
             "category": category,
             "buy_score": lead.get("buy_score"),
+            "vin": vin,
+            "carmax_link": carmax_link,
+            "created_at": str(lead.get("created_at", "")),
         })
-    return results
+    return {"leads": results, "generated_at": now}
 
 
 if __name__ == "__main__":

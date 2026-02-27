@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS intelligence_results (
     quick_flip BOOLEAN DEFAULT FALSE,
     buy_score INTEGER,
     vision_details JSONB,
+    vin TEXT,
     created_at TIMESTAMP DEFAULT NOW()
 );
 """
@@ -95,8 +96,8 @@ def _store_result(result):
            (lead_id, lead_type, title, source, asking_price, base_value,
             predicted_autograde, critical_flag, adjustment_label, adjusted_mmr,
             max_bid, buyer_premium, landed_cost, profit_gap, repair_buffer,
-            retail_price, retail_spread, quick_flip, buy_score, vision_details)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            retail_price, retail_spread, quick_flip, buy_score, vision_details, vin)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            RETURNING id""",
         (
             result.get("lead_id"),
@@ -119,6 +120,7 @@ def _store_result(result):
             result.get("quick_flip", False),
             result.get("buy_score"),
             json.dumps(result.get("vision_details")) if result.get("vision_details") else None,
+            result.get("vin"),
         ),
     )
     row_id = cur.fetchone()[0]

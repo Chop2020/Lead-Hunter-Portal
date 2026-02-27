@@ -12,6 +12,7 @@ import AppraisalTool from "@/pages/appraisal-tool";
 import Pipeline from "@/pages/pipeline";
 import QuickScan from "@/pages/quick-scan";
 import SavedAppraisals from "@/pages/saved-appraisals";
+import Dashboard from "@/pages/dashboard";
 import { useEffect } from "react";
 
 function Router() {
@@ -25,6 +26,7 @@ function Router() {
       <Route path="/pipeline" component={Pipeline} />
       <Route path="/quick-scan" component={QuickScan} />
       <Route path="/saved-appraisals" component={SavedAppraisals} />
+      <Route path="/dashboard" component={Dashboard} />
       <Route component={NotFound} />
     </Switch>
   );
