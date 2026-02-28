@@ -3992,5 +3992,101 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.get("/api/retail-estimates/bulk", async (req: Request, res: Response) => {
+    try {
+      const vinsParam = req.query.vins as string;
+      if (!vinsParam) {
+        return res.json([]);
+      }
+      const vins = vinsParam.split(",").map(v => v.trim().toUpperCase()).filter(Boolean);
+      const estimates = await storage.getRetailEstimatesByVins(vins);
+      res.json(estimates);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/retail-estimates/:vin", async (req: Request, res: Response) => {
+    try {
+      const vin = req.params.vin.toUpperCase();
+      const estimates = await storage.getRetailEstimatesByVin(vin);
+      res.json(estimates);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/retail-estimates/check", async (req: Request, res: Response) => {
+    try {
+      const checkSchema = z.object({
+        vin: z.string().min(1),
+        leadId: z.number().int().positive().optional().nullable(),
+        title: z.string().optional().nullable(),
+        mileage: z.number().int().min(0).max(999999).optional().nullable(),
+      });
+      const parsed_body = checkSchema.parse(req.body);
+      const sanitized = parsed_body.vin.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "").slice(0, 17);
+      if (sanitized.length < 11) {
+        return res.status(400).json({ message: "VIN too short" });
+      }
+
+      const { execFile } = await import("child_process");
+      const { promisify } = await import("util");
+      const execFileAsync = promisify(execFile);
+      const script = `
+import json, sys
+from scrapers.retail_checker import get_retail_value
+r = get_retail_value(
+    vin=sys.argv[1],
+    mileage=int(sys.argv[2]) if sys.argv[2] != 'None' else None,
+    title=sys.argv[3] if sys.argv[3] != 'None' else None,
+    quiet=True
+)
+print(json.dumps(r, default=str))
+`;
+      const { stdout } = await execFileAsync("python3", [
+        "-c", script,
+        sanitized,
+        parsed_body.mileage ? String(parsed_body.mileage) : "None",
+        parsed_body.title || "None",
+      ], { encoding: "utf-8", timeout: 180000 });
+      const result = stdout.trim();
+
+      const parsed = JSON.parse(result);
+
+      if (parsed.retail_price != null) {
+        await storage.createRetailEstimate({
+          leadId: parsed_body.leadId || null,
+          vin: sanitized,
+          source: parsed.source || "unknown",
+          retailPrice: parsed.retail_price,
+          retailLow: parsed.retail_low || null,
+          retailHigh: parsed.retail_high || null,
+          matchType: parsed.match_type || null,
+          compsCount: parsed.comps_count || null,
+          method: parsed.method || null,
+          error: null,
+        });
+      } else {
+        await storage.createRetailEstimate({
+          leadId: parsed_body.leadId || null,
+          vin: sanitized,
+          source: parsed.source || "none",
+          retailPrice: null,
+          retailLow: null,
+          retailHigh: null,
+          matchType: parsed.match_type || "failed",
+          compsCount: null,
+          method: null,
+          error: parsed.error || "Lookup failed",
+        });
+      }
+
+      res.json(parsed);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

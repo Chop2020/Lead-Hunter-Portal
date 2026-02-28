@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, type RetailEstimate, type InsertRetailEstimate, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles, retailEstimates } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
@@ -70,6 +70,9 @@ export interface IStorage {
   updateDealerProfile(id: number, updates: Partial<InsertDealerProfile>): Promise<DealerProfile | undefined>;
   deleteDealerProfile(id: number): Promise<void>;
   setActiveDealerProfile(id: number): Promise<void>;
+  createRetailEstimate(estimate: InsertRetailEstimate): Promise<RetailEstimate>;
+  getRetailEstimatesByVin(vin: string): Promise<RetailEstimate[]>;
+  getRetailEstimatesByVins(vins: string[]): Promise<RetailEstimate[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -348,6 +351,20 @@ export class DatabaseStorage implements IStorage {
   async setActiveDealerProfile(id: number): Promise<void> {
     await db.update(dealerProfiles).set({ isActive: false }).where(eq(dealerProfiles.isActive, true));
     await db.update(dealerProfiles).set({ isActive: true }).where(eq(dealerProfiles.id, id));
+  }
+
+  async createRetailEstimate(estimate: InsertRetailEstimate): Promise<RetailEstimate> {
+    const result = await db.insert(retailEstimates).values(estimate).returning();
+    return result[0];
+  }
+
+  async getRetailEstimatesByVin(vin: string): Promise<RetailEstimate[]> {
+    return db.select().from(retailEstimates).where(eq(retailEstimates.vin, vin)).orderBy(desc(retailEstimates.createdAt));
+  }
+
+  async getRetailEstimatesByVins(vins: string[]): Promise<RetailEstimate[]> {
+    if (vins.length === 0) return [];
+    return db.select().from(retailEstimates).where(inArray(retailEstimates.vin, vins)).orderBy(desc(retailEstimates.createdAt));
   }
 }
 

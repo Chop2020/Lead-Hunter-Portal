@@ -107,6 +107,17 @@ interface ArbitrageLead {
   created_at: string;
 }
 
+interface RetailEstimateRow {
+  id: number;
+  vin: string;
+  source: string;
+  retailPrice: number | null;
+  retailLow: number | null;
+  retailHigh: number | null;
+  matchType: string | null;
+  createdAt: string;
+}
+
 const FL_STATE_TAX_RATE = 0.06;
 const POLK_SURTAX_RATE = 0.01;
 const POLK_SURTAX_CAP = 5000;
@@ -565,7 +576,15 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
   );
 }
 
-function LeadCard({ lead, isSelected, onClick, isDealerRep }: { lead: ArbitrageLead; isSelected: boolean; onClick: () => void; isDealerRep: boolean }) {
+function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onGetLive, isCheckingVin }: {
+  lead: ArbitrageLead;
+  isSelected: boolean;
+  onClick: () => void;
+  isDealerRep: boolean;
+  retailEstimates: RetailEstimateRow[];
+  onGetLive: (vin: string, leadId: number, title: string) => void;
+  isCheckingVin: string | null;
+}) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
   const analog = isAnalogEra(lead.year_int);
@@ -578,6 +597,14 @@ function LeadCard({ lead, isSelected, onClick, isDealerRep }: { lead: ArbitrageL
 
   const adjustedMmr = lead.retail_offer || 0;
   const maxBid = Math.max(0, adjustedMmr - lead.landed_cost + lead.auction_price - 2500);
+
+  const vinEstimates = retailEstimates.filter(e => e.vin === lead.vin);
+  const cvnaEst = vinEstimates.find(e => e.source === "carvana");
+  const kmxEst = vinEstimates.find(e => e.source === "carmax");
+  const fallbackEst = vinEstimates.find(e => e.source === "market_estimate");
+  const cvnaPrice = cvnaEst?.retailPrice ?? fallbackEst?.retailPrice ?? null;
+  const kmxPrice = kmxEst?.retailPrice ?? null;
+  const isChecking = isCheckingVin === lead.vin;
 
   return (
     <Card
@@ -627,6 +654,47 @@ function LeadCard({ lead, isSelected, onClick, isDealerRep }: { lead: ArbitrageL
           <div className="p-1.5 rounded bg-muted/40 text-center">
             <span className="block text-[9px] text-muted-foreground uppercase">Max Bid</span>
             <span className="font-semibold text-primary">{fmt(maxBid)}</span>
+          </div>
+        </div>
+
+        <div className="rounded bg-muted/30 border border-border/50 p-2 space-y-1.5" data-testid={`exit-strategy-${lead.id}`}>
+          <div className="flex items-center justify-between">
+            <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">Exit Strategy</span>
+            {lead.vin && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={(e) => { e.stopPropagation(); onGetLive(lead.vin, lead.id, `${lead.year} ${lead.make} ${lead.model}`); }}
+                disabled={isChecking}
+                className="h-auto px-1.5 py-0.5 text-[9px] font-semibold"
+                data-testid={`button-get-live-${lead.id}`}
+              >
+                {isChecking ? (
+                  <Loader2 className="w-3 h-3 animate-spin mr-0.5" />
+                ) : (
+                  <Zap className="w-3 h-3 mr-0.5" />
+                )}
+                {isChecking ? "Checking..." : "Get Live"}
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div className="flex items-center justify-between p-1 rounded bg-background/50">
+              <span className="text-[9px] text-muted-foreground font-medium">CVNA</span>
+              <div className="flex items-center gap-1">
+                <span className={`font-semibold ${cvnaPrice && cvnaPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-cvna-price-${lead.id}`}>
+                  {cvnaPrice ? fmt(cvnaPrice) : "—"}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between p-1 rounded bg-background/50">
+              <span className="text-[9px] text-muted-foreground font-medium">KMX</span>
+              <div className="flex items-center gap-1">
+                <span className={`font-semibold ${kmxPrice && kmxPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-kmx-price-${lead.id}`}>
+                  {kmxPrice ? fmt(kmxPrice) : "—"}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -693,6 +761,42 @@ export default function CommandCenter() {
 
   const greenLeads = leads.filter((l) => l.category === "instant_flip");
   const analogCount = leads.filter((l) => isAnalogEra(l.year_int)).length;
+
+  const allVins = useMemo(() => leads.map(l => l.vin).filter(Boolean), [leads]);
+  const retailVinsKey = useMemo(() => allVins.join(","), [allVins]);
+  const { data: retailEstimatesData = [] } = useQuery<RetailEstimateRow[]>({
+    queryKey: ["/api/retail-estimates/bulk", retailVinsKey],
+    queryFn: async () => {
+      if (allVins.length === 0) return [];
+      const res = await fetch(`/api/retail-estimates/bulk?vins=${retailVinsKey}`);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: allVins.length > 0,
+    refetchInterval: 60000,
+  });
+
+  const [checkingVin, setCheckingVin] = useState<string | null>(null);
+  const getLiveMutation = useMutation({
+    mutationFn: async ({ vin, leadId, title }: { vin: string; leadId: number; title: string }) => {
+      setCheckingVin(vin);
+      const res = await apiRequest("POST", "/api/retail-estimates/check", { vin, leadId, title });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setCheckingVin(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/retail-estimates/bulk", retailVinsKey] });
+      if (data.retail_price) {
+        toast({ title: "Retail Check Complete", description: `${data.source}: $${data.retail_price.toLocaleString()}` });
+      } else {
+        toast({ title: "No Retail Offer", description: data.error || "All sources failed", variant: "destructive" });
+      }
+    },
+    onError: (err: Error) => {
+      setCheckingVin(null);
+      toast({ title: "Retail Check Failed", description: err.message, variant: "destructive" });
+    },
+  });
 
   const searchMutation = useMutation({
     mutationFn: async (params: { location: string; radius: number }) => {
@@ -1121,6 +1225,9 @@ export default function CommandCenter() {
                       isSelected={selectedLead?.id === lead.id}
                       onClick={() => setSelectedLead(lead)}
                       isDealerRep={isDealerRep}
+                      retailEstimates={retailEstimatesData}
+                      onGetLive={(vin, leadId, title) => getLiveMutation.mutate({ vin, leadId, title })}
+                      isCheckingVin={checkingVin}
                     />
                   ))}
                 </div>

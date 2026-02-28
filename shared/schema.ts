@@ -338,3 +338,26 @@ export const insertDealerProfileSchema = createInsertSchema(dealerProfiles).omit
 
 export type InsertDealerProfile = z.infer<typeof insertDealerProfileSchema>;
 export type DealerProfile = typeof dealerProfiles.$inferSelect;
+
+export const retailEstimates = pgTable("retail_estimates", {
+  id: serial("id").primaryKey(),
+  leadId: integer("lead_id"),
+  vin: text("vin").notNull(),
+  source: text("source").notNull(),
+  retailPrice: integer("retail_price"),
+  retailLow: integer("retail_low"),
+  retailHigh: integer("retail_high"),
+  matchType: text("match_type"),
+  compsCount: integer("comps_count"),
+  method: text("method"),
+  error: text("error"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertRetailEstimateSchema = createInsertSchema(retailEstimates).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertRetailEstimate = z.infer<typeof insertRetailEstimateSchema>;
+export type RetailEstimate = typeof retailEstimates.$inferSelect;
