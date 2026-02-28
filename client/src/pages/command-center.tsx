@@ -30,6 +30,10 @@ import {
   Settings,
   Crosshair,
   LayoutDashboard,
+  Map as MapIcon,
+  Grid3X3,
+  Gauge,
+  Clock,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -105,6 +109,10 @@ function fmt(n: number): string {
   }).format(n);
 }
 
+function isAnalogEra(yearInt: number): boolean {
+  return yearInt >= 1995 && yearInt <= 2012;
+}
+
 function VinCameraScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
   const scannerRef = useRef<HTMLDivElement>(null);
   const html5QrCodeRef = useRef<any>(null);
@@ -172,6 +180,109 @@ function VinCameraScanner({ onScan, onClose }: { onScan: (vin: string) => void; 
   );
 }
 
+const DUNDEE_LAT = 28.0247;
+const DUNDEE_LNG = -81.6117;
+
+function LeafletMap({ leads }: { leads: ArbitrageLead[] }) {
+  const mapRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+
+    let cancelled = false;
+
+    const initMap = async () => {
+      const L = (await import("leaflet")).default;
+
+      if (cancelled || !mapRef.current) return;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+
+      const map = L.map(mapRef.current, {
+        center: [DUNDEE_LAT, DUNDEE_LNG],
+        zoom: 7,
+        zoomControl: true,
+        attributionControl: false,
+      });
+
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        maxZoom: 19,
+      }).addTo(map);
+
+      const dundeeIcon = L.divIcon({
+        html: `<div style="background:#3b82f6;width:14px;height:14px;border-radius:50%;border:2px solid white;box-shadow:0 0 6px rgba(59,130,246,0.6)"></div>`,
+        className: "",
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+      });
+      L.marker([DUNDEE_LAT, DUNDEE_LNG], { icon: dundeeIcon })
+        .addTo(map)
+        .bindPopup("<b>Dundee, FL (33838)</b><br/>Home Base");
+
+      const greenLeads = leads.filter((l) => l.category === "instant_flip");
+
+      const stateCoords: Record<string, [number, number]> = {
+        FL: [28.5, -81.8], GA: [33.75, -84.39], TX: [29.76, -95.37],
+        CA: [34.05, -118.24], NC: [35.79, -78.78], SC: [34.0, -81.03],
+        AL: [33.52, -86.8], TN: [36.16, -86.78], VA: [37.54, -77.44],
+        PA: [40.0, -75.17], OH: [39.96, -82.99], NY: [40.71, -74.01],
+        NJ: [40.74, -74.17], MI: [42.33, -83.05], IL: [41.88, -87.63],
+      };
+
+      greenLeads.forEach((lead, i) => {
+        const sourceUpper = (lead.source || "").toUpperCase();
+        let coords: [number, number] | null = null;
+
+        for (const [st, c] of Object.entries(stateCoords)) {
+          if (sourceUpper.includes(st)) {
+            coords = [c[0] + (Math.random() - 0.5) * 0.5, c[1] + (Math.random() - 0.5) * 0.5];
+            break;
+          }
+        }
+        if (!coords) {
+          coords = [
+            DUNDEE_LAT + (Math.random() - 0.5) * 3,
+            DUNDEE_LNG + (Math.random() - 0.5) * 3,
+          ];
+        }
+
+        const flipIcon = L.divIcon({
+          html: `<div style="background:#22c55e;width:10px;height:10px;border-radius:50%;border:2px solid white;box-shadow:0 0 4px rgba(34,197,94,0.6)"></div>`,
+          className: "",
+          iconSize: [10, 10],
+          iconAnchor: [5, 5],
+        });
+
+        L.marker(coords, { icon: flipIcon })
+          .addTo(map)
+          .bindPopup(
+            `<b>${lead.year} ${lead.make} ${lead.model}</b><br/>` +
+              `Flip: ${fmt(lead.flip_margin)}<br/>` +
+              `Bid: ${fmt(lead.auction_price)} | Landed: ${fmt(lead.landed_cost)}`
+          );
+      });
+
+      mapInstanceRef.current = map;
+      setTimeout(() => map.invalidateSize(), 100);
+    };
+
+    initMap();
+
+    return () => {
+      cancelled = true;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  }, [leads]);
+
+  return <div ref={mapRef} className="w-full h-full rounded-lg" data-testid="leaflet-map" />;
+}
+
 function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () => void }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
@@ -192,8 +303,13 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
   return (
     <Card className="p-4 space-y-4 bg-card border-border" data-testid={`detail-panel-${lead.id}`}>
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-sm">{lead.year} {lead.make} {lead.model}</h3>
-        <Button size="icon" variant="ghost" onClick={onClose} className="h-7 w-7" data-testid="button-close-detail">
+        <div className="flex items-center gap-2">
+          <h3 className="font-semibold text-sm">{lead.year} {lead.make} {lead.model}</h3>
+          {isAnalogEra(lead.year_int) && (
+            <Badge className="bg-amber-500 text-black text-[10px]">ANALOG ERA</Badge>
+          )}
+        </div>
+        <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-detail">
           <X className="w-4 h-4" />
         </Button>
       </div>
@@ -266,30 +382,114 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
               {fmt(margin)}
             </span>
           </div>
-          {isFlip && (
-            <Badge className="bg-green-500 text-white text-xs">INSTANT FLIP</Badge>
-          )}
-          {isSafe && (
-            <Badge className="bg-yellow-500 text-black text-xs">SAFE BUY</Badge>
-          )}
-          {!isFlip && !isSafe && (
-            <Badge variant="destructive" className="text-xs">PASS</Badge>
-          )}
+          {isFlip && <Badge className="bg-green-500 text-white text-xs">INSTANT FLIP</Badge>}
+          {isSafe && <Badge className="bg-yellow-500 text-black text-xs">SAFE BUY</Badge>}
+          {!isFlip && !isSafe && <Badge variant="destructive" className="text-xs">PASS</Badge>}
         </div>
 
         {isFlip && lead.carmax_link && (
           <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" data-testid={`link-carmax-detail-${lead.id}`}>
-            <Button className="w-full bg-green-600 hover:bg-green-700 text-white font-bold">
+            <Button className="w-full bg-green-600 text-white font-bold">
               <ExternalLink className="h-4 w-4 mr-2" /> GET CARMAX QUOTE
             </Button>
           </a>
         )}
         {isSafe && lead.carmax_link && (
           <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" data-testid={`link-verify-detail-${lead.id}`}>
-            <Button variant="outline" className="w-full border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 font-semibold">
+            <Button variant="outline" className="w-full border-yellow-500/40 text-yellow-400 font-semibold">
               <ExternalLink className="h-4 w-4 mr-2" /> VERIFY ON CARMAX
             </Button>
           </a>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function LeadCard({ lead, isSelected, onClick }: { lead: ArbitrageLead; isSelected: boolean; onClick: () => void }) {
+  const isFlip = lead.category === "instant_flip";
+  const isSafe = lead.category === "safe_buy";
+  const analog = isAnalogEra(lead.year_int);
+  const borderColor = isFlip
+    ? "border-green-500/40 hover:border-green-400"
+    : isSafe
+      ? "border-yellow-500/30 hover:border-yellow-400"
+      : "border-border hover:border-muted-foreground/30";
+  const marginColor = isFlip ? "text-green-400" : isSafe ? "text-yellow-400" : "text-red-400";
+
+  const adjustedMmr = lead.retail_offer || 0;
+  const maxBid = Math.max(0, adjustedMmr - lead.landed_cost + lead.auction_price - 2500);
+
+  return (
+    <Card
+      className={`cursor-pointer transition-all border-2 ${borderColor} ${
+        isSelected ? "ring-2 ring-primary" : ""
+      } ${isFlip ? "shadow-[0_0_12px_rgba(34,197,94,0.15)]" : ""}`}
+      onClick={onClick}
+      data-testid={`feed-card-${lead.id}`}
+    >
+      <div className="p-3 space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold truncate">{lead.year} {lead.make} {lead.model}</p>
+            <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
+              <span className="uppercase font-medium">{lead.source}</span>
+              {lead.vin && <span className="font-mono opacity-50 truncate">{lead.vin.slice(0, 11)}...</span>}
+            </p>
+          </div>
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <Badge className={`text-[10px] ${
+              isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
+            }`}>
+              {isFlip ? "FLIP" : isSafe ? "SAFE" : "PASS"}
+            </Badge>
+            {analog && (
+              <Badge className="bg-amber-500/90 text-black text-[10px]" data-testid={`badge-analog-${lead.id}`}>
+                ANALOG ERA
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+          <div className="p-1.5 rounded bg-muted/40 text-center">
+            <span className="block text-[9px] text-muted-foreground uppercase">Bid</span>
+            <span className="font-semibold">{fmt(lead.auction_price)}</span>
+          </div>
+          <div className="p-1.5 rounded bg-muted/40 text-center">
+            <span className="block text-[9px] text-muted-foreground uppercase">Adj. MMR</span>
+            <span className="font-semibold">{lead.retail_offer ? fmt(lead.retail_offer) : "N/A"}</span>
+          </div>
+          <div className="p-1.5 rounded bg-muted/40 text-center">
+            <span className="block text-[9px] text-muted-foreground uppercase">Max Bid</span>
+            <span className="font-semibold text-primary">{fmt(maxBid)}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Truck className="w-3 h-3" />
+            <span>{fmt(lead.landed_cost)}</span>
+            <span className="text-[9px]">landed</span>
+          </div>
+          <span className={`text-xs font-bold ${marginColor}`}>
+            {lead.flip_margin >= 0 ? "+" : ""}{fmt(lead.flip_margin)}
+          </span>
+        </div>
+
+        {lead.buy_score !== null && (
+          <div className="flex items-center gap-2">
+            <Gauge className="w-3 h-3 text-muted-foreground shrink-0" />
+            <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  lead.buy_score >= 70 ? "bg-green-500" : lead.buy_score >= 40 ? "bg-yellow-500" : "bg-red-500"
+                }`}
+                style={{ width: `${lead.buy_score}%` }}
+              />
+            </div>
+            <span className="text-[10px] text-muted-foreground">{lead.buy_score}</span>
+          </div>
         )}
       </div>
     </Card>
@@ -304,6 +504,7 @@ export default function CommandCenter() {
   const [showCamera, setShowCamera] = useState(false);
   const [vinResult, setVinResult] = useState<VinScanResult | null>(null);
   const [selectedLead, setSelectedLead] = useState<ArbitrageLead | null>(null);
+  const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
 
   const { data: feedData } = useQuery<{ leads: ArbitrageLead[]; generated_at: string }>({
     queryKey: ["/api/arbitrage-report/data"],
@@ -311,6 +512,8 @@ export default function CommandCenter() {
   });
 
   const leads = feedData?.leads ?? [];
+  const greenLeads = leads.filter((l) => l.category === "instant_flip");
+  const analogCount = leads.filter((l) => isAnalogEra(l.year_int)).length;
 
   const searchMutation = useMutation({
     mutationFn: async (params: { location: string; radius: number }) => {
@@ -378,48 +581,53 @@ export default function CommandCenter() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+      <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-2 sm:gap-3">
             <Link href="/">
               <Button variant="ghost" size="icon" data-testid="button-back-home">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
             </Link>
             <Crosshair className="h-5 w-5 text-primary" />
-            <h1 className="text-lg font-bold" data-testid="text-command-center-title">Command Center</h1>
+            <h1 className="text-base sm:text-lg font-bold" data-testid="text-command-center-title">Sentinel</h1>
           </div>
           <div className="flex items-center gap-1">
             <Link href="/dashboard">
-              <Button size="sm" variant="ghost" data-testid="button-nav-dashboard">
-                <LayoutDashboard className="w-4 h-4 mr-1" /> Dashboard
+              <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-dashboard">
+                <LayoutDashboard className="w-3.5 h-3.5 mr-1" /> Dashboard
+              </Button>
+            </Link>
+            <Link href="/pipeline">
+              <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-pipeline">
+                <Grid3X3 className="w-3.5 h-3.5 mr-1" /> Pipeline
               </Button>
             </Link>
             <Link href="/settings">
               <Button size="icon" variant="ghost" data-testid="button-nav-settings">
-                <Settings className="w-5 h-5" />
+                <Settings className="w-4 h-4" />
               </Button>
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-1 space-y-4">
-            <Tabs defaultValue="search" className="w-full">
+      <main className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+          <div className="lg:col-span-4 xl:col-span-3 space-y-4">
+            <Tabs defaultValue="hunt" className="w-full">
               <TabsList className="grid w-full grid-cols-2" data-testid="tabs-mode">
-                <TabsTrigger value="search" data-testid="tab-search">
-                  <Search className="w-4 h-4 mr-1" /> Hunt
+                <TabsTrigger value="hunt" data-testid="tab-lead-hunter">
+                  <Crosshair className="w-3.5 h-3.5 mr-1" /> Lead Hunter
                 </TabsTrigger>
-                <TabsTrigger value="vin" data-testid="tab-vin">
-                  <ScanLine className="w-4 h-4 mr-1" /> VIN Scout
+                <TabsTrigger value="vin" data-testid="tab-vin-scout">
+                  <ScanLine className="w-3.5 h-3.5 mr-1" /> VIN Scout
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="search" className="space-y-4 mt-4">
+              <TabsContent value="hunt" className="space-y-4 mt-3">
                 <Card className="p-4 space-y-4 bg-card border-border" data-testid="card-search-form">
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                       Location
                     </label>
@@ -429,30 +637,34 @@ export default function CommandCenter() {
                         placeholder="City/State, ZIP, or State name"
                         value={searchLocation}
                         onChange={(e) => setSearchLocation(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                         className="pl-10"
                         data-testid="input-search-location"
                       />
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Try "FL", "Atlanta, GA", or "33838"
+                    <p className="text-[10px] text-muted-foreground">
+                      "FL", "Atlanta, GA", or "33838"
                     </p>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                         Radius
                       </label>
-                      <span className="text-xs text-muted-foreground">{searchRadius} miles</span>
+                      <span className="text-xs font-mono text-muted-foreground">{searchRadius} mi</span>
                     </div>
                     <Slider
                       value={[searchRadius]}
                       onValueChange={([v]) => setSearchRadius(v)}
-                      min={10}
-                      max={300}
+                      min={0}
+                      max={500}
                       step={10}
                       data-testid="slider-radius"
                     />
+                    <div className="flex justify-between text-[9px] text-muted-foreground/50">
+                      <span>0</span><span>100</span><span>250</span><span>500</span>
+                    </div>
                   </div>
 
                   <Button
@@ -464,17 +676,23 @@ export default function CommandCenter() {
                     {searchMutation.isPending ? (
                       <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Searching...</>
                     ) : (
-                      <><Search className="w-4 h-4 mr-2" /> Initiate Search</>
+                      <><Search className="w-4 h-4 mr-2" /> Search</>
                     )}
                   </Button>
 
-                  {searchMutation.data?.success && (
+                  {searchMutation.isPending && (
+                    <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-center">
+                      <Loader2 className="w-5 h-5 mx-auto mb-1 animate-spin text-primary" />
+                      <p className="text-xs text-muted-foreground">Running background search...</p>
+                      <p className="text-[10px] text-muted-foreground/70 mt-0.5">Scanning auction hubs</p>
+                    </div>
+                  )}
+
+                  {searchMutation.data?.success && !searchMutation.isPending && (
                     <div className="p-3 rounded-lg bg-green-500/10 border border-green-500/20 space-y-1" data-testid="search-result-summary">
                       <p className="text-sm font-medium text-green-400">Search Complete</p>
                       <p className="text-xs text-muted-foreground">
-                        {searchMutation.data.targets.length} hub(s) scanned |
-                        {searchMutation.data.raw_items} raw items |
-                        {searchMutation.data.stored} stored
+                        {searchMutation.data.targets.length} hub(s) | {searchMutation.data.raw_items} raw | {searchMutation.data.stored} stored
                       </p>
                       <div className="flex flex-wrap gap-1 mt-1">
                         {searchMutation.data.targets.map((t) => (
@@ -486,7 +704,7 @@ export default function CommandCenter() {
                 </Card>
               </TabsContent>
 
-              <TabsContent value="vin" className="space-y-4 mt-4">
+              <TabsContent value="vin" className="space-y-4 mt-3">
                 <Card className="p-4 space-y-4 bg-card border-border" data-testid="card-vin-scout">
                   {showCamera ? (
                     <VinCameraScanner onScan={handleVinScan} onClose={() => setShowCamera(false)} />
@@ -494,12 +712,12 @@ export default function CommandCenter() {
                     <>
                       <Button
                         size="lg"
-                        className="w-full h-20 text-lg bg-primary hover:bg-primary/90"
+                        className="w-full h-20 text-lg font-bold"
                         onClick={() => setShowCamera(true)}
                         data-testid="button-scan-vin-camera"
                       >
-                        <Camera className="w-6 h-6 mr-3" />
-                        SCAN VIN
+                        <Camera className="w-7 h-7 mr-3" />
+                        UPLOAD / SCAN VIN
                       </Button>
 
                       <div className="relative">
@@ -513,11 +731,12 @@ export default function CommandCenter() {
 
                       <div className="flex gap-2">
                         <Input
-                          placeholder="Enter 17-character VIN"
+                          placeholder="17-character VIN"
                           value={vinInput}
                           onChange={(e) => setVinInput(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => e.key === "Enter" && handleVinSubmit()}
                           maxLength={17}
-                          className="font-mono"
+                          className="font-mono text-xs"
                           data-testid="input-vin-manual"
                         />
                         <Button
@@ -541,25 +760,37 @@ export default function CommandCenter() {
                     <div className="space-y-3" data-testid="vin-result-panel">
                       <div className="p-3 rounded-lg bg-muted/30">
                         <p className="font-semibold text-sm">{vinResult.title}</p>
-                        <p className="text-xs text-muted-foreground font-mono mt-1">{vinResult.vin}</p>
-                        <div className="flex items-center gap-2 mt-1">
+                        <p className="text-[11px] text-muted-foreground font-mono mt-1">{vinResult.vin}</p>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap">
                           <Badge variant={vinResult.check_digit_valid ? "default" : "destructive"} className="text-[10px]">
                             {vinResult.check_digit_valid ? "Valid VIN" : "Check Digit Fail"}
                           </Badge>
-                          <Badge variant="secondary" className="text-[10px]">
-                            {vinResult.decode.body_class}
-                          </Badge>
+                          <Badge variant="secondary" className="text-[10px]">{vinResult.decode.body_class}</Badge>
+                          {vinResult.decode.year && isAnalogEra(parseInt(vinResult.decode.year)) && (
+                            <Badge className="bg-amber-500 text-black text-[10px]">ANALOG ERA</Badge>
+                          )}
                         </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <div className="p-3 rounded-lg bg-muted/30 text-center">
-                          <p className="text-[10px] text-muted-foreground uppercase">Max Bid</p>
-                          <p className="text-lg font-bold text-primary">{fmt(vinResult.max_bid)}</p>
-                        </div>
-                        <div className="p-3 rounded-lg bg-muted/30 text-center">
-                          <p className="text-[10px] text-muted-foreground uppercase">Landed Cost</p>
+                        <div className="p-2.5 rounded-lg bg-muted/30 text-center">
+                          <p className="text-[9px] text-muted-foreground uppercase">Dundee Landed</p>
                           <p className="text-lg font-bold">{fmt(vinResult.landed_cost)}</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-muted/30 text-center">
+                          <p className="text-[9px] text-muted-foreground uppercase">Retail Exit</p>
+                          <p className="text-lg font-bold text-primary">{vinResult.retail_price ? fmt(vinResult.retail_price) : "N/A"}</p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="p-2.5 rounded-lg bg-muted/30 text-center">
+                          <p className="text-[9px] text-muted-foreground uppercase">Max Bid</p>
+                          <p className="text-base font-bold">{fmt(vinResult.max_bid)}</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-muted/30 text-center">
+                          <p className="text-[9px] text-muted-foreground uppercase">Adj. MMR</p>
+                          <p className="text-base font-bold">{fmt(vinResult.adjusted_mmr)}</p>
                         </div>
                       </div>
 
@@ -567,7 +798,7 @@ export default function CommandCenter() {
                         <div className={`p-3 rounded-lg text-center ${
                           vinResult.quick_flip ? "bg-green-500/10 border border-green-500/20" : "bg-muted/30"
                         }`}>
-                          <p className="text-[10px] text-muted-foreground uppercase">Retail Spread</p>
+                          <p className="text-[9px] text-muted-foreground uppercase">Retail Spread</p>
                           <p className={`text-xl font-bold ${
                             vinResult.quick_flip ? "text-green-400" : vinResult.retail_spread > 0 ? "text-yellow-400" : "text-red-400"
                           }`}>
@@ -600,83 +831,93 @@ export default function CommandCenter() {
             </Tabs>
           </div>
 
-          <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold flex items-center gap-2">
-                <Activity className="w-4 h-4 text-primary" />
-                Live Feed — Active Hunts
-                <Badge variant="secondary" className="text-[10px]">{leads.length}</Badge>
-              </h2>
-              {feedData?.generated_at && (
-                <span className="text-[10px] text-muted-foreground">
-                  Last updated: {new Date(feedData.generated_at).toLocaleTimeString()}
-                </span>
-              )}
+          <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-3">
+                <h2 className="text-sm font-semibold flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-primary" />
+                  Live Lead Grid
+                </h2>
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="secondary" className="text-[10px]">{leads.length} total</Badge>
+                  {greenLeads.length > 0 && (
+                    <Badge className="bg-green-500/20 text-green-400 text-[10px]">{greenLeads.length} flips</Badge>
+                  )}
+                  {analogCount > 0 && (
+                    <Badge className="bg-amber-500/20 text-amber-400 text-[10px]">{analogCount} analog</Badge>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {feedData?.generated_at && (
+                  <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                    <Clock className="w-3 h-3" />
+                    {new Date(feedData.generated_at).toLocaleTimeString()}
+                  </span>
+                )}
+                <div className="flex rounded-md border border-border overflow-hidden">
+                  <Button
+                    size="sm"
+                    variant={viewMode === "grid" ? "default" : "ghost"}
+                    className="rounded-none"
+                    onClick={() => setViewMode("grid")}
+                    data-testid="button-view-grid"
+                  >
+                    <Grid3X3 className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={viewMode === "map" ? "default" : "ghost"}
+                    className="rounded-none"
+                    onClick={() => setViewMode("map")}
+                    data-testid="button-view-map"
+                  >
+                    <MapIcon className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
             </div>
 
             {selectedLead && (
               <LeadDetailPanel lead={selectedLead} onClose={() => setSelectedLead(null)} />
             )}
 
-            <ScrollArea className="h-[calc(100vh-200px)]">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pr-2">
-                {leads.length === 0 && (
-                  <Card className="p-8 text-center col-span-2">
-                    <Search className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
-                    <p className="text-sm text-muted-foreground">
-                      No leads yet. Run a search or scan a VIN to get started.
-                    </p>
-                  </Card>
-                )}
-                {leads.map((lead) => {
-                  const isFlip = lead.category === "instant_flip";
-                  const isSafe = lead.category === "safe_buy";
-                  const borderColor = isFlip
-                    ? "border-green-500/30 hover:border-green-500/50"
-                    : isSafe
-                      ? "border-yellow-500/30 hover:border-yellow-500/50"
-                      : "border-red-500/30 hover:border-red-500/50";
-                  const marginColor = isFlip ? "text-green-400" : isSafe ? "text-yellow-400" : "text-red-400";
-
-                  return (
-                    <Card
-                      key={lead.id}
-                      className={`p-3 cursor-pointer transition-colors border ${borderColor} ${
-                        selectedLead?.id === lead.id ? "ring-1 ring-primary" : ""
-                      }`}
-                      onClick={() => setSelectedLead(lead)}
-                      data-testid={`feed-card-${lead.id}`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-medium">{lead.year} {lead.make} {lead.model}</p>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">
-                            {lead.source.toUpperCase()}
-                            {lead.vin && <span className="ml-1 font-mono opacity-50">{lead.vin.slice(0, 8)}...</span>}
-                          </p>
-                        </div>
-                        <Badge className={`text-[10px] shrink-0 ${
-                          isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500 text-white"
-                        }`}>
-                          {isFlip ? "FLIP" : isSafe ? "SAFE" : "PASS"}
-                        </Badge>
-                      </div>
-                      <div className="flex items-center justify-between mt-2">
-                        <div className="flex gap-3 text-xs">
-                          <span className="text-muted-foreground">
-                            <DollarSign className="w-3 h-3 inline" /> {fmt(lead.auction_price)}
-                          </span>
-                          <span className={`font-semibold ${marginColor}`}>
-                            {lead.flip_margin >= 0 ? "+" : ""}{fmt(lead.flip_margin)}
-                          </span>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                      </div>
+            {viewMode === "map" ? (
+              <Card className="overflow-hidden border-border" data-testid="map-container">
+                <div className="h-[calc(100vh-220px)] min-h-[400px]">
+                  <LeafletMap leads={leads} />
+                </div>
+                <div className="p-2 border-t border-border flex items-center gap-3 text-[10px] text-muted-foreground" data-testid="map-legend">
+                  <span className="flex items-center gap-1" data-testid="legend-dundee">
+                    <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Dundee, FL
+                  </span>
+                  <span className="flex items-center gap-1" data-testid="legend-flips">
+                    <span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> Instant Flip ({greenLeads.length})
+                  </span>
+                </div>
+              </Card>
+            ) : (
+              <ScrollArea className="h-[calc(100vh-220px)]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pr-2">
+                  {leads.length === 0 && (
+                    <Card className="p-8 text-center col-span-full">
+                      <Search className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
+                      <p className="text-sm text-muted-foreground">
+                        No leads yet. Run a search or scan a VIN to get started.
+                      </p>
                     </Card>
-                  );
-                })}
-              </div>
-            </ScrollArea>
+                  )}
+                  {leads.map((lead) => (
+                    <LeadCard
+                      key={lead.id}
+                      lead={lead}
+                      isSelected={selectedLead?.id === lead.id}
+                      onClick={() => setSelectedLead(lead)}
+                    />
+                  ))}
+                </div>
+              </ScrollArea>
+            )}
           </div>
         </div>
       </main>

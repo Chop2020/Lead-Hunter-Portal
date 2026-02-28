@@ -309,6 +309,11 @@ export default function LeadHunter() {
                 <LayoutDashboard className="w-4 h-4 mr-1" /> Dashboard
               </Button>
             </Link>
+            <Link href="/sentinel">
+              <Button size="sm" variant="ghost" data-testid="button-sentinel">
+                <Crosshair className="w-4 h-4 mr-1" /> Sentinel
+              </Button>
+            </Link>
             <Link href="/settings">
               <Button size="icon" variant="ghost" data-testid="button-settings">
                 <Settings className="w-5 h-5" />
