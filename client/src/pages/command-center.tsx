@@ -39,6 +39,7 @@ import {
   Building2,
   User,
   BadgeCheck,
+  ClipboardCheck,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -545,6 +546,20 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
             </Button>
           </a>
         )}
+
+        <Link href={(() => {
+          const p = new URLSearchParams();
+          if (lead.vin) p.set("vin", lead.vin);
+          if (lead.year) p.set("year", lead.year);
+          if (lead.make) p.set("make", lead.make);
+          if (lead.model) p.set("model", lead.model);
+          if (lead.auction_price) p.set("askingPrice", String(lead.auction_price));
+          return `/appraisal?${p.toString()}`;
+        })()}>
+          <Button variant="outline" className="w-full text-sm" data-testid={`button-send-appraisal-${lead.id}`}>
+            <ClipboardCheck className="w-4 h-4 mr-1" /> Send to Appraisal
+          </Button>
+        </Link>
       </div>
     </Card>
   );
@@ -984,7 +999,18 @@ export default function CommandCenter() {
                         onFeeChange={setDealerFee}
                       />
 
-                      <Link href="/appraisal">
+                      <Link href={(() => {
+                        const p = new URLSearchParams();
+                        if (vinResult) {
+                          p.set("vin", vinResult.vin);
+                          if (vinResult.decode.year) p.set("year", vinResult.decode.year);
+                          if (vinResult.decode.make) p.set("make", vinResult.decode.make);
+                          if (vinResult.decode.model) p.set("model", vinResult.decode.model);
+                          if (vinResult.decode.trim) p.set("trim", vinResult.decode.trim);
+                          if (vinResult.title) p.set("title", vinResult.title);
+                        }
+                        return `/appraisal?${p.toString()}`;
+                      })()}>
                         <Button variant="outline" className="w-full text-sm" data-testid="button-full-appraisal">
                           Full Appraisal <ChevronRight className="w-4 h-4 ml-1" />
                         </Button>
