@@ -73,6 +73,8 @@ export const leads = pgTable("leads", {
   marketValue: integer("market_value"),
   daysOnMarket: integer("days_on_market"),
   dealScoreBreakdown: text("deal_score_breakdown"),
+  retailCeiling: integer("retail_ceiling"),
+  liquidityScore: integer("liquidity_score"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

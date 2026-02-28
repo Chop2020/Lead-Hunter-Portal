@@ -4088,5 +4088,77 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/market-intel", async (req: Request, res: Response) => {
+    try {
+      const marketSchema = z.object({
+        make: z.string().min(1),
+        model: z.string().min(1),
+        year: z.number().int().min(1900).max(2030),
+        leadId: z.number().int().positive().optional(),
+        zipCode: z.string().default("33838"),
+        radius: z.number().int().min(10).max(500).default(100),
+      });
+      const body = marketSchema.parse(req.body);
+
+      const { execFile } = await import("child_process");
+      const { promisify } = await import("util");
+      const execFileAsync = promisify(execFile);
+
+      const script = `
+import json, sys
+from scrapers.apify_connector import get_cars_dot_com_market
+r = get_cars_dot_com_market(
+    make=sys.argv[1],
+    model=sys.argv[2],
+    year=int(sys.argv[3]),
+    zip_code=sys.argv[4],
+    radius=int(sys.argv[5]),
+    quiet=True
+)
+print(json.dumps(r, default=str))
+`;
+      const { stdout, stderr } = await execFileAsync("python3", [
+        "-c", script,
+        body.make,
+        body.model,
+        String(body.year),
+        body.zipCode,
+        String(body.radius),
+      ], { encoding: "utf-8", timeout: 180000 });
+
+      const lines = stdout.trim().split("\n");
+      const jsonLine = lines[lines.length - 1];
+      let parsed: any;
+      try {
+        parsed = JSON.parse(jsonLine);
+      } catch (_e) {
+        return res.status(500).json({ message: "Invalid response from market scanner", detail: stderr || stdout });
+      }
+
+      if (body.leadId && parsed.retail_ceiling != null) {
+        await storage.updateLead(body.leadId, {
+          retailCeiling: parsed.retail_ceiling,
+          liquidityScore: parsed.liquidity_score,
+        } as any);
+        try {
+          const { Pool } = await import("pg");
+          const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+          await pool.query(
+            "UPDATE intelligence_results SET retail_ceiling = $1, liquidity_score = $2 WHERE lead_id = $3",
+            [parsed.retail_ceiling, parsed.liquidity_score, body.leadId]
+          );
+          await pool.end();
+        } catch (_e) {}
+      }
+
+      res.json(parsed);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid request", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

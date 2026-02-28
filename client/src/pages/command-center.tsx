@@ -40,6 +40,7 @@ import {
   User,
   BadgeCheck,
   ClipboardCheck,
+  BarChart3,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -105,6 +106,8 @@ interface ArbitrageLead {
   vin: string;
   carmax_link: string;
   created_at: string;
+  retail_ceiling: number | null;
+  liquidity_score: number | null;
 }
 
 interface RetailEstimateRow {
@@ -576,7 +579,7 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
   );
 }
 
-function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onGetLive, isCheckingVin }: {
+function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onGetLive, isCheckingVin, onGetMarketIntel, isCheckingMarketIntel }: {
   lead: ArbitrageLead;
   isSelected: boolean;
   onClick: () => void;
@@ -584,6 +587,8 @@ function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onG
   retailEstimates: RetailEstimateRow[];
   onGetLive: (vin: string, leadId: number, title: string) => void;
   isCheckingVin: string | null;
+  onGetMarketIntel: (lead: ArbitrageLead) => void;
+  isCheckingMarketIntel: number | null;
 }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
@@ -698,6 +703,47 @@ function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onG
           </div>
         </div>
 
+        <div className="rounded bg-muted/30 border border-border/50 p-2 space-y-1.5" data-testid={`market-intel-${lead.id}`}>
+          <div className="flex items-center justify-between">
+            <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">Market Intel</span>
+            {lead.make && lead.model && lead.year_int > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={(e) => { e.stopPropagation(); onGetMarketIntel(lead); }}
+                disabled={isCheckingMarketIntel === lead.id}
+                className="h-auto px-1.5 py-0.5 text-[9px] font-semibold"
+                data-testid={`button-market-intel-${lead.id}`}
+              >
+                {isCheckingMarketIntel === lead.id ? (
+                  <Loader2 className="w-3 h-3 animate-spin mr-0.5" />
+                ) : (
+                  <BarChart3 className="w-3 h-3 mr-0.5" />
+                )}
+                {isCheckingMarketIntel === lead.id ? "Scanning..." : "Scan Market"}
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div className="flex items-center justify-between p-1 rounded bg-background/50">
+              <span className="text-[9px] text-muted-foreground font-medium">Retail Ceiling</span>
+              <span className={`font-semibold ${lead.retail_ceiling ? "text-blue-400" : "text-muted-foreground"}`} data-testid={`text-retail-ceiling-${lead.id}`}>
+                {lead.retail_ceiling ? fmt(lead.retail_ceiling) : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-1 rounded bg-background/50">
+              <span className="text-[9px] text-muted-foreground font-medium">Liquidity</span>
+              <span className={`font-semibold ${
+                lead.liquidity_score != null
+                  ? lead.liquidity_score >= 7 ? "text-green-400" : lead.liquidity_score >= 4 ? "text-yellow-400" : "text-red-400"
+                  : "text-muted-foreground"
+              }`} data-testid={`text-liquidity-score-${lead.id}`}>
+                {lead.liquidity_score != null ? `${lead.liquidity_score}/10` : "—"}
+              </span>
+            </div>
+          </div>
+        </div>
+
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Truck className="w-3 h-3" />
@@ -795,6 +841,36 @@ export default function CommandCenter() {
     onError: (err: Error) => {
       setCheckingVin(null);
       toast({ title: "Retail Check Failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const [checkingMarketIntelId, setCheckingMarketIntelId] = useState<number | null>(null);
+  const marketIntelMutation = useMutation({
+    mutationFn: async (lead: ArbitrageLead) => {
+      setCheckingMarketIntelId(lead.id);
+      const res = await apiRequest("POST", "/api/market-intel", {
+        make: lead.make,
+        model: lead.model,
+        year: lead.year_int,
+        leadId: lead.id,
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setCheckingMarketIntelId(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      if (data.retail_ceiling) {
+        toast({
+          title: "Market Intel Complete",
+          description: `Retail Ceiling: $${data.retail_ceiling.toLocaleString()} | Liquidity: ${data.liquidity_score}/10`,
+        });
+      } else {
+        toast({ title: "Market Intel", description: data.error || "No market data found", variant: "destructive" });
+      }
+    },
+    onError: (err: Error) => {
+      setCheckingMarketIntelId(null);
+      toast({ title: "Market Intel Failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -1228,6 +1304,8 @@ export default function CommandCenter() {
                       retailEstimates={retailEstimatesData}
                       onGetLive={(vin, leadId, title) => getLiveMutation.mutate({ vin, leadId, title })}
                       isCheckingVin={checkingVin}
+                      onGetMarketIntel={(l) => marketIntelMutation.mutate(l)}
+                      isCheckingMarketIntel={checkingMarketIntelId}
                     />
                   ))}
                 </div>

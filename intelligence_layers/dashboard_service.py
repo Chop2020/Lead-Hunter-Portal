@@ -99,7 +99,8 @@ def _fetch_leads_with_retail():
     cur = conn.cursor()
     cur.execute("""
         SELECT id, title, source, asking_price, landed_cost, retail_price,
-               retail_spread, quick_flip, buy_score, created_at, vin
+               retail_spread, quick_flip, buy_score, created_at, vin,
+               retail_ceiling, liquidity_score
         FROM intelligence_results
         WHERE retail_price IS NOT NULL
         ORDER BY retail_spread DESC NULLS LAST
@@ -276,6 +277,8 @@ def generate_arbitrage_data():
             "vin": vin,
             "carmax_link": carmax_link,
             "created_at": str(lead.get("created_at", "")),
+            "retail_ceiling": lead.get("retail_ceiling"),
+            "liquidity_score": lead.get("liquidity_score"),
         })
     return {"leads": results, "generated_at": now}
 
