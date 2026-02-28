@@ -6,13 +6,47 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Settings as SettingsIcon, Save, Link2, ArrowLeft, Loader2, CheckCircle2, MessageSquare, Phone } from "lucide-react";
+import {
+  Settings as SettingsIcon,
+  Save,
+  Link2,
+  ArrowLeft,
+  Loader2,
+  CheckCircle2,
+  MessageSquare,
+  Phone,
+  Building2,
+  Plus,
+  Trash2,
+  Edit,
+  X,
+  RadioTower,
+} from "lucide-react";
 import { Link } from "wouter";
+
+interface DealerProfile {
+  id: number;
+  businessName: string;
+  licenseNumber: string;
+  taxId: string;
+  address: string;
+  contactPhone: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
 
 export default function Settings() {
   const { toast } = useToast();
   const [vinDecoderUrl, setVinDecoderUrl] = useState("");
   const [smsTemplate, setSmsTemplate] = useState("Hi, I saw your listing for {title}. Is it still available? I'm interested in purchasing.");
+
+  const [showDealerForm, setShowDealerForm] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [dpName, setDpName] = useState("");
+  const [dpLicense, setDpLicense] = useState("");
+  const [dpTaxId, setDpTaxId] = useState("");
+  const [dpAddress, setDpAddress] = useState("");
+  const [dpPhone, setDpPhone] = useState("");
 
   const { data: vinDecoderSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "vin_decoder_webhook_url"],
@@ -22,16 +56,16 @@ export default function Settings() {
     queryKey: ["/api/settings", "sms_template"],
   });
 
+  const { data: dealerProfiles } = useQuery<DealerProfile[]>({
+    queryKey: ["/api/dealer-profiles"],
+  });
+
   useEffect(() => {
-    if (vinDecoderSetting?.value) {
-      setVinDecoderUrl(vinDecoderSetting.value);
-    }
+    if (vinDecoderSetting?.value) setVinDecoderUrl(vinDecoderSetting.value);
   }, [vinDecoderSetting]);
 
   useEffect(() => {
-    if (smsTemplateSetting?.value) {
-      setSmsTemplate(smsTemplateSetting.value);
-    }
+    if (smsTemplateSetting?.value) setSmsTemplate(smsTemplateSetting.value);
   }, [smsTemplateSetting]);
 
   const saveMutation = useMutation({
@@ -47,12 +81,91 @@ export default function Settings() {
     },
   });
 
-  const handleSave = () => {
-    if (vinDecoderUrl.trim()) {
-      saveMutation.mutate({ key: "vin_decoder_webhook_url", value: vinDecoderUrl.trim() });
-    } else {
-      saveMutation.mutate({ key: "vin_decoder_webhook_url", value: "" });
+  const createProfileMutation = useMutation({
+    mutationFn: async (data: { businessName: string; licenseNumber: string; taxId: string; address: string; contactPhone: string; isActive: boolean }) => {
+      const res = await apiRequest("POST", "/api/dealer-profiles", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/dealer-profiles"] });
+      resetForm();
+      toast({ title: "Profile Created", description: "Dealer profile saved." });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const updateProfileMutation = useMutation({
+    mutationFn: async ({ id, ...data }: { id: number; businessName: string; licenseNumber: string; taxId: string; address: string; contactPhone: string }) => {
+      const res = await apiRequest("PUT", `/api/dealer-profiles/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/dealer-profiles"] });
+      resetForm();
+      toast({ title: "Profile Updated", description: "Dealer profile updated." });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const activateMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("PUT", `/api/dealer-profiles/${id}/activate`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/dealer-profiles"] });
+      toast({ title: "Active Profile Set", description: "This dealer is now the active profile for paperwork." });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/dealer-profiles/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/dealer-profiles"] });
+      toast({ title: "Deleted", description: "Dealer profile removed." });
+    },
+  });
+
+  const resetForm = () => {
+    setShowDealerForm(false);
+    setEditingId(null);
+    setDpName("");
+    setDpLicense("");
+    setDpTaxId("");
+    setDpAddress("");
+    setDpPhone("");
+  };
+
+  const handleEditProfile = (p: DealerProfile) => {
+    setEditingId(p.id);
+    setDpName(p.businessName);
+    setDpLicense(p.licenseNumber);
+    setDpTaxId(p.taxId);
+    setDpAddress(p.address);
+    setDpPhone(p.contactPhone || "");
+    setShowDealerForm(true);
+  };
+
+  const handleSaveProfile = () => {
+    if (!dpName || !dpLicense || !dpTaxId || !dpAddress) {
+      toast({ title: "Missing Fields", description: "Business Name, License #, Tax ID, and Address are required.", variant: "destructive" });
+      return;
     }
+    if (editingId) {
+      updateProfileMutation.mutate({ id: editingId, businessName: dpName, licenseNumber: dpLicense, taxId: dpTaxId, address: dpAddress, contactPhone: dpPhone });
+    } else {
+      const isFirst = !dealerProfiles || dealerProfiles.length === 0;
+      createProfileMutation.mutate({ businessName: dpName, licenseNumber: dpLicense, taxId: dpTaxId, address: dpAddress, contactPhone: dpPhone, isActive: isFirst });
+    }
+  };
+
+  const handleSave = () => {
+    saveMutation.mutate({ key: "vin_decoder_webhook_url", value: vinDecoderUrl.trim() || "" });
   };
 
   return (
@@ -70,10 +183,134 @@ export default function Settings() {
               Settings
             </h1>
             <p className="text-sm text-muted-foreground">
-              Configure scraping and integration settings
+              Configure scraping, integrations, and dealer profiles
             </p>
           </div>
         </div>
+
+        <Card className="overflow-visible">
+          <div className="p-4 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="space-y-1">
+                <h2 className="text-base font-medium flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-primary" />
+                  Dealer Profiles
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Manage dealer identities for Bill of Sale and Resale Affidavit paperwork.
+                </p>
+              </div>
+              {!showDealerForm && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => { resetForm(); setShowDealerForm(true); }}
+                  data-testid="button-add-dealer"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" /> Add
+                </Button>
+              )}
+            </div>
+
+            {showDealerForm && (
+              <div className="space-y-3 p-4 rounded-lg border border-border bg-muted/20" data-testid="dealer-profile-form">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-medium">{editingId ? "Edit Dealer" : "New Dealer Profile"}</h3>
+                  <Button size="icon" variant="ghost" onClick={resetForm} data-testid="button-close-dealer-form">
+                    <X className="w-4 h-4" />
+                  </Button>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Business Name</label>
+                  <Input value={dpName} onChange={(e) => setDpName(e.target.value)} placeholder="ABC Motors LLC" data-testid="input-dealer-name" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Dealer License #</label>
+                    <Input value={dpLicense} onChange={(e) => setDpLicense(e.target.value)} placeholder="MV-12345" data-testid="input-dealer-license" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sales Tax ID (DR-13)</label>
+                    <Input value={dpTaxId} onChange={(e) => setDpTaxId(e.target.value)} placeholder="12-345678-9" data-testid="input-dealer-taxid" />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Business Address</label>
+                  <Input value={dpAddress} onChange={(e) => setDpAddress(e.target.value)} placeholder="123 Main St, Dundee, FL 33838" data-testid="input-dealer-address" />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Contact Phone</label>
+                  <Input value={dpPhone} onChange={(e) => setDpPhone(e.target.value)} placeholder="(555) 123-4567" data-testid="input-dealer-phone" />
+                </div>
+                <Button
+                  onClick={handleSaveProfile}
+                  disabled={createProfileMutation.isPending || updateProfileMutation.isPending}
+                  className="w-full"
+                  data-testid="button-save-dealer"
+                >
+                  {(createProfileMutation.isPending || updateProfileMutation.isPending) ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</>
+                  ) : (
+                    <><Save className="w-4 h-4" /> {editingId ? "Update Profile" : "Save Profile"}</>
+                  )}
+                </Button>
+              </div>
+            )}
+
+            {dealerProfiles && dealerProfiles.length > 0 ? (
+              <div className="space-y-2">
+                {dealerProfiles.map((p) => (
+                  <div
+                    key={p.id}
+                    className={`flex items-center gap-3 p-3 rounded-lg border ${
+                      p.isActive ? "border-primary bg-primary/5" : "border-border bg-card"
+                    }`}
+                    data-testid={`dealer-profile-${p.id}`}
+                  >
+                    <button
+                      onClick={() => activateMutation.mutate(p.id)}
+                      className={`shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${
+                        p.isActive
+                          ? "border-primary bg-primary"
+                          : "border-muted-foreground/40 hover:border-primary/60"
+                      }`}
+                      data-testid={`radio-active-${p.id}`}
+                    >
+                      {p.isActive && <div className="w-2 h-2 rounded-full bg-white" />}
+                    </button>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-semibold truncate">{p.businessName}</p>
+                        {p.isActive && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/20 text-primary uppercase tracking-wider" data-testid={`badge-active-${p.id}`}>
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate">
+                        License: {p.licenseNumber} | Tax ID: {p.taxId}
+                      </p>
+                      <p className="text-xs text-muted-foreground truncate">{p.address}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button size="icon" variant="ghost" onClick={() => handleEditProfile(p)} data-testid={`button-edit-dealer-${p.id}`}>
+                        <Edit className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button size="icon" variant="ghost" onClick={() => deleteMutation.mutate(p.id)} data-testid={`button-delete-dealer-${p.id}`}>
+                        <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : !showDealerForm && (
+              <div className="text-center py-6 text-sm text-muted-foreground">
+                <Building2 className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                No dealer profiles yet. Add your first dealer to enable paperwork generation.
+              </div>
+            )}
+          </div>
+        </Card>
 
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-5">
@@ -122,20 +359,15 @@ export default function Settings() {
                 className="w-full"
               >
                 {saveMutation.isPending ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Saving...</span>
-                  </>
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</>
                 ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Save Settings</span>
-                  </>
+                  <><Save className="w-4 h-4" /> Save Settings</>
                 )}
               </Button>
             </div>
           </div>
         </Card>
+
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-5">
             <div className="space-y-1">
@@ -184,15 +416,9 @@ export default function Settings() {
                 className="w-full"
               >
                 {saveMutation.isPending ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Saving...</span>
-                  </>
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</>
                 ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Save SMS Template</span>
-                  </>
+                  <><Save className="w-4 h-4" /> Save SMS Template</>
                 )}
               </Button>
             </div>

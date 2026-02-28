@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { type Server } from "http";
 import { storage } from "./storage";
-import { insertScrapeSchema, insertClassicScrapeSchema } from "@shared/schema";
+import { insertScrapeSchema, insertClassicScrapeSchema, insertDealerProfileSchema } from "@shared/schema";
 import { z } from "zod";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
@@ -3889,6 +3889,104 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
         timeout: 120000,
       });
       res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/dealer-profiles", async (_req: Request, res: Response) => {
+    try {
+      const profiles = await storage.getDealerProfiles();
+      res.json(profiles);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/dealer-profiles/active", async (_req: Request, res: Response) => {
+    try {
+      const profile = await storage.getActiveDealerProfile();
+      res.json(profile || null);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/dealer-profiles", async (req: Request, res: Response) => {
+    try {
+      const parsed = insertDealerProfileSchema.parse(req.body);
+      if (parsed.isActive) {
+        await storage.setActiveDealerProfile(-1);
+      }
+      const profile = await storage.createDealerProfile(parsed);
+      res.json(profile);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: error.errors.map((e: any) => e.message).join(", ") });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.put("/api/dealer-profiles/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const partial = insertDealerProfileSchema.partial().parse(req.body);
+      const profile = await storage.updateDealerProfile(id, partial);
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      res.json(profile);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: error.errors.map((e: any) => e.message).join(", ") });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.put("/api/dealer-profiles/:id/activate", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.setActiveDealerProfile(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/dealer-profiles/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteDealerProfile(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/paperwork/:leadType/:leadId", async (req: Request, res: Response) => {
+    try {
+      const { leadId, leadType } = req.params;
+      const id = parseInt(leadId);
+      if (isNaN(id)) {
+        return res.status(400).json({ message: "Invalid lead ID" });
+      }
+      const validTypes = ["regular", "classic"];
+      const lt = validTypes.includes(leadType) ? leadType : "regular";
+      const { execFileSync } = await import("child_process");
+      const script = `import sys,base64; from intelligence_layers.paperwork_service import generate_paperwork_zip; data=generate_paperwork_zip(int(sys.argv[1]),sys.argv[2]); print(base64.b64encode(data).decode() if data else "")`;
+      const b64 = execFileSync("python3", ["-c", script, String(id), lt], {
+        encoding: "utf-8",
+        timeout: 30000,
+      }).trim();
+      if (!b64) {
+        return res.status(404).json({ message: "Lead not found or paperwork generation failed" });
+      }
+      const zipBuf = Buffer.from(b64, "base64");
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="paperwork_lead_${id}.zip"`);
+      res.send(zipBuf);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

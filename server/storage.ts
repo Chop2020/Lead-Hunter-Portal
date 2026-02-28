@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
@@ -63,6 +63,13 @@ export interface IStorage {
   getSavedAppraisalById(id: number): Promise<SavedAppraisal | undefined>;
   updateSavedAppraisal(id: number, updates: Partial<InsertSavedAppraisal>): Promise<SavedAppraisal | undefined>;
   deleteSavedAppraisal(id: number): Promise<void>;
+  getDealerProfiles(): Promise<DealerProfile[]>;
+  getDealerProfileById(id: number): Promise<DealerProfile | undefined>;
+  getActiveDealerProfile(): Promise<DealerProfile | undefined>;
+  createDealerProfile(profile: InsertDealerProfile): Promise<DealerProfile>;
+  updateDealerProfile(id: number, updates: Partial<InsertDealerProfile>): Promise<DealerProfile | undefined>;
+  deleteDealerProfile(id: number): Promise<void>;
+  setActiveDealerProfile(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -308,6 +315,39 @@ export class DatabaseStorage implements IStorage {
 
   async deleteSavedAppraisal(id: number): Promise<void> {
     await db.delete(savedAppraisals).where(eq(savedAppraisals.id, id));
+  }
+
+  async getDealerProfiles(): Promise<DealerProfile[]> {
+    return db.select().from(dealerProfiles).orderBy(desc(dealerProfiles.createdAt));
+  }
+
+  async getDealerProfileById(id: number): Promise<DealerProfile | undefined> {
+    const result = await db.select().from(dealerProfiles).where(eq(dealerProfiles.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getActiveDealerProfile(): Promise<DealerProfile | undefined> {
+    const result = await db.select().from(dealerProfiles).where(eq(dealerProfiles.isActive, true)).limit(1);
+    return result[0];
+  }
+
+  async createDealerProfile(profile: InsertDealerProfile): Promise<DealerProfile> {
+    const result = await db.insert(dealerProfiles).values(profile).returning();
+    return result[0];
+  }
+
+  async updateDealerProfile(id: number, updates: Partial<InsertDealerProfile>): Promise<DealerProfile | undefined> {
+    const result = await db.update(dealerProfiles).set(updates).where(eq(dealerProfiles.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteDealerProfile(id: number): Promise<void> {
+    await db.delete(dealerProfiles).where(eq(dealerProfiles.id, id));
+  }
+
+  async setActiveDealerProfile(id: number): Promise<void> {
+    await db.update(dealerProfiles).set({ isActive: false }).where(eq(dealerProfiles.isActive, true));
+    await db.update(dealerProfiles).set({ isActive: true }).where(eq(dealerProfiles.id, id));
   }
 }
 

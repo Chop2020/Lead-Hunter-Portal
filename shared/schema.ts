@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, real, timestamp, serial, jsonb, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, real, timestamp, serial, jsonb, pgEnum, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -319,3 +319,22 @@ export const insertSettingSchema = createInsertSchema(settings).omit({
 
 export type InsertSetting = z.infer<typeof insertSettingSchema>;
 export type Setting = typeof settings.$inferSelect;
+
+export const dealerProfiles = pgTable("dealer_profiles", {
+  id: serial("id").primaryKey(),
+  businessName: text("business_name").notNull(),
+  licenseNumber: text("license_number").notNull(),
+  taxId: text("tax_id").notNull(),
+  address: text("address").notNull(),
+  contactPhone: text("contact_phone"),
+  isActive: boolean("is_active").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertDealerProfileSchema = createInsertSchema(dealerProfiles).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertDealerProfile = z.infer<typeof insertDealerProfileSchema>;
+export type DealerProfile = typeof dealerProfiles.$inferSelect;
