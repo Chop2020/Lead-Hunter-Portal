@@ -64,6 +64,20 @@ def calculate_acquisition_costs(purchase_price, is_dealer_rep=False, dealer_tran
     }
 
 
+def get_acquisition_costs(hammer_price, mode="private", rep_fee=None):
+    if rep_fee is None:
+        rep_fee = DEFAULT_DEALER_TX_FEE
+
+    if mode == "dealer":
+        return round(float(rep_fee), 2)
+
+    state_tax = round(hammer_price * FL_STATE_TAX_RATE, 2)
+    surtax_base = min(hammer_price, POLK_SURTAX_CAP)
+    county_surtax = round(surtax_base * POLK_COUNTY_SURTAX_RATE, 2)
+    title_fee = TITLE_TRANSFER_FEE
+    return round(state_tax + county_surtax + title_fee, 2)
+
+
 def calculate_max_bid(market_value, source, target_profit=2000):
     fees = _calculate_fees(market_value, source)
     total_costs = fees + TRANSPORT_BUFFER + PSI_FEE + target_profit

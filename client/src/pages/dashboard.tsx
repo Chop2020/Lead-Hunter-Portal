@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
@@ -14,8 +15,26 @@ import {
   TrendingUp,
   TrendingDown,
   ShieldCheck,
+  Building2,
+  User,
+  DollarSign,
+  BadgeCheck,
 } from "lucide-react";
 import { Link } from "wouter";
+
+const FL_STATE_TAX_RATE = 0.06;
+const POLK_SURTAX_RATE = 0.01;
+const POLK_SURTAX_CAP = 5000;
+const TITLE_FEE = 75.75;
+const DEFAULT_DEALER_FEE = 300;
+
+function getAcquisitionCosts(hammerPrice: number, mode: "private" | "dealer", repFee: number): number {
+  if (mode === "dealer") return repFee;
+  const stateTax = hammerPrice * FL_STATE_TAX_RATE;
+  const surtaxBase = Math.min(hammerPrice, POLK_SURTAX_CAP);
+  const countySurtax = surtaxBase * POLK_SURTAX_RATE;
+  return Math.round((stateTax + countySurtax + TITLE_FEE) * 100) / 100;
+}
 
 interface ArbitrageLead {
   id: number;
@@ -33,6 +52,12 @@ interface ArbitrageLead {
   vin: string;
   carmax_link: string;
   created_at: string;
+}
+
+interface AdjustedLead extends ArbitrageLead {
+  adj_landed_cost: number;
+  adj_flip_margin: number;
+  adj_category: "instant_flip" | "safe_buy" | "pass";
 }
 
 interface ArbitrageResponse {
@@ -91,8 +116,16 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
+function classifyCategory(margin: number): "instant_flip" | "safe_buy" | "pass" {
+  if (margin >= 2500) return "instant_flip";
+  if (margin >= 500) return "safe_buy";
+  return "pass";
+}
+
 export default function Dashboard() {
   const [analogOnly, setAnalogOnly] = useState(false);
+  const [isDealerRep, setIsDealerRep] = useState(false);
+  const [dealerFee, setDealerFee] = useState("300");
 
   const { data, isLoading } = useQuery<ArbitrageResponse>({
     queryKey: ["/api/arbitrage-report/data"],
@@ -101,13 +134,30 @@ export default function Dashboard() {
   const leads = data?.leads ?? [];
   const generatedAt = data?.generated_at ?? "";
 
-  const filtered = analogOnly
-    ? leads.filter((l) => l.year_int >= 1995 && l.year_int <= 2012)
-    : leads;
+  const mode = isDealerRep ? "dealer" : "private";
+  const repFee = parseFloat(dealerFee) || DEFAULT_DEALER_FEE;
 
-  const instantFlips = filtered.filter((l) => l.category === "instant_flip");
-  const safeBuys = filtered.filter((l) => l.category === "safe_buy");
-  const passes = filtered.filter((l) => l.category === "pass");
+  const adjustedLeads: AdjustedLead[] = useMemo(() => {
+    return leads.map((l) => {
+      const acqCost = getAcquisitionCosts(l.auction_price, mode, repFee);
+      const adjLanded = Math.round(l.landed_cost + acqCost);
+      const adjMargin = Math.round(l.retail_offer - adjLanded);
+      return {
+        ...l,
+        adj_landed_cost: adjLanded,
+        adj_flip_margin: adjMargin,
+        adj_category: classifyCategory(adjMargin),
+      };
+    });
+  }, [leads, mode, repFee]);
+
+  const filtered = analogOnly
+    ? adjustedLeads.filter((l) => l.year_int >= 1995 && l.year_int <= 2012)
+    : adjustedLeads;
+
+  const instantFlips = filtered.filter((l) => l.adj_category === "instant_flip");
+  const safeBuys = filtered.filter((l) => l.adj_category === "safe_buy");
+  const passes = filtered.filter((l) => l.adj_category === "pass");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -124,7 +174,42 @@ export default function Dashboard() {
               Arbitrage Dashboard
             </h1>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
+            <div className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-muted/40 border border-border" data-testid="buying-mode-toggle">
+              <div className="flex items-center gap-1.5 text-sm">
+                <User className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className={!isDealerRep ? "font-semibold text-foreground" : "text-muted-foreground"}>Private</span>
+              </div>
+              <Switch
+                id="dealer-toggle"
+                checked={isDealerRep}
+                onCheckedChange={setIsDealerRep}
+                data-testid="switch-dealer-rep"
+              />
+              <div className="flex items-center gap-1.5 text-sm">
+                <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className={isDealerRep ? "font-semibold text-foreground" : "text-muted-foreground"}>Dealer Rep</span>
+              </div>
+              {isDealerRep && (
+                <div className="relative ml-1">
+                  <DollarSign className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+                  <Input
+                    type="number"
+                    min="0"
+                    max="10000"
+                    value={dealerFee}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "" || (parseFloat(val) >= 0 && parseFloat(val) <= 10000)) {
+                        setDealerFee(val);
+                      }
+                    }}
+                    className="pl-6 text-sm w-24"
+                    data-testid="input-dealer-fee"
+                  />
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <Switch
                 id="analog-filter"
@@ -208,7 +293,7 @@ export default function Dashboard() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((lead) => {
-            const c = categoryColors(lead.category);
+            const c = categoryColors(lead.adj_category);
             return (
               <Card
                 key={lead.id}
@@ -230,12 +315,23 @@ export default function Dashboard() {
                         )}
                       </p>
                     </div>
-                    <span
-                      className={`${c.badge} text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider whitespace-nowrap`}
-                      data-testid={`badge-category-${lead.id}`}
-                    >
-                      {categoryLabel(lead.category)}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {isDealerRep && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 uppercase tracking-wider whitespace-nowrap"
+                          data-testid={`badge-tax-exempt-${lead.id}`}
+                        >
+                          <BadgeCheck className="h-2.5 w-2.5" />
+                          Tax Exempt
+                        </span>
+                      )}
+                      <span
+                        className={`${c.badge} text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider whitespace-nowrap`}
+                        data-testid={`badge-category-${lead.id}`}
+                      >
+                        {categoryLabel(lead.adj_category)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
@@ -245,7 +341,7 @@ export default function Dashboard() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Landed</span>
-                      <span>{formatCurrency(lead.landed_cost)}</span>
+                      <span data-testid={`text-landed-${lead.id}`}>{formatCurrency(lead.adj_landed_cost)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Retail</span>
@@ -253,16 +349,16 @@ export default function Dashboard() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Profit</span>
-                      <span className={`font-bold ${c.text}`}>
-                        {lead.flip_margin >= 0 ? (
+                      <span className={`font-bold ${c.text}`} data-testid={`text-profit-${lead.id}`}>
+                        {lead.adj_flip_margin >= 0 ? (
                           <span className="inline-flex items-center gap-0.5">
                             <TrendingUp className="h-3 w-3" />
-                            {formatCurrency(lead.flip_margin)}
+                            {formatCurrency(lead.adj_flip_margin)}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-0.5">
                             <TrendingDown className="h-3 w-3" />
-                            {formatCurrency(lead.flip_margin)}
+                            {formatCurrency(lead.adj_flip_margin)}
                           </span>
                         )}
                       </span>
@@ -296,7 +392,7 @@ export default function Dashboard() {
                     </div>
                   )}
 
-                  {lead.category === "instant_flip" && lead.carmax_link && (
+                  {lead.adj_category === "instant_flip" && lead.carmax_link && (
                     <a
                       href={lead.carmax_link}
                       target="_blank"
@@ -311,7 +407,7 @@ export default function Dashboard() {
                     </a>
                   )}
 
-                  {lead.category === "safe_buy" && lead.carmax_link && (
+                  {lead.adj_category === "safe_buy" && lead.carmax_link && (
                     <a
                       href={lead.carmax_link}
                       target="_blank"

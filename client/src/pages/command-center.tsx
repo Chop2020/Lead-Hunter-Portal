@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -38,6 +38,7 @@ import {
   Receipt,
   Building2,
   User,
+  BadgeCheck,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -103,6 +104,20 @@ interface ArbitrageLead {
   vin: string;
   carmax_link: string;
   created_at: string;
+}
+
+const FL_STATE_TAX_RATE = 0.06;
+const POLK_SURTAX_RATE = 0.01;
+const POLK_SURTAX_CAP = 5000;
+const TITLE_FEE = 75.75;
+const DEFAULT_DEALER_FEE = 300;
+
+function getAcquisitionCosts(hammerPrice: number, mode: "private" | "dealer", repFee: number): number {
+  if (mode === "dealer") return repFee;
+  const stateTax = hammerPrice * FL_STATE_TAX_RATE;
+  const surtaxBase = Math.min(hammerPrice, POLK_SURTAX_CAP);
+  const countySurtax = surtaxBase * POLK_SURTAX_RATE;
+  return Math.round((stateTax + countySurtax + TITLE_FEE) * 100) / 100;
 }
 
 function fmt(n: number): string {
@@ -535,7 +550,7 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
   );
 }
 
-function LeadCard({ lead, isSelected, onClick }: { lead: ArbitrageLead; isSelected: boolean; onClick: () => void }) {
+function LeadCard({ lead, isSelected, onClick, isDealerRep }: { lead: ArbitrageLead; isSelected: boolean; onClick: () => void; isDealerRep: boolean }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
   const analog = isAnalogEra(lead.year_int);
@@ -567,6 +582,11 @@ function LeadCard({ lead, isSelected, onClick }: { lead: ArbitrageLead; isSelect
             </p>
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
+            {isDealerRep && (
+              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 uppercase tracking-wider" data-testid={`badge-tax-exempt-${lead.id}`}>
+                <BadgeCheck className="h-2.5 w-2.5" /> Tax Exempt
+              </span>
+            )}
             <Badge className={`text-[10px] ${
               isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
             }`}>
@@ -642,7 +662,20 @@ export default function CommandCenter() {
     refetchInterval: 30000,
   });
 
-  const leads = feedData?.leads ?? [];
+  const rawLeads = feedData?.leads ?? [];
+  const buyMode = isDealerRep ? "dealer" as const : "private" as const;
+  const repFee = parseFloat(dealerFee) || DEFAULT_DEALER_FEE;
+
+  const leads = useMemo(() => {
+    return rawLeads.map((l) => {
+      const acqCost = getAcquisitionCosts(l.auction_price, buyMode, repFee);
+      const adjLanded = Math.round(l.landed_cost + acqCost);
+      const adjMargin = Math.round(l.retail_offer - adjLanded);
+      const adjCategory = adjMargin >= 2500 ? "instant_flip" : adjMargin >= 500 ? "safe_buy" : "pass";
+      return { ...l, landed_cost: adjLanded, flip_margin: adjMargin, category: adjCategory };
+    });
+  }, [rawLeads, buyMode, repFee]);
+
   const greenLeads = leads.filter((l) => l.category === "instant_flip");
   const analogCount = leads.filter((l) => isAnalogEra(l.year_int)).length;
 
@@ -1061,6 +1094,7 @@ export default function CommandCenter() {
                       lead={lead}
                       isSelected={selectedLead?.id === lead.id}
                       onClick={() => setSelectedLead(lead)}
+                      isDealerRep={isDealerRep}
                     />
                   ))}
                 </div>
