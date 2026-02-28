@@ -3849,6 +3849,29 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.post("/api/acquisition-costs", async (req: Request, res: Response) => {
+    try {
+      const { purchasePrice, isDealerRep, dealerTransactionFee } = req.body;
+      if (purchasePrice == null || typeof purchasePrice !== "number" || purchasePrice <= 0) {
+        return res.status(400).json({ message: "Valid purchasePrice is required" });
+      }
+      if (dealerTransactionFee != null && (typeof dealerTransactionFee !== "number" || dealerTransactionFee < 0 || dealerTransactionFee > 10000)) {
+        return res.status(400).json({ message: "dealerTransactionFee must be between 0 and 10000" });
+      }
+      const { execFileSync } = await import("child_process");
+      const isDR = isDealerRep ? "True" : "False";
+      const fee = dealerTransactionFee != null ? String(dealerTransactionFee) : "None";
+      const script = `import json,sys; from intelligence_layers.finance_engine import calculate_acquisition_costs; print(json.dumps(calculate_acquisition_costs(float(sys.argv[1]), is_dealer_rep=(sys.argv[2]=="True"), dealer_transaction_fee=float(sys.argv[3]) if sys.argv[3]!="None" else None), default=str))`;
+      const json = execFileSync("python3", ["-c", script, String(purchasePrice), isDR, fee], {
+        encoding: "utf-8",
+        timeout: 10000,
+      });
+      res.json(JSON.parse(json));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/vin-scan", async (req: Request, res: Response) => {
     try {
       const { vin } = req.body;

@@ -1,6 +1,12 @@
 TRANSPORT_BUFFER = 1200
 PSI_FEE = 150
 
+FL_STATE_TAX_RATE = 0.06
+POLK_COUNTY_SURTAX_RATE = 0.01
+POLK_SURTAX_CAP = 5000
+TITLE_TRANSFER_FEE = 75.75
+DEFAULT_DEALER_TX_FEE = 300
+
 
 def _calculate_fees(price, source):
     if source == "hibid":
@@ -18,6 +24,44 @@ def _calculate_fees(price, source):
         buyer_premium = 0
 
     return buyer_premium
+
+
+def calculate_acquisition_costs(purchase_price, is_dealer_rep=False, dealer_transaction_fee=None):
+    if dealer_transaction_fee is None:
+        dealer_transaction_fee = DEFAULT_DEALER_TX_FEE
+
+    if is_dealer_rep:
+        sales_tax = 0.0
+        state_tax = 0.0
+        county_surtax = 0.0
+        title_fee = 0.0
+        tx_fee = round(float(dealer_transaction_fee), 2)
+        mode = "dealer"
+    else:
+        state_tax = round(purchase_price * FL_STATE_TAX_RATE, 2)
+        surtax_base = min(purchase_price, POLK_SURTAX_CAP)
+        county_surtax = round(surtax_base * POLK_COUNTY_SURTAX_RATE, 2)
+        sales_tax = round(state_tax + county_surtax, 2)
+        title_fee = TITLE_TRANSFER_FEE
+        tx_fee = 0.0
+        mode = "private"
+
+    total_acquisition = round(purchase_price + sales_tax + title_fee + tx_fee, 2)
+
+    return {
+        "mode": mode,
+        "is_dealer_rep": is_dealer_rep,
+        "purchase_price": round(purchase_price, 2),
+        "state_tax_rate": f"{FL_STATE_TAX_RATE * 100}%",
+        "state_tax": state_tax,
+        "county_surtax_rate": f"{POLK_COUNTY_SURTAX_RATE * 100}%",
+        "county_surtax_cap": POLK_SURTAX_CAP,
+        "county_surtax": county_surtax,
+        "sales_tax": sales_tax,
+        "title_transfer_fee": title_fee,
+        "dealer_transaction_fee": tx_fee,
+        "total_acquisition_cost": total_acquisition,
+    }
 
 
 def calculate_max_bid(market_value, source, target_profit=2000):

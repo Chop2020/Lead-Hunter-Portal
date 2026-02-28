@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import {
   Search,
@@ -34,6 +35,9 @@ import {
   Grid3X3,
   Gauge,
   Clock,
+  Receipt,
+  Building2,
+  User,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -111,6 +115,131 @@ function fmt(n: number): string {
 
 function isAnalogEra(yearInt: number): boolean {
   return yearInt >= 1995 && yearInt <= 2012;
+}
+
+interface AcquisitionCostResult {
+  mode: string;
+  is_dealer_rep: boolean;
+  purchase_price: number;
+  state_tax_rate: string;
+  state_tax: number;
+  county_surtax_rate: string;
+  county_surtax_cap: number;
+  county_surtax: number;
+  sales_tax: number;
+  title_transfer_fee: number;
+  dealer_transaction_fee: number;
+  total_acquisition_cost: number;
+}
+
+function AcquisitionCostPanel({
+  purchasePrice,
+  isDealerRep,
+  dealerFee,
+  onToggleDealer,
+  onFeeChange,
+}: {
+  purchasePrice: number;
+  isDealerRep: boolean;
+  dealerFee: string;
+  onToggleDealer: (v: boolean) => void;
+  onFeeChange: (v: string) => void;
+}) {
+  const { data: costs, isLoading } = useQuery<AcquisitionCostResult>({
+    queryKey: ["/api/acquisition-costs", purchasePrice, isDealerRep, dealerFee],
+    queryFn: async () => {
+      const res = await apiRequest("POST", "/api/acquisition-costs", {
+        purchasePrice,
+        isDealerRep,
+        dealerTransactionFee: isDealerRep ? parseFloat(dealerFee) || 300 : undefined,
+      });
+      return res.json();
+    },
+    enabled: purchasePrice > 0,
+  });
+
+  return (
+    <div className="p-3 rounded-lg bg-muted/30 space-y-3" data-testid="acquisition-cost-panel">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+        <Receipt className="w-3.5 h-3.5" /> Acquisition Costs
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm">
+          <User className="w-3.5 h-3.5 text-muted-foreground" />
+          <span className={!isDealerRep ? "font-semibold" : "text-muted-foreground"}>Private</span>
+        </div>
+        <Switch
+          checked={isDealerRep}
+          onCheckedChange={onToggleDealer}
+          data-testid="switch-dealer-rep"
+        />
+        <div className="flex items-center gap-2 text-sm">
+          <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
+          <span className={isDealerRep ? "font-semibold" : "text-muted-foreground"}>Dealer</span>
+        </div>
+      </div>
+
+      {isDealerRep && (
+        <div className="space-y-1">
+          <label className="text-[10px] text-muted-foreground uppercase">Dealer Transaction Fee</label>
+          <div className="relative">
+            <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+            <Input
+              type="number"
+              min="0"
+              max="10000"
+              value={dealerFee}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === "" || (parseFloat(val) >= 0 && parseFloat(val) <= 10000)) {
+                  onFeeChange(val);
+                }
+              }}
+              className="pl-8 text-sm"
+              data-testid="input-dealer-fee"
+            />
+          </div>
+        </div>
+      )}
+
+      {isLoading && (
+        <div className="text-xs text-muted-foreground flex items-center gap-1">
+          <Loader2 className="w-3 h-3 animate-spin" /> Calculating...
+        </div>
+      )}
+
+      {costs && (
+        <div className="space-y-1.5 text-sm">
+          {!isDealerRep ? (
+            <>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">FL State Tax ({costs.state_tax_rate})</span>
+                <span>{fmt(costs.state_tax)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Polk Co. Surtax ({costs.county_surtax_rate})</span>
+                <span>{fmt(costs.county_surtax)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Title Transfer</span>
+                <span>{fmt(costs.title_transfer_fee)}</span>
+              </div>
+            </>
+          ) : (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Dealer Tx Fee</span>
+              <span>{fmt(costs.dealer_transaction_fee)}</span>
+            </div>
+          )}
+          <div className="border-t border-border pt-1.5 flex justify-between font-semibold">
+            <span>Total Acquisition</span>
+            <span className="text-primary">{fmt(costs.total_acquisition_cost)}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function VinCameraScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
@@ -505,6 +634,8 @@ export default function CommandCenter() {
   const [vinResult, setVinResult] = useState<VinScanResult | null>(null);
   const [selectedLead, setSelectedLead] = useState<ArbitrageLead | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
+  const [isDealerRep, setIsDealerRep] = useState(false);
+  const [dealerFee, setDealerFee] = useState("300");
 
   const { data: feedData } = useQuery<{ leads: ArbitrageLead[]; generated_at: string }>({
     queryKey: ["/api/arbitrage-report/data"],
@@ -812,6 +943,14 @@ export default function CommandCenter() {
                         </div>
                       )}
 
+                      <AcquisitionCostPanel
+                        purchasePrice={vinResult.landed_cost}
+                        isDealerRep={isDealerRep}
+                        dealerFee={dealerFee}
+                        onToggleDealer={setIsDealerRep}
+                        onFeeChange={setDealerFee}
+                      />
+
                       <Link href="/appraisal">
                         <Button variant="outline" className="w-full text-sm" data-testid="button-full-appraisal">
                           Full Appraisal <ChevronRight className="w-4 h-4 ml-1" />
@@ -879,7 +1018,16 @@ export default function CommandCenter() {
             </div>
 
             {selectedLead && (
-              <LeadDetailPanel lead={selectedLead} onClose={() => setSelectedLead(null)} />
+              <>
+                <LeadDetailPanel lead={selectedLead} onClose={() => setSelectedLead(null)} />
+                <AcquisitionCostPanel
+                  purchasePrice={selectedLead.landed_cost}
+                  isDealerRep={isDealerRep}
+                  dealerFee={dealerFee}
+                  onToggleDealer={setIsDealerRep}
+                  onFeeChange={setDealerFee}
+                />
+              </>
             )}
 
             {viewMode === "map" ? (
