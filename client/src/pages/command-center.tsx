@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -41,6 +41,8 @@ import {
   BadgeCheck,
   ClipboardCheck,
   BarChart3,
+  Edit3,
+  Check,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -58,36 +60,36 @@ interface VinScanResult {
     fuel_type: string;
     title: string;
   };
-  title: string;
+  valuation?: {
+    wholesale_low: number;
+    wholesale_mid: number;
+    wholesale_high: number;
+    retail_low: number;
+    retail_mid: number;
+    retail_high: number;
+  };
   adjusted_mmr: number;
   max_bid: number;
-  buyer_premium: number;
   landed_cost: number;
-  buy_score: number;
   retail_price: number | null;
   retail_spread: number | null;
   quick_flip: boolean;
-  error?: string;
-}
-
-interface SearchResult {
-  success: boolean;
-  location: string;
-  radius: number;
-  loc_type: string;
-  targets: string[];
-  raw_items: number;
-  stored: number;
+  title: string;
   error?: string;
 }
 
 interface TransportQuote {
-  from: string;
-  to: string;
   miles: number;
   rate_per_mile: number;
   quote: number;
   rate_tier: string;
+}
+
+interface SearchResult {
+  success: boolean;
+  targets: string[];
+  raw_items: number;
+  stored: number;
 }
 
 interface ArbitrageLead {
@@ -119,6 +121,11 @@ interface RetailEstimateRow {
   retailHigh: number | null;
   matchType: string | null;
   createdAt: string;
+}
+
+interface WsMessage {
+  type: string;
+  data?: any;
 }
 
 const FL_STATE_TAX_RATE = 0.06;
@@ -193,45 +200,6 @@ function AcquisitionCostPanel({
       <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
         <Receipt className="w-3.5 h-3.5" /> Acquisition Costs
       </div>
-
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm">
-          <User className="w-3.5 h-3.5 text-muted-foreground" />
-          <span className={!isDealerRep ? "font-semibold" : "text-muted-foreground"}>Private</span>
-        </div>
-        <Switch
-          checked={isDealerRep}
-          onCheckedChange={onToggleDealer}
-          data-testid="switch-dealer-rep"
-        />
-        <div className="flex items-center gap-2 text-sm">
-          <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
-          <span className={isDealerRep ? "font-semibold" : "text-muted-foreground"}>Dealer</span>
-        </div>
-      </div>
-
-      {isDealerRep && (
-        <div className="space-y-1">
-          <label className="text-[10px] text-muted-foreground uppercase">Dealer Transaction Fee</label>
-          <div className="relative">
-            <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-            <Input
-              type="number"
-              min="0"
-              max="10000"
-              value={dealerFee}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val === "" || (parseFloat(val) >= 0 && parseFloat(val) <= 10000)) {
-                  onFeeChange(val);
-                }
-              }}
-              className="pl-8 text-sm"
-              data-testid="input-dealer-fee"
-            />
-          </div>
-        </div>
-      )}
 
       {isLoading && (
         <div className="text-xs text-muted-foreground flex items-center gap-1">
@@ -391,7 +359,7 @@ function LeafletMap({ leads }: { leads: ArbitrageLead[] }) {
         NJ: [40.74, -74.17], MI: [42.33, -83.05], IL: [41.88, -87.63],
       };
 
-      greenLeads.forEach((lead, i) => {
+      greenLeads.forEach((lead) => {
         const sourceUpper = (lead.source || "").toUpperCase();
         let coords: [number, number] | null = null;
 
@@ -442,7 +410,172 @@ function LeafletMap({ leads }: { leads: ArbitrageLead[] }) {
   return <div ref={mapRef} className="w-full h-full rounded-lg" data-testid="leaflet-map" />;
 }
 
-function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () => void }) {
+function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVin }: {
+  lead: ArbitrageLead;
+  isSelected: boolean;
+  onClick: () => void;
+  isDealerRep: boolean;
+  glowId: number | null;
+  onQuickAddVin: (leadId: number, vin: string) => void;
+}) {
+  const isFlip = lead.category === "instant_flip";
+  const isSafe = lead.category === "safe_buy";
+  const analog = isAnalogEra(lead.year_int);
+  const isGlowing = glowId === lead.id;
+  const missingVin = !lead.vin;
+  const [editingVin, setEditingVin] = useState(false);
+  const [vinDraft, setVinDraft] = useState("");
+
+  const borderColor = isFlip
+    ? "border-green-500/40"
+    : isSafe
+      ? "border-yellow-500/30"
+      : "border-border";
+
+  const marginColor = isFlip ? "text-green-400" : isSafe ? "text-yellow-400" : "text-red-400";
+
+  return (
+    <div
+      className={`p-3 border-l-[3px] cursor-pointer transition-all ${borderColor} ${
+        isSelected ? "bg-primary/10 border-l-primary" : "bg-card/50 hover:bg-card/80"
+      } ${isGlowing ? "animate-pulse ring-1 ring-green-400/50" : ""}`}
+      onClick={() => { if (!editingVin) onClick(); }}
+      data-testid={`feed-card-${lead.id}`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold truncate" data-testid={`text-title-${lead.id}`}>
+            {lead.year} {lead.make} {lead.model}
+          </p>
+          <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
+            <span className="uppercase font-medium">{lead.source}</span>
+            {lead.vin && <span className="font-mono opacity-50 truncate">{lead.vin.slice(0, 11)}…</span>}
+          </p>
+        </div>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <Badge className={`text-[10px] ${
+            isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
+          }`}>
+            {isFlip ? "FLIP" : isSafe ? "SAFE" : "PASS"}
+          </Badge>
+          {isDealerRep && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 uppercase tracking-wider" data-testid={`badge-tax-exempt-${lead.id}`}>
+              <BadgeCheck className="h-2.5 w-2.5" /> Tax Exempt
+            </span>
+          )}
+          {analog && (
+            <Badge className="bg-amber-500/90 text-black text-[10px]" data-testid={`badge-analog-${lead.id}`}>
+              ANALOG
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between mt-2 text-[11px]">
+        <div className="flex items-center gap-3">
+          <div>
+            <span className="text-[9px] text-muted-foreground uppercase block">Bid</span>
+            <span className="font-semibold">{fmt(lead.auction_price)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-muted-foreground uppercase block">Landed</span>
+            <span className="font-semibold">{fmt(lead.landed_cost)}</span>
+          </div>
+        </div>
+        <span className={`text-xs font-bold ${marginColor}`}>
+          {lead.flip_margin >= 0 ? "+" : ""}{fmt(lead.flip_margin)}
+        </span>
+      </div>
+
+      {missingVin && (
+        <div className="mt-2">
+          {editingVin ? (
+            <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+              <Input
+                placeholder="Enter 17-char VIN"
+                value={vinDraft}
+                onChange={(e) => setVinDraft(e.target.value.toUpperCase())}
+                className="h-6 text-[10px] font-mono"
+                maxLength={17}
+                autoFocus
+                data-testid={`input-quick-vin-${lead.id}`}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5"
+                disabled={vinDraft.replace(/[^A-HJ-NPR-Z0-9]/gi, "").length !== 17}
+                onClick={() => {
+                  const cleaned = vinDraft.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+                  if (cleaned.length === 17) {
+                    onQuickAddVin(lead.id, cleaned);
+                    setEditingVin(false);
+                    setVinDraft("");
+                  }
+                }}
+                data-testid={`button-save-vin-${lead.id}`}
+              >
+                <Check className="w-3 h-3" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5"
+                onClick={() => { setEditingVin(false); setVinDraft(""); }}
+                data-testid={`button-cancel-vin-${lead.id}`}
+              >
+                <X className="w-3 h-3" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between">
+              <Badge variant="destructive" className="text-[9px] gap-1" data-testid={`badge-vin-required-${lead.id}`}>
+                <AlertTriangle className="w-2.5 h-2.5" /> VIN REQUIRED
+              </Badge>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-5 px-1.5 text-[9px]"
+                onClick={(e) => { e.stopPropagation(); setEditingVin(true); }}
+                data-testid={`button-add-vin-${lead.id}`}
+              >
+                <Edit3 className="w-2.5 h-2.5 mr-0.5" /> Add VIN
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {lead.buy_score !== null && (
+        <div className="flex items-center gap-2 mt-2">
+          <Gauge className="w-3 h-3 text-muted-foreground shrink-0" />
+          <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className={`h-full rounded-full ${
+                lead.buy_score >= 70 ? "bg-green-500" : lead.buy_score >= 40 ? "bg-yellow-500" : "bg-red-500"
+              }`}
+              style={{ width: `${lead.buy_score}%` }}
+            />
+          </div>
+          <span className="text-[10px] text-muted-foreground">{lead.buy_score}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange, retailEstimates, onGetLive, isCheckingVin, onGetMarketIntel, isCheckingMarketIntel }: {
+  lead: ArbitrageLead;
+  isDealerRep: boolean;
+  dealerFee: string;
+  onToggleDealer: (v: boolean) => void;
+  onFeeChange: (v: string) => void;
+  retailEstimates: RetailEstimateRow[];
+  onGetLive: (vin: string, leadId: number, title: string) => void;
+  isCheckingVin: string | null;
+  onGetMarketIntel: (lead: ArbitrageLead) => void;
+  isCheckingMarketIntel: number | null;
+}) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
   const margin = lead.flip_margin;
@@ -459,102 +592,236 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
     enabled: !!lead,
   });
 
+  const vinEstimates = retailEstimates.filter(e => e.vin === lead.vin);
+  const cvnaEst = vinEstimates.find(e => e.source === "carvana");
+  const kmxEst = vinEstimates.find(e => e.source === "carmax");
+  const fallbackEst = vinEstimates.find(e => e.source === "market_estimate");
+  const cvnaPrice = cvnaEst?.retailPrice ?? fallbackEst?.retailPrice ?? null;
+  const kmxPrice = kmxEst?.retailPrice ?? null;
+  const isChecking = isCheckingVin === lead.vin;
+  const isCheckingMI = isCheckingMarketIntel === lead.id;
+
+  const adjustedMmr = lead.retail_offer || 0;
+  const maxBid = Math.max(0, adjustedMmr - lead.landed_cost + lead.auction_price - 2500);
+
+  const potentialSpread = lead.retail_ceiling
+    ? lead.retail_ceiling - lead.landed_cost
+    : null;
+
   return (
-    <Card className="p-4 space-y-4 bg-card border-border" data-testid={`detail-panel-${lead.id}`}>
+    <div className="space-y-4 p-4" data-testid={`intel-panel-${lead.id}`}>
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <h3 className="font-semibold text-sm">{lead.year} {lead.make} {lead.model}</h3>
-          {isAnalogEra(lead.year_int) && (
-            <Badge className="bg-amber-500 text-black text-[10px]">ANALOG ERA</Badge>
-          )}
+        <div>
+          <h3 className="font-bold text-lg" data-testid="intel-title">{lead.year} {lead.make} {lead.model}</h3>
+          <div className="flex items-center gap-2 mt-1">
+            <Badge variant="secondary" className="text-[10px] uppercase">{lead.source}</Badge>
+            {isAnalogEra(lead.year_int) && (
+              <Badge className="bg-amber-500 text-black text-[10px]">ANALOG ERA</Badge>
+            )}
+            {lead.vin ? (
+              <span className="text-xs font-mono text-muted-foreground">{lead.vin}</span>
+            ) : (
+              <Badge variant="destructive" className="text-[10px] gap-1">
+                <AlertTriangle className="w-2.5 h-2.5" /> VIN REQUIRED
+              </Badge>
+            )}
+          </div>
         </div>
-        <Button size="icon" variant="ghost" onClick={onClose} data-testid="button-close-detail">
-          <X className="w-4 h-4" />
-        </Button>
+        <Badge className={`text-sm px-3 py-1 ${
+          isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
+        }`}>
+          {isFlip ? "INSTANT FLIP" : isSafe ? "SAFE BUY" : "PASS"}
+        </Badge>
       </div>
 
-      <div className="space-y-3">
-        <div className="p-3 rounded-lg bg-muted/30 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            <Eye className="w-3.5 h-3.5" /> Vision AI Report
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {lead.buy_score !== null && lead.buy_score >= 70
-              ? "No critical damage flags detected. Vehicle presents well for its segment."
-              : lead.buy_score !== null && lead.buy_score >= 40
-                ? "Minor cosmetic concerns noted. Standard reconditioning expected."
-                : "Inspection recommended. Score indicates potential issues."}
-          </p>
-          {lead.buy_score !== null && (
-            <div className="flex items-center gap-2">
-              <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${
-                    lead.buy_score >= 70 ? "bg-green-500" : lead.buy_score >= 40 ? "bg-yellow-500" : "bg-red-500"
-                  }`}
-                  style={{ width: `${lead.buy_score}%` }}
-                />
-              </div>
-              <span className="text-xs text-muted-foreground">{lead.buy_score}/100</span>
+      <div className="p-3 rounded-lg bg-muted/30 space-y-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <Eye className="w-3.5 h-3.5" /> Vision AI Report
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {lead.buy_score !== null && lead.buy_score >= 70
+            ? "No critical damage flags detected. Vehicle presents well for its segment."
+            : lead.buy_score !== null && lead.buy_score >= 40
+              ? "Minor cosmetic concerns noted. Standard reconditioning expected."
+              : "Inspection recommended. Score indicates potential issues."}
+        </p>
+        {lead.buy_score !== null && (
+          <div className="flex items-center gap-2">
+            <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  lead.buy_score >= 70 ? "bg-green-500" : lead.buy_score >= 40 ? "bg-yellow-500" : "bg-red-500"
+                }`}
+                style={{ width: `${lead.buy_score}%` }}
+              />
             </div>
+            <span className="text-xs text-muted-foreground" data-testid="text-buy-score">{lead.buy_score}/100</span>
+          </div>
+        )}
+      </div>
+
+      <div className="p-3 rounded-lg bg-muted/30 space-y-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <Truck className="w-3.5 h-3.5" /> Dundee Landed Cost
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-sm">
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Auction</span>
+            <span className="font-semibold">{fmt(lead.auction_price)}</span>
+          </div>
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Landed</span>
+            <span className="font-bold text-primary">{fmt(lead.landed_cost)}</span>
+          </div>
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Max Bid</span>
+            <span className="font-semibold">{fmt(maxBid)}</span>
+          </div>
+        </div>
+        {transport && (
+          <div className="text-xs text-muted-foreground mt-1">
+            <MapPin className="w-3 h-3 inline mr-1" />
+            {transport.miles} mi from Dundee | ${transport.rate_per_mile}/mi | {fmt(transport.quote)} transport
+          </div>
+        )}
+      </div>
+
+      <div className="p-3 rounded-lg bg-muted/30 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <DollarSign className="w-3.5 h-3.5" /> Exit Prices
+          </div>
+          {lead.vin && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onGetLive(lead.vin, lead.id, `${lead.year} ${lead.make} ${lead.model}`)}
+              disabled={isChecking}
+              className="h-auto px-2 py-1 text-[10px] font-semibold"
+              data-testid={`button-get-live-intel-${lead.id}`}
+            >
+              {isChecking ? <Loader2 className="w-3 h-3 animate-spin mr-0.5" /> : <Zap className="w-3 h-3 mr-0.5" />}
+              {isChecking ? "Checking..." : "Get Live"}
+            </Button>
           )}
         </div>
-
-        <div className="p-3 rounded-lg bg-muted/30 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            <Truck className="w-3.5 h-3.5" /> Dundee Landed Cost
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-sm">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Auction</span>
-              <span>{fmt(lead.auction_price)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Landed</span>
-              <span className="font-semibold">{fmt(lead.landed_cost)}</span>
-            </div>
-          </div>
-          {transport && (
-            <div className="text-xs text-muted-foreground mt-1">
-              <MapPin className="w-3 h-3 inline mr-1" />
-              {transport.miles} mi from Dundee | ${transport.rate_per_mile}/mi | {fmt(transport.quote)} transport
-            </div>
-          )}
-        </div>
-
-        <div className={`p-3 rounded-lg space-y-2 ${
-          isFlip ? "bg-green-500/10 border border-green-500/20"
-          : isSafe ? "bg-yellow-500/10 border border-yellow-500/20"
-          : "bg-red-500/10 border border-red-500/20"
-        }`}>
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            <Zap className="w-3.5 h-3.5" /> Instant Flip Signal
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">Retail Offer</span>
-            <span className="text-sm">{lead.retail_offer ? fmt(lead.retail_offer) : "N/A"}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">Flip Margin</span>
-            <span className={`text-sm font-bold ${marginColor}`}>
-              {margin >= 0 ? <TrendingUp className="w-3.5 h-3.5 inline mr-1" /> : <TrendingDown className="w-3.5 h-3.5 inline mr-1" />}
-              {fmt(margin)}
+        <div className="grid grid-cols-3 gap-2 text-sm">
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">CVNA</span>
+            <span className={`font-semibold ${cvnaPrice && cvnaPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-cvna-intel-${lead.id}`}>
+              {cvnaPrice ? fmt(cvnaPrice) : "—"}
             </span>
           </div>
-          {isFlip && <Badge className="bg-green-500 text-white text-xs">INSTANT FLIP</Badge>}
-          {isSafe && <Badge className="bg-yellow-500 text-black text-xs">SAFE BUY</Badge>}
-          {!isFlip && !isSafe && <Badge variant="destructive" className="text-xs">PASS</Badge>}
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">KMX</span>
+            <span className={`font-semibold ${kmxPrice && kmxPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-kmx-intel-${lead.id}`}>
+              {kmxPrice ? fmt(kmxPrice) : "—"}
+            </span>
+          </div>
+          <div className="text-center p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Adj. MMR</span>
+            <span className="font-semibold" data-testid={`text-mmr-intel-${lead.id}`}>
+              {adjustedMmr ? fmt(adjustedMmr) : "—"}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="p-3 rounded-lg bg-muted/30 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <BarChart3 className="w-3.5 h-3.5" /> Market Intel
+          </div>
+          {lead.make && lead.model && lead.year_int > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onGetMarketIntel(lead)}
+              disabled={isCheckingMI}
+              className="h-auto px-2 py-1 text-[10px] font-semibold"
+              data-testid={`button-market-intel-${lead.id}`}
+            >
+              {isCheckingMI ? <Loader2 className="w-3 h-3 animate-spin mr-0.5" /> : <BarChart3 className="w-3 h-3 mr-0.5" />}
+              {isCheckingMI ? "Scanning..." : "Scan Market"}
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <div className="p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Retail Ceiling</span>
+            <span className={`font-semibold ${lead.retail_ceiling ? "text-blue-400" : "text-muted-foreground"}`} data-testid={`text-retail-ceiling-intel-${lead.id}`}>
+              {lead.retail_ceiling ? fmt(lead.retail_ceiling) : "—"}
+            </span>
+          </div>
+          <div className="p-2 rounded bg-background/50">
+            <span className="block text-[9px] text-muted-foreground uppercase">Liquidity</span>
+            <span className={`font-semibold ${
+              lead.liquidity_score != null
+                ? lead.liquidity_score >= 7 ? "text-green-400" : lead.liquidity_score >= 4 ? "text-yellow-400" : "text-red-400"
+                : "text-muted-foreground"
+            }`} data-testid={`text-liquidity-intel-${lead.id}`}>
+              {lead.liquidity_score != null ? `${lead.liquidity_score}/10` : "—"}
+            </span>
+          </div>
         </div>
 
+        {!lead.vin && lead.retail_ceiling && (
+          <div className="p-2 rounded bg-blue-500/10 border border-blue-500/20 text-xs">
+            <span className="text-blue-400 font-semibold">Model-Match Estimate: </span>
+            <span className="text-muted-foreground">
+              Potential Spread: <span className={potentialSpread && potentialSpread > 0 ? "text-green-400 font-bold" : "text-red-400 font-bold"}>
+                {potentialSpread != null ? fmt(potentialSpread) : "N/A"}
+              </span>
+            </span>
+          </div>
+        )}
+
+        {!lead.vin && !lead.retail_ceiling && (
+          <div className="p-2 rounded bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
+            Tap "Scan Market" for a model-match price estimate
+          </div>
+        )}
+      </div>
+
+      <div className={`p-3 rounded-lg space-y-2 ${
+        isFlip ? "bg-green-500/10 border border-green-500/20"
+        : isSafe ? "bg-yellow-500/10 border border-yellow-500/20"
+        : "bg-red-500/10 border border-red-500/20"
+      }`}>
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <Zap className="w-3.5 h-3.5" /> Flip Signal
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-sm text-muted-foreground">Retail Offer</span>
+          <span className="text-sm">{lead.retail_offer ? fmt(lead.retail_offer) : "N/A"}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-sm text-muted-foreground">Flip Margin</span>
+          <span className={`text-sm font-bold ${marginColor}`}>
+            {margin >= 0 ? <TrendingUp className="w-3.5 h-3.5 inline mr-1" /> : <TrendingDown className="w-3.5 h-3.5 inline mr-1" />}
+            {fmt(margin)}
+          </span>
+        </div>
+      </div>
+
+      <AcquisitionCostPanel
+        purchasePrice={lead.landed_cost}
+        isDealerRep={isDealerRep}
+        dealerFee={dealerFee}
+        onToggleDealer={onToggleDealer}
+        onFeeChange={onFeeChange}
+      />
+
+      <div className="grid grid-cols-2 gap-2">
         {isFlip && lead.carmax_link && (
-          <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" data-testid={`link-carmax-detail-${lead.id}`}>
+          <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" className="col-span-2" data-testid={`link-carmax-detail-${lead.id}`}>
             <Button className="w-full bg-green-600 text-white font-bold">
               <ExternalLink className="h-4 w-4 mr-2" /> GET CARMAX QUOTE
             </Button>
           </a>
         )}
         {isSafe && lead.carmax_link && (
-          <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" data-testid={`link-verify-detail-${lead.id}`}>
+          <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" className="col-span-2" data-testid={`link-verify-detail-${lead.id}`}>
             <Button variant="outline" className="w-full border-yellow-500/40 text-yellow-400 font-semibold">
               <ExternalLink className="h-4 w-4 mr-2" /> VERIFY ON CARMAX
             </Button>
@@ -569,208 +836,13 @@ function LeadDetailPanel({ lead, onClose }: { lead: ArbitrageLead; onClose: () =
           if (lead.model) p.set("model", lead.model);
           if (lead.auction_price) p.set("askingPrice", String(lead.auction_price));
           return `/appraisal?${p.toString()}`;
-        })()}>
+        })()} className="col-span-2">
           <Button variant="outline" className="w-full text-sm" data-testid={`button-send-appraisal-${lead.id}`}>
             <ClipboardCheck className="w-4 h-4 mr-1" /> Send to Appraisal
           </Button>
         </Link>
       </div>
-    </Card>
-  );
-}
-
-function LeadCard({ lead, isSelected, onClick, isDealerRep, retailEstimates, onGetLive, isCheckingVin, onGetMarketIntel, isCheckingMarketIntel }: {
-  lead: ArbitrageLead;
-  isSelected: boolean;
-  onClick: () => void;
-  isDealerRep: boolean;
-  retailEstimates: RetailEstimateRow[];
-  onGetLive: (vin: string, leadId: number, title: string) => void;
-  isCheckingVin: string | null;
-  onGetMarketIntel: (lead: ArbitrageLead) => void;
-  isCheckingMarketIntel: number | null;
-}) {
-  const isFlip = lead.category === "instant_flip";
-  const isSafe = lead.category === "safe_buy";
-  const analog = isAnalogEra(lead.year_int);
-  const borderColor = isFlip
-    ? "border-green-500/40 hover:border-green-400"
-    : isSafe
-      ? "border-yellow-500/30 hover:border-yellow-400"
-      : "border-border hover:border-muted-foreground/30";
-  const marginColor = isFlip ? "text-green-400" : isSafe ? "text-yellow-400" : "text-red-400";
-
-  const adjustedMmr = lead.retail_offer || 0;
-  const maxBid = Math.max(0, adjustedMmr - lead.landed_cost + lead.auction_price - 2500);
-
-  const vinEstimates = retailEstimates.filter(e => e.vin === lead.vin);
-  const cvnaEst = vinEstimates.find(e => e.source === "carvana");
-  const kmxEst = vinEstimates.find(e => e.source === "carmax");
-  const fallbackEst = vinEstimates.find(e => e.source === "market_estimate");
-  const cvnaPrice = cvnaEst?.retailPrice ?? fallbackEst?.retailPrice ?? null;
-  const kmxPrice = kmxEst?.retailPrice ?? null;
-  const isChecking = isCheckingVin === lead.vin;
-
-  return (
-    <Card
-      className={`cursor-pointer transition-all border-2 ${borderColor} ${
-        isSelected ? "ring-2 ring-primary" : ""
-      } ${isFlip ? "shadow-[0_0_12px_rgba(34,197,94,0.15)]" : ""}`}
-      onClick={onClick}
-      data-testid={`feed-card-${lead.id}`}
-    >
-      <div className="p-3 space-y-2.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold truncate">{lead.year} {lead.make} {lead.model}</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
-              <span className="uppercase font-medium">{lead.source}</span>
-              {lead.vin && <span className="font-mono opacity-50 truncate">{lead.vin.slice(0, 11)}...</span>}
-            </p>
-          </div>
-          <div className="flex flex-col items-end gap-1 shrink-0">
-            {isDealerRep && (
-              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 uppercase tracking-wider" data-testid={`badge-tax-exempt-${lead.id}`}>
-                <BadgeCheck className="h-2.5 w-2.5" /> Tax Exempt
-              </span>
-            )}
-            <Badge className={`text-[10px] ${
-              isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
-            }`}>
-              {isFlip ? "FLIP" : isSafe ? "SAFE" : "PASS"}
-            </Badge>
-            {analog && (
-              <Badge className="bg-amber-500/90 text-black text-[10px]" data-testid={`badge-analog-${lead.id}`}>
-                ANALOG ERA
-              </Badge>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-          <div className="p-1.5 rounded bg-muted/40 text-center">
-            <span className="block text-[9px] text-muted-foreground uppercase">Bid</span>
-            <span className="font-semibold">{fmt(lead.auction_price)}</span>
-          </div>
-          <div className="p-1.5 rounded bg-muted/40 text-center">
-            <span className="block text-[9px] text-muted-foreground uppercase">Adj. MMR</span>
-            <span className="font-semibold">{lead.retail_offer ? fmt(lead.retail_offer) : "N/A"}</span>
-          </div>
-          <div className="p-1.5 rounded bg-muted/40 text-center">
-            <span className="block text-[9px] text-muted-foreground uppercase">Max Bid</span>
-            <span className="font-semibold text-primary">{fmt(maxBid)}</span>
-          </div>
-        </div>
-
-        <div className="rounded bg-muted/30 border border-border/50 p-2 space-y-1.5" data-testid={`exit-strategy-${lead.id}`}>
-          <div className="flex items-center justify-between">
-            <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">Exit Strategy</span>
-            {lead.vin && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={(e) => { e.stopPropagation(); onGetLive(lead.vin, lead.id, `${lead.year} ${lead.make} ${lead.model}`); }}
-                disabled={isChecking}
-                className="h-auto px-1.5 py-0.5 text-[9px] font-semibold"
-                data-testid={`button-get-live-${lead.id}`}
-              >
-                {isChecking ? (
-                  <Loader2 className="w-3 h-3 animate-spin mr-0.5" />
-                ) : (
-                  <Zap className="w-3 h-3 mr-0.5" />
-                )}
-                {isChecking ? "Checking..." : "Get Live"}
-              </Button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            <div className="flex items-center justify-between p-1 rounded bg-background/50">
-              <span className="text-[9px] text-muted-foreground font-medium">CVNA</span>
-              <div className="flex items-center gap-1">
-                <span className={`font-semibold ${cvnaPrice && cvnaPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-cvna-price-${lead.id}`}>
-                  {cvnaPrice ? fmt(cvnaPrice) : "—"}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center justify-between p-1 rounded bg-background/50">
-              <span className="text-[9px] text-muted-foreground font-medium">KMX</span>
-              <div className="flex items-center gap-1">
-                <span className={`font-semibold ${kmxPrice && kmxPrice > lead.landed_cost ? "text-green-400" : "text-muted-foreground"}`} data-testid={`text-kmx-price-${lead.id}`}>
-                  {kmxPrice ? fmt(kmxPrice) : "—"}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded bg-muted/30 border border-border/50 p-2 space-y-1.5" data-testid={`market-intel-${lead.id}`}>
-          <div className="flex items-center justify-between">
-            <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">Market Intel</span>
-            {lead.make && lead.model && lead.year_int > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={(e) => { e.stopPropagation(); onGetMarketIntel(lead); }}
-                disabled={isCheckingMarketIntel === lead.id}
-                className="h-auto px-1.5 py-0.5 text-[9px] font-semibold"
-                data-testid={`button-market-intel-${lead.id}`}
-              >
-                {isCheckingMarketIntel === lead.id ? (
-                  <Loader2 className="w-3 h-3 animate-spin mr-0.5" />
-                ) : (
-                  <BarChart3 className="w-3 h-3 mr-0.5" />
-                )}
-                {isCheckingMarketIntel === lead.id ? "Scanning..." : "Scan Market"}
-              </Button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            <div className="flex items-center justify-between p-1 rounded bg-background/50">
-              <span className="text-[9px] text-muted-foreground font-medium">Retail Ceiling</span>
-              <span className={`font-semibold ${lead.retail_ceiling ? "text-blue-400" : "text-muted-foreground"}`} data-testid={`text-retail-ceiling-${lead.id}`}>
-                {lead.retail_ceiling ? fmt(lead.retail_ceiling) : "—"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between p-1 rounded bg-background/50">
-              <span className="text-[9px] text-muted-foreground font-medium">Liquidity</span>
-              <span className={`font-semibold ${
-                lead.liquidity_score != null
-                  ? lead.liquidity_score >= 7 ? "text-green-400" : lead.liquidity_score >= 4 ? "text-yellow-400" : "text-red-400"
-                  : "text-muted-foreground"
-              }`} data-testid={`text-liquidity-score-${lead.id}`}>
-                {lead.liquidity_score != null ? `${lead.liquidity_score}/10` : "—"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Truck className="w-3 h-3" />
-            <span>{fmt(lead.landed_cost)}</span>
-            <span className="text-[9px]">landed</span>
-          </div>
-          <span className={`text-xs font-bold ${marginColor}`}>
-            {lead.flip_margin >= 0 ? "+" : ""}{fmt(lead.flip_margin)}
-          </span>
-        </div>
-
-        {lead.buy_score !== null && (
-          <div className="flex items-center gap-2">
-            <Gauge className="w-3 h-3 text-muted-foreground shrink-0" />
-            <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${
-                  lead.buy_score >= 70 ? "bg-green-500" : lead.buy_score >= 40 ? "bg-yellow-500" : "bg-red-500"
-                }`}
-                style={{ width: `${lead.buy_score}%` }}
-              />
-            </div>
-            <span className="text-[10px] text-muted-foreground">{lead.buy_score}</span>
-          </div>
-        )}
-      </div>
-    </Card>
+    </div>
   );
 }
 
@@ -785,6 +857,8 @@ export default function CommandCenter() {
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [isDealerRep, setIsDealerRep] = useState(false);
   const [dealerFee, setDealerFee] = useState("300");
+  const [sidebarTab, setSidebarTab] = useState<"feed" | "search" | "vin">("feed");
+  const [glowId, setGlowId] = useState<number | null>(null);
 
   const { data: feedData } = useQuery<{ leads: ArbitrageLead[]; generated_at: string }>({
     queryKey: ["/api/arbitrage-report/data"],
@@ -884,14 +958,13 @@ export default function CommandCenter() {
       if (data.success) {
         toast({
           title: "Search Complete",
-          description: `Found ${data.raw_items} items across ${data.targets.length} hub(s). ${data.stored} leads stored.`,
+          description: `Found ${data.stored} leads across ${data.targets.length} hub(s)`,
         });
-      } else {
-        toast({ title: "Search Failed", description: data.error, variant: "destructive" });
+        setSidebarTab("feed");
       }
     },
     onError: (err: Error) => {
-      toast({ title: "Search Error", description: err.message, variant: "destructive" });
+      toast({ title: "Search Failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -902,20 +975,62 @@ export default function CommandCenter() {
     },
     onSuccess: (data) => {
       setVinResult(data);
-      if (data.success) {
-        toast({ title: "VIN Decoded", description: data.title });
-      } else {
-        toast({ title: "Scan Failed", description: data.error, variant: "destructive" });
-      }
     },
     onError: (err: Error) => {
-      toast({ title: "Scan Error", description: err.message, variant: "destructive" });
+      toast({ title: "VIN Scan Failed", description: err.message, variant: "destructive" });
     },
   });
 
+  const quickAddVinMutation = useMutation({
+    mutationFn: async ({ leadId, vin }: { leadId: number; vin: string }) => {
+      const res = await apiRequest("PATCH", `/api/leads/${leadId}`, { vin });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      toast({ title: "VIN Added", description: "VIN has been saved to this lead" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Failed to Save VIN", description: err.message, variant: "destructive" });
+    },
+  });
+
+  useEffect(() => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+    ws.onmessage = (event) => {
+      try {
+        const msg: WsMessage = JSON.parse(event.data);
+        if (msg.type === "scrape_progress" || msg.type === "lead_update" || msg.type === "new_lead") {
+          queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+          if (msg.data?.leadId) {
+            setGlowId(msg.data.leadId);
+            setTimeout(() => setGlowId(null), 3000);
+          }
+        }
+        if (msg.type === "retail_update") {
+          queryClient.invalidateQueries({ queryKey: ["/api/retail-estimates/bulk", retailVinsKey] });
+          if (msg.data?.leadId) {
+            setGlowId(msg.data.leadId);
+            setTimeout(() => setGlowId(null), 3000);
+          }
+        }
+      } catch {}
+    };
+
+    ws.onclose = () => {
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      }, 5000);
+    };
+
+    return () => ws.close();
+  }, [retailVinsKey]);
+
   const handleSearch = () => {
     if (!searchLocation.trim()) {
-      toast({ title: "Enter a location", variant: "destructive" });
+      toast({ title: "Missing Location", description: "Enter a city, state, or ZIP", variant: "destructive" });
       return;
     }
     searchMutation.mutate({ location: searchLocation, radius: searchRadius });
@@ -939,9 +1054,9 @@ export default function CommandCenter() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between">
+    <div className="h-screen flex flex-col bg-background text-foreground overflow-hidden">
+      <header className="border-b border-border bg-card/50 backdrop-blur-sm shrink-0 z-20">
+        <div className="px-3 sm:px-4 py-2 flex items-center justify-between">
           <div className="flex items-center gap-2 sm:gap-3">
             <Link href="/">
               <Button variant="ghost" size="icon" data-testid="button-back-home">
@@ -951,40 +1066,150 @@ export default function CommandCenter() {
             <Crosshair className="h-5 w-5 text-primary" />
             <h1 className="text-base sm:text-lg font-bold" data-testid="text-command-center-title">Sentinel</h1>
           </div>
-          <div className="flex items-center gap-1">
-            <Link href="/dashboard">
-              <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-dashboard">
-                <LayoutDashboard className="w-3.5 h-3.5 mr-1" /> Dashboard
-              </Button>
-            </Link>
-            <Link href="/pipeline">
-              <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-pipeline">
-                <Grid3X3 className="w-3.5 h-3.5 mr-1" /> Pipeline
-              </Button>
-            </Link>
-            <Link href="/settings">
-              <Button size="icon" variant="ghost" data-testid="button-nav-settings">
-                <Settings className="w-4 h-4" />
-              </Button>
-            </Link>
+
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-muted/50 border border-border" data-testid="dealer-toggle-header">
+              <User className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className={`text-xs ${!isDealerRep ? "font-semibold" : "text-muted-foreground"}`}>Private</span>
+              <Switch
+                checked={isDealerRep}
+                onCheckedChange={(v) => setIsDealerRep(v)}
+                data-testid="switch-dealer-rep-header"
+              />
+              <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className={`text-xs ${isDealerRep ? "font-semibold" : "text-muted-foreground"}`}>Dealer</span>
+              {isDealerRep && (
+                <div className="relative ml-1">
+                  <DollarSign className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+                  <Input
+                    type="number"
+                    min="0"
+                    max="10000"
+                    value={dealerFee}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "" || (parseFloat(val) >= 0 && parseFloat(val) <= 10000)) {
+                        setDealerFee(val);
+                      }
+                    }}
+                    className="pl-5 h-6 w-20 text-xs"
+                    data-testid="input-dealer-fee-header"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-1">
+              <Link href="/dashboard">
+                <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-dashboard">
+                  <LayoutDashboard className="w-3.5 h-3.5 mr-1" /> Dashboard
+                </Button>
+              </Link>
+              <Link href="/pipeline">
+                <Button size="sm" variant="ghost" className="text-xs" data-testid="button-nav-pipeline">
+                  <Grid3X3 className="w-3.5 h-3.5 mr-1" /> Pipeline
+                </Button>
+              </Link>
+              <Link href="/settings">
+                <Button size="icon" variant="ghost" data-testid="button-nav-settings">
+                  <Settings className="w-4 h-4" />
+                </Button>
+              </Link>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-          <div className="lg:col-span-4 xl:col-span-3 space-y-4">
-            <Tabs defaultValue="hunt" className="w-full">
-              <TabsList className="grid w-full grid-cols-2" data-testid="tabs-mode">
-                <TabsTrigger value="hunt" data-testid="tab-lead-hunter">
-                  <Crosshair className="w-3.5 h-3.5 mr-1" /> Lead Hunter
+      <div className="flex-1 flex overflow-hidden">
+        <aside className="w-80 xl:w-96 border-r border-border flex flex-col shrink-0 bg-card/30" data-testid="feed-sidebar">
+          <div className="border-b border-border p-2 flex items-center justify-between shrink-0">
+            <Tabs value={sidebarTab} onValueChange={(v) => setSidebarTab(v as any)} className="w-full">
+              <TabsList className="grid w-full grid-cols-3 h-8" data-testid="tabs-sidebar">
+                <TabsTrigger value="feed" className="text-xs" data-testid="tab-feed">
+                  <Activity className="w-3 h-3 mr-1" /> Feed
                 </TabsTrigger>
-                <TabsTrigger value="vin" data-testid="tab-vin-scout">
-                  <ScanLine className="w-3.5 h-3.5 mr-1" /> VIN Scout
+                <TabsTrigger value="search" className="text-xs" data-testid="tab-search">
+                  <Search className="w-3 h-3 mr-1" /> Hunt
+                </TabsTrigger>
+                <TabsTrigger value="vin" className="text-xs" data-testid="tab-vin">
+                  <ScanLine className="w-3 h-3 mr-1" /> VIN
                 </TabsTrigger>
               </TabsList>
+            </Tabs>
+          </div>
 
-              <TabsContent value="hunt" className="space-y-4 mt-3">
+          {sidebarTab === "feed" && (
+            <>
+              <div className="px-3 py-2 border-b border-border flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="secondary" className="text-[10px]">{leads.length} total</Badge>
+                  {greenLeads.length > 0 && (
+                    <Badge className="bg-green-500/20 text-green-400 text-[10px]">{greenLeads.length} flips</Badge>
+                  )}
+                  {analogCount > 0 && (
+                    <Badge className="bg-amber-500/20 text-amber-400 text-[10px]">{analogCount} analog</Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  {feedData?.generated_at && (
+                    <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {new Date(feedData.generated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  )}
+                  <div className="flex rounded-md border border-border overflow-hidden">
+                    <Button
+                      size="sm"
+                      variant={viewMode === "grid" ? "default" : "ghost"}
+                      className="rounded-none h-6 px-1.5"
+                      onClick={() => setViewMode("grid")}
+                      data-testid="button-view-grid"
+                    >
+                      <Grid3X3 className="w-3 h-3" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={viewMode === "map" ? "default" : "ghost"}
+                      className="rounded-none h-6 px-1.5"
+                      onClick={() => setViewMode("map")}
+                      data-testid="button-view-map"
+                    >
+                      <MapIcon className="w-3 h-3" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              <ScrollArea className="flex-1">
+                {leads.length === 0 ? (
+                  <div className="p-8 text-center">
+                    <Search className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">
+                      No leads yet. Switch to Hunt or VIN tab to get started.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/50">
+                    {leads.map((lead) => (
+                      <FeedCard
+                        key={lead.id}
+                        lead={lead}
+                        isSelected={selectedLead?.id === lead.id}
+                        onClick={() => setSelectedLead(lead)}
+                        isDealerRep={isDealerRep}
+                        glowId={glowId}
+                        onQuickAddVin={(leadId, vin) => quickAddVinMutation.mutate({ leadId, vin })}
+                      />
+                    ))}
+                  </div>
+                )}
+              </ScrollArea>
+            </>
+          )}
+
+          {sidebarTab === "search" && (
+            <ScrollArea className="flex-1">
+              <div className="p-3 space-y-4">
                 <Card className="p-4 space-y-4 bg-card border-border" data-testid="card-search-form">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -1061,9 +1286,13 @@ export default function CommandCenter() {
                     </div>
                   )}
                 </Card>
-              </TabsContent>
+              </div>
+            </ScrollArea>
+          )}
 
-              <TabsContent value="vin" className="space-y-4 mt-3">
+          {sidebarTab === "vin" && (
+            <ScrollArea className="flex-1">
+              <div className="p-3 space-y-4">
                 <Card className="p-4 space-y-4 bg-card border-border" data-testid="card-vin-scout">
                   {showCamera ? (
                     <VinCameraScanner onScan={handleVinScan} onClose={() => setShowCamera(false)} />
@@ -1171,14 +1400,6 @@ export default function CommandCenter() {
                         </div>
                       )}
 
-                      <AcquisitionCostPanel
-                        purchasePrice={vinResult.landed_cost}
-                        isDealerRep={isDealerRep}
-                        dealerFee={dealerFee}
-                        onToggleDealer={setIsDealerRep}
-                        onFeeChange={setDealerFee}
-                      />
-
                       <Link href={(() => {
                         const p = new URLSearchParams();
                         if (vinResult) {
@@ -1205,115 +1426,67 @@ export default function CommandCenter() {
                     </div>
                   )}
                 </Card>
-              </TabsContent>
-            </Tabs>
-          </div>
-
-          <div className="lg:col-span-8 xl:col-span-9 space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-3">
-                <h2 className="text-sm font-semibold flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-primary" />
-                  Live Lead Grid
-                </h2>
-                <div className="flex items-center gap-1.5">
-                  <Badge variant="secondary" className="text-[10px]">{leads.length} total</Badge>
-                  {greenLeads.length > 0 && (
-                    <Badge className="bg-green-500/20 text-green-400 text-[10px]">{greenLeads.length} flips</Badge>
-                  )}
-                  {analogCount > 0 && (
-                    <Badge className="bg-amber-500/20 text-amber-400 text-[10px]">{analogCount} analog</Badge>
-                  )}
-                </div>
               </div>
-              <div className="flex items-center gap-2">
-                {feedData?.generated_at && (
-                  <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {new Date(feedData.generated_at).toLocaleTimeString()}
-                  </span>
-                )}
-                <div className="flex rounded-md border border-border overflow-hidden">
-                  <Button
-                    size="sm"
-                    variant={viewMode === "grid" ? "default" : "ghost"}
-                    className="rounded-none"
-                    onClick={() => setViewMode("grid")}
-                    data-testid="button-view-grid"
-                  >
-                    <Grid3X3 className="w-3.5 h-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={viewMode === "map" ? "default" : "ghost"}
-                    className="rounded-none"
-                    onClick={() => setViewMode("map")}
-                    data-testid="button-view-map"
-                  >
-                    <MapIcon className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
+            </ScrollArea>
+          )}
+        </aside>
+
+        <main className="flex-1 overflow-hidden" data-testid="intel-main">
+          {viewMode === "map" ? (
+            <div className="h-full flex flex-col">
+              <div className="flex-1">
+                <LeafletMap leads={leads} />
+              </div>
+              <div className="p-2 border-t border-border flex items-center gap-3 text-[10px] text-muted-foreground shrink-0" data-testid="map-legend">
+                <span className="flex items-center gap-1" data-testid="legend-dundee">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Dundee, FL
+                </span>
+                <span className="flex items-center gap-1" data-testid="legend-flips">
+                  <span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> Instant Flip ({greenLeads.length})
+                </span>
               </div>
             </div>
-
-            {selectedLead && (
-              <>
-                <LeadDetailPanel lead={selectedLead} onClose={() => setSelectedLead(null)} />
-                <AcquisitionCostPanel
-                  purchasePrice={selectedLead.landed_cost}
+          ) : selectedLead ? (
+            <ScrollArea className="h-full">
+              <div className="max-w-3xl mx-auto">
+                <div className="px-4 pt-3 pb-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs text-muted-foreground"
+                    onClick={() => setSelectedLead(null)}
+                    data-testid="button-close-intel"
+                  >
+                    <ArrowLeft className="w-3 h-3 mr-1" /> Back to Feed
+                  </Button>
+                </div>
+                <IntelPanel
+                  lead={selectedLead}
                   isDealerRep={isDealerRep}
                   dealerFee={dealerFee}
                   onToggleDealer={setIsDealerRep}
                   onFeeChange={setDealerFee}
+                  retailEstimates={retailEstimatesData}
+                  onGetLive={(vin, leadId, title) => getLiveMutation.mutate({ vin, leadId, title })}
+                  isCheckingVin={checkingVin}
+                  onGetMarketIntel={(l) => marketIntelMutation.mutate(l)}
+                  isCheckingMarketIntel={checkingMarketIntelId}
                 />
-              </>
-            )}
-
-            {viewMode === "map" ? (
-              <Card className="overflow-hidden border-border" data-testid="map-container">
-                <div className="h-[calc(100vh-220px)] min-h-[400px]">
-                  <LeafletMap leads={leads} />
-                </div>
-                <div className="p-2 border-t border-border flex items-center gap-3 text-[10px] text-muted-foreground" data-testid="map-legend">
-                  <span className="flex items-center gap-1" data-testid="legend-dundee">
-                    <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Dundee, FL
-                  </span>
-                  <span className="flex items-center gap-1" data-testid="legend-flips">
-                    <span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> Instant Flip ({greenLeads.length})
-                  </span>
-                </div>
-              </Card>
-            ) : (
-              <ScrollArea className="h-[calc(100vh-220px)]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pr-2">
-                  {leads.length === 0 && (
-                    <Card className="p-8 text-center col-span-full">
-                      <Search className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
-                      <p className="text-sm text-muted-foreground">
-                        No leads yet. Run a search or scan a VIN to get started.
-                      </p>
-                    </Card>
-                  )}
-                  {leads.map((lead) => (
-                    <LeadCard
-                      key={lead.id}
-                      lead={lead}
-                      isSelected={selectedLead?.id === lead.id}
-                      onClick={() => setSelectedLead(lead)}
-                      isDealerRep={isDealerRep}
-                      retailEstimates={retailEstimatesData}
-                      onGetLive={(vin, leadId, title) => getLiveMutation.mutate({ vin, leadId, title })}
-                      isCheckingVin={checkingVin}
-                      onGetMarketIntel={(l) => marketIntelMutation.mutate(l)}
-                      isCheckingMarketIntel={checkingMarketIntelId}
-                    />
-                  ))}
-                </div>
-              </ScrollArea>
-            )}
-          </div>
-        </div>
-      </main>
+              </div>
+            </ScrollArea>
+          ) : (
+            <div className="h-full flex items-center justify-center">
+              <div className="text-center space-y-3 max-w-xs">
+                <Crosshair className="w-12 h-12 mx-auto text-muted-foreground/30" />
+                <h2 className="text-lg font-semibold text-muted-foreground" data-testid="text-empty-intel">Select a Lead</h2>
+                <p className="text-sm text-muted-foreground/70">
+                  Click any lead in the feed to see full intel — Vision AI report, Dundee landed cost, and exit prices.
+                </p>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
