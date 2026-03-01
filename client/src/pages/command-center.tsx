@@ -94,6 +94,7 @@ interface SearchResult {
 
 interface ArbitrageLead {
   id: number;
+  lead_id: number | null;
   year: string;
   year_int: number;
   make: string;
@@ -109,6 +110,9 @@ interface ArbitrageLead {
   carmax_link: string;
   created_at: string;
   retail_ceiling: number | null;
+  adj_mmr_manual: number | null;
+  mmr_condition_grade: number | null;
+  system_adjusted_mmr: number | null;
   liquidity_score: number | null;
 }
 
@@ -564,7 +568,7 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
   );
 }
 
-function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange, retailEstimates, onGetLive, isCheckingVin, onGetMarketIntel, isCheckingMarketIntel }: {
+function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange, retailEstimates, onGetLive, isCheckingVin, onGetMarketIntel, isCheckingMarketIntel, onUpdateLead }: {
   lead: ArbitrageLead;
   isDealerRep: boolean;
   dealerFee: string;
@@ -575,11 +579,20 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
   isCheckingVin: string | null;
   onGetMarketIntel: (lead: ArbitrageLead) => void;
   isCheckingMarketIntel: number | null;
+  onUpdateLead: (leadId: number, updates: { adjMmrManual?: number; mmrConditionGrade?: number }) => void;
 }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
   const margin = lead.flip_margin;
   const marginColor = isFlip ? "text-green-400" : isSafe ? "text-yellow-400" : "text-red-400";
+
+  const [localMmr, setLocalMmr] = useState<string>(lead.adj_mmr_manual != null ? String(lead.adj_mmr_manual) : "");
+  const [localGrade, setLocalGrade] = useState<string>(lead.mmr_condition_grade != null ? String(lead.mmr_condition_grade) : "3.0");
+
+  useEffect(() => {
+    setLocalMmr(lead.adj_mmr_manual != null ? String(lead.adj_mmr_manual) : "");
+    setLocalGrade(lead.mmr_condition_grade != null ? String(lead.mmr_condition_grade) : "3.0");
+  }, [lead.id, lead.adj_mmr_manual, lead.mmr_condition_grade]);
 
   const { data: transport } = useQuery<TransportQuote>({
     queryKey: ["/api/search/transport-quote", lead.source],
@@ -601,8 +614,14 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
   const isChecking = isCheckingVin === lead.vin;
   const isCheckingMI = isCheckingMarketIntel === lead.id;
 
-  const adjustedMmr = lead.retail_offer || 0;
-  const maxBid = Math.max(0, adjustedMmr - lead.landed_cost + lead.auction_price - 2500);
+  const FL_REGIONAL_ADJ = 200;
+  const systemMmr = lead.system_adjusted_mmr || lead.retail_offer || 0;
+  const liveAdjMmr = localMmr ? parseInt(localMmr) : null;
+  const effectiveMmr = liveAdjMmr ?? systemMmr;
+  const maxBidFloor = 1500;
+  const autoMaxBid = effectiveMmr > 0 ? Math.max(0, effectiveMmr - maxBidFloor) : Math.max(0, systemMmr - lead.landed_cost + lead.auction_price - 2500);
+
+  const cvnaAboveWholesale = cvnaPrice != null && effectiveMmr > 0 && cvnaPrice > effectiveMmr;
 
   const potentialSpread = lead.retail_ceiling
     ? lead.retail_ceiling - lead.landed_cost
@@ -675,7 +694,10 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           </div>
           <div className="text-center p-2 rounded bg-background/50">
             <span className="block text-[9px] text-muted-foreground uppercase">Max Bid</span>
-            <span className="font-semibold">{fmt(maxBid)}</span>
+            <span className={`font-semibold ${liveAdjMmr != null ? "text-cyan-400" : ""}`} data-testid={`text-max-bid-intel-${lead.id}`}>{fmt(autoMaxBid)}</span>
+            {liveAdjMmr != null && (
+              <span className="block text-[8px] text-cyan-400/70 mt-0.5">MMR-adjusted</span>
+            )}
           </div>
         </div>
         {transport && (
@@ -721,10 +743,31 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           <div className="text-center p-2 rounded bg-background/50">
             <span className="block text-[9px] text-muted-foreground uppercase">Adj. MMR</span>
             <span className="font-semibold" data-testid={`text-mmr-intel-${lead.id}`}>
-              {adjustedMmr ? fmt(adjustedMmr) : "—"}
+              {effectiveMmr ? fmt(effectiveMmr) : "—"}
             </span>
           </div>
         </div>
+
+        {cvnaAboveWholesale && (
+          <div className="flex items-center gap-2 p-2 rounded bg-green-500/10 border border-green-500/30" data-testid={`badge-arbitrage-${lead.id}`}>
+            <TrendingUp className="w-4 h-4 text-green-400 shrink-0" />
+            <div className="flex-1">
+              <span className="text-xs font-bold text-green-400">Arbitrage Opportunity</span>
+              <span className="text-[10px] text-muted-foreground block">
+                Retail (CVNA {fmt(cvnaPrice!)}) &gt; Wholesale (ADJ MMR {fmt(effectiveMmr)}) — Spread: <span className="text-green-400 font-bold">{fmt(cvnaPrice! - effectiveMmr)}</span>
+              </span>
+            </div>
+          </div>
+        )}
+
+        {!cvnaAboveWholesale && effectiveMmr > 0 && cvnaPrice != null && (
+          <div className="flex items-center gap-2 p-2 rounded bg-muted/20 border border-border">
+            <TrendingDown className="w-4 h-4 text-muted-foreground shrink-0" />
+            <span className="text-[10px] text-muted-foreground">
+              Wholesale vs. Retail: No arbitrage — CVNA ({fmt(cvnaPrice)}) ≤ ADJ MMR ({fmt(effectiveMmr)})
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="p-3 rounded-lg bg-muted/30 space-y-2">
@@ -781,6 +824,89 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
             Tap "Scan Market" for a model-match price estimate
           </div>
         )}
+      </div>
+
+      <div className="p-3 rounded-lg bg-cyan-500/5 border border-cyan-500/20 space-y-3" data-testid={`adj-mmr-section-${lead.id}`}>
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <Gauge className="w-3.5 h-3.5" /> ADJ MMR Override
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <label className="text-[10px] text-muted-foreground uppercase">Live ADJ MMR</label>
+            <div className="relative">
+              <DollarSign className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+              <Input
+                type="number"
+                placeholder="Enter MMR"
+                value={localMmr}
+                onChange={(e) => setLocalMmr(e.target.value)}
+                onBlur={() => {
+                  const val = localMmr.trim() === "" ? null : parseInt(localMmr);
+                  if (val === null || (!isNaN(val) && val >= 0)) {
+                    onUpdateLead(lead.lead_id || lead.id, {
+                      adjMmrManual: val === null ? undefined : val,
+                      mmrConditionGrade: parseFloat(localGrade) || 3.0
+                    });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                className="pl-7 h-8 text-sm"
+                data-testid={`input-adj-mmr-${lead.id}`}
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label className="text-[10px] text-muted-foreground uppercase">MMR Condition Grade</label>
+            <select
+              value={localGrade}
+              onChange={(e) => {
+                setLocalGrade(e.target.value);
+                const mmrVal = parseInt(localMmr);
+                if (!isNaN(mmrVal) && mmrVal > 0) {
+                  onUpdateLead(lead.lead_id || lead.id, { adjMmrManual: mmrVal, mmrConditionGrade: parseFloat(e.target.value) });
+                }
+              }}
+              className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
+              data-testid={`select-mmr-grade-${lead.id}`}
+            >
+              <option value="1.0">1.0 — Rough</option>
+              <option value="1.5">1.5</option>
+              <option value="2.0">2.0 — Below Avg</option>
+              <option value="2.5">2.5</option>
+              <option value="3.0">3.0 — Average</option>
+              <option value="3.5">3.5</option>
+              <option value="4.0">4.0 — Above Avg</option>
+              <option value="4.5">4.5</option>
+              <option value="5.0">5.0 — Excellent</option>
+            </select>
+          </div>
+        </div>
+
+        {liveAdjMmr != null && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">Auto Max Bid</span>
+              <span className="font-bold text-cyan-400" data-testid={`text-auto-max-bid-${lead.id}`}>{fmt(autoMaxBid)}</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              Max Bid locked to ADJ MMR ({fmt(liveAdjMmr)}) minus ${maxBidFloor.toLocaleString()} downside protection
+            </p>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 p-2 rounded bg-background/50 border border-border/50">
+          <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+          <div className="text-[10px]">
+            <span className="font-semibold text-blue-400">Florida Regional Adjustment</span>
+            <span className="text-muted-foreground ml-1">±{fmt(FL_REGIONAL_ADJ)}</span>
+            <span className="text-muted-foreground/60 ml-1">(Dundee / Orlando market area)</span>
+          </div>
+        </div>
       </div>
 
       <div className={`p-3 rounded-lg space-y-2 ${
@@ -945,6 +1071,20 @@ export default function CommandCenter() {
     onError: (err: Error) => {
       setCheckingMarketIntelId(null);
       toast({ title: "Market Intel Failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const updateLeadMutation = useMutation({
+    mutationFn: async ({ leadId, updates }: { leadId: number; updates: { adjMmrManual?: number; mmrConditionGrade?: number } }) => {
+      const res = await apiRequest("PATCH", `/api/leads/${leadId}`, updates);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      toast({ title: "ADJ MMR Saved", description: "Max Bid has been auto-adjusted" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Update Failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -1471,6 +1611,7 @@ export default function CommandCenter() {
                   isCheckingVin={checkingVin}
                   onGetMarketIntel={(l) => marketIntelMutation.mutate(l)}
                   isCheckingMarketIntel={checkingMarketIntelId}
+                  onUpdateLead={(leadId, updates) => updateLeadMutation.mutate({ leadId, updates })}
                 />
               </div>
             </ScrollArea>

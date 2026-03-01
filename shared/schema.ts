@@ -75,6 +75,8 @@ export const leads = pgTable("leads", {
   dealScoreBreakdown: text("deal_score_breakdown"),
   retailCeiling: integer("retail_ceiling"),
   liquidityScore: integer("liquidity_score"),
+  adjMmrManual: integer("adj_mmr_manual"),
+  mmrConditionGrade: real("mmr_condition_grade"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

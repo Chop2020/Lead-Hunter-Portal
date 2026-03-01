@@ -3404,6 +3404,66 @@ Return ONLY valid JSON.`;
     }
   });
 
+  app.patch("/api/leads/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+      const allowedFields = ["vin", "adjMmrManual", "mmrConditionGrade", "pipelineStatus"];
+      const updates: Record<string, any> = {};
+      for (const key of allowedFields) {
+        if (req.body[key] !== undefined) {
+          updates[key] = req.body[key];
+        }
+      }
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ message: "No valid fields to update" });
+      }
+
+      let updated = await storage.updateLead(id, updates);
+
+      const hasMMRUpdate = updates.adjMmrManual !== undefined || updates.mmrConditionGrade !== undefined;
+      const hasVinUpdate = updates.vin !== undefined;
+
+      if (hasMMRUpdate || hasVinUpdate) {
+        try {
+          const pg = await import("pg");
+          const client = new pg.default.Client({ connectionString: process.env.DATABASE_URL });
+          await client.connect();
+          try {
+            const setClauses: string[] = [];
+            const params: any[] = [];
+            let paramIdx = 1;
+
+            if (hasMMRUpdate) {
+              setClauses.push(`adj_mmr_manual = $${paramIdx++}`);
+              params.push(updates.adjMmrManual ?? null);
+              setClauses.push(`mmr_condition_grade = $${paramIdx++}`);
+              params.push(updates.mmrConditionGrade ?? null);
+            }
+            if (hasVinUpdate) {
+              setClauses.push(`vin = $${paramIdx++}`);
+              params.push(updates.vin || null);
+            }
+            if (setClauses.length > 0) {
+              params.push(id);
+              await client.query(
+                `UPDATE intelligence_results SET ${setClauses.join(", ")} WHERE lead_id = $${paramIdx}`,
+                params
+              );
+            }
+          } finally {
+            await client.end();
+          }
+        } catch {}
+      }
+
+      broadcastToClients({ type: "lead_update", data: { leadId: id } });
+      res.json(updated || { id, ...updates, success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.patch("/api/leads/:id/pipeline", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id as string);

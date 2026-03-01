@@ -100,7 +100,8 @@ def _fetch_leads_with_retail():
     cur.execute("""
         SELECT id, title, source, asking_price, landed_cost, retail_price,
                retail_spread, quick_flip, buy_score, created_at, vin,
-               retail_ceiling, liquidity_score
+               retail_ceiling, liquidity_score, lead_id, adj_mmr_manual,
+               mmr_condition_grade, adjusted_mmr
         FROM intelligence_results
         WHERE retail_price IS NOT NULL
         ORDER BY retail_spread DESC NULLS LAST
@@ -261,8 +262,13 @@ def generate_arbitrage_data():
         if vin:
             carmax_link = f"{CARMAX_OFFER_URL}?vin={quote(vin)}"
 
+        adj_mmr_manual = lead.get("adj_mmr_manual")
+        mmr_condition_grade = lead.get("mmr_condition_grade")
+        system_adjusted_mmr = lead.get("adjusted_mmr")
+
         results.append({
             "id": lead["id"],
+            "lead_id": lead.get("lead_id"),
             "year": year,
             "year_int": year_int,
             "make": make,
@@ -279,6 +285,9 @@ def generate_arbitrage_data():
             "created_at": str(lead.get("created_at", "")),
             "retail_ceiling": lead.get("retail_ceiling"),
             "liquidity_score": lead.get("liquidity_score"),
+            "adj_mmr_manual": adj_mmr_manual,
+            "mmr_condition_grade": mmr_condition_grade,
+            "system_adjusted_mmr": system_adjusted_mmr,
         })
     return {"leads": results, "generated_at": now}
 
