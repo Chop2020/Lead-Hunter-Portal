@@ -4226,5 +4226,134 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/appraisal/push-to-pipeline", async (req: Request, res: Response) => {
+    try {
+      const pushSchema = z.object({
+        vin: z.string().optional().nullable(),
+        year: z.number().int().min(1900).max(2030).optional().nullable(),
+        make: z.string().optional().nullable(),
+        model: z.string().optional().nullable(),
+        trim: z.string().optional().nullable(),
+        mileage: z.number().int().min(0).optional().nullable(),
+        bodyStyle: z.string().optional().nullable(),
+        engine: z.string().optional().nullable(),
+        transmission: z.string().optional().nullable(),
+        driveType: z.string().optional().nullable(),
+        fuelType: z.string().optional().nullable(),
+        conditionGrade: z.number().min(1).max(5).optional().nullable(),
+        wholesaleValue: z.number().optional().nullable(),
+        retailValue: z.number().optional().nullable(),
+        adjMmr: z.number().optional().nullable(),
+        mmrConditionGrade: z.number().min(1).max(5).optional().nullable(),
+        bidPrice: z.number().optional().nullable(),
+        transportCost: z.number().optional().nullable(),
+        dealerRepFee: z.number().optional().nullable(),
+        carvanaOffer: z.number().optional().nullable(),
+        carmaxOffer: z.number().optional().nullable(),
+        landedCost: z.number().optional().nullable(),
+        netProfit: z.number().optional().nullable(),
+        marketBuffer: z.number().optional().nullable(),
+        visionNotes: z.string().optional().nullable(),
+        manualModelMatch: z.boolean().optional(),
+      });
+      const body = pushSchema.parse(req.body);
+      const title = [body.year, body.make, body.model, body.trim].filter(Boolean).join(" ") || "Appraisal Lead";
+
+      let scrapeId: number;
+      const { Pool } = await import("pg");
+      const scrapePool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const existing = await scrapePool.query("SELECT id FROM scrapes WHERE sources = 'appraisal' LIMIT 1");
+      if (existing.rows.length > 0) {
+        scrapeId = existing.rows[0].id;
+      } else {
+        const ins = await scrapePool.query(
+          "INSERT INTO scrapes (target_area, search_radius, sources, status) VALUES ('Appraisal Tool', 0, 'appraisal', 'completed') RETURNING id"
+        );
+        scrapeId = ins.rows[0].id;
+      }
+      await scrapePool.end();
+
+      const leadData: any = {
+        scrapeId,
+        title,
+        price: body.bidPrice || null,
+        mileage: body.mileage || null,
+        year: body.year || null,
+        make: body.make || null,
+        model: body.model || null,
+        trim: body.trim || null,
+        vin: body.vin || null,
+        engine: body.engine || null,
+        transmission: body.transmission || null,
+        driveType: body.driveType || null,
+        fuelType: body.fuelType || null,
+        source: "appraisal",
+        isHot: 0,
+        pipelineStatus: "New",
+        marketValue: body.wholesaleValue ? Math.round(body.wholesaleValue) : null,
+        adjMmrManual: body.adjMmr ? Math.round(body.adjMmr) : null,
+        mmrConditionGrade: body.mmrConditionGrade || null,
+        agentStatus: "Completed",
+        aiReasoning: body.manualModelMatch ? "Manual model-match (no VIN)" : null,
+      };
+      const lead = await storage.createLead(leadData);
+
+      const { Pool: IntelPool } = await import("pg");
+      const intelPool = new IntelPool({ connectionString: process.env.DATABASE_URL });
+      const client = await intelPool.connect();
+      let intelWarning: string | null = null;
+      try {
+        await client.query("BEGIN");
+        const bestExit = Math.max(body.carvanaOffer || 0, body.carmaxOffer || 0);
+        const landed = body.landedCost || 0;
+        const maxBid = body.adjMmr ? body.adjMmr - 1500 : null;
+
+        await client.query(
+          `INSERT INTO intelligence_results
+            (lead_id, lead_type, title, source, asking_price, base_value, adjusted_mmr,
+             max_bid, landed_cost, profit_gap, retail_price, retail_spread, quick_flip,
+             buy_score, vision_details, vin, adj_mmr_manual, mmr_condition_grade, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NOW())`,
+          [
+            lead.id,
+            "regular",
+            title,
+            body.manualModelMatch ? "appraisal-manual" : "appraisal",
+            body.bidPrice || null,
+            body.wholesaleValue || null,
+            body.adjMmr || body.wholesaleValue || null,
+            maxBid,
+            landed,
+            body.netProfit || null,
+            bestExit || null,
+            bestExit && landed ? bestExit - landed : null,
+            bestExit && landed && (bestExit - landed) >= 2500,
+            bestExit && landed ? Math.min(100, Math.max(0, Math.round(((bestExit - landed) / landed) * 100))) : null,
+            body.visionNotes ? JSON.stringify({ notes: body.visionNotes, conditionGrade: body.conditionGrade, manualModelMatch: body.manualModelMatch }) : null,
+            body.vin || null,
+            body.adjMmr ? Math.round(body.adjMmr) : null,
+            body.mmrConditionGrade || null,
+          ]
+        );
+        await client.query("COMMIT");
+      } catch (intelErr: any) {
+        await client.query("ROLLBACK");
+        intelWarning = intelErr.message || "Intelligence data insert failed";
+      } finally {
+        client.release();
+        await intelPool.end();
+      }
+
+      broadcastToClients({ type: "new_lead", data: { leadId: lead.id, source: "appraisal" } });
+
+      res.json({ success: true, leadId: lead.id, title, intelWarning });
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid request", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }

@@ -7,9 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck } from "lucide-react";
-import { Link } from "wouter";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield } from "lucide-react";
+import { Link, useLocation } from "wouter";
 
 const TRANSPORT_BUFFER = 1200;
 const PSI_FEE = 150;
@@ -436,6 +438,14 @@ export default function AppraisalTool() {
   const [auctionSource, setAuctionSource] = useState("hibid");
   const [bidTargetProfit, setBidTargetProfit] = useState("2000");
   const [hammerPriceInput, setHammerPriceInput] = useState("");
+  const [spreadBidPrice, setSpreadBidPrice] = useState("");
+  const [spreadTransport, setSpreadTransport] = useState("1200");
+  const [spreadDealerFee, setSpreadDealerFee] = useState("300");
+  const [spreadAdjMmr, setSpreadAdjMmr] = useState("");
+  const [spreadMmrGrade, setSpreadMmrGrade] = useState("3.0");
+  const [spreadVisionNotes, setSpreadVisionNotes] = useState("");
+  const [showVinWarning, setShowVinWarning] = useState(false);
+  const [, navigate] = useLocation();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -575,6 +585,105 @@ export default function AppraisalTool() {
       toast({ title: "Save Failed", description: "Could not save appraisal.", variant: "destructive" });
     },
   });
+
+  const retailQuery = useQuery<any>({
+    queryKey: ["/api/retail-estimates", vinInput],
+    queryFn: async () => {
+      if (!vinInput || vinInput.length < 11) return null;
+      const res = await fetch(`/api/retail-estimates/${vinInput.toUpperCase()}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data;
+    },
+    enabled: !!vinInput && vinInput.length >= 11,
+    staleTime: 60000,
+  });
+
+  const retailData = retailQuery.data;
+  const carvanaOffer = retailData?.find?.((r: any) => r.source === "carvana")?.retailPrice ?? null;
+  const carmaxOffer = retailData?.find?.((r: any) => r.source === "carmax")?.retailPrice ?? null;
+  const bestRetailOffer = Math.max(carvanaOffer || 0, carmaxOffer || 0) || null;
+
+  const fetchRetailMutation = useMutation({
+    mutationFn: async () => {
+      if (!vinInput || vinInput.length < 11) throw new Error("VIN required");
+      const res = await apiRequest("POST", "/api/retail-estimates/check", {
+        vin: vinInput.toUpperCase(),
+        title: decoded ? `${decoded.year} ${decoded.make} ${decoded.model}` : null,
+        mileage: decoded?.mileageUsed || null,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/retail-estimates", vinInput] });
+      toast({ title: "Retail Lookup Complete", description: "CVNA/KMX offers updated." });
+    },
+    onError: () => {
+      toast({ title: "Retail Lookup Failed", description: "Could not fetch retail offers.", variant: "destructive" });
+    },
+  });
+
+  const spreadCalcs = useMemo(() => {
+    const bid = parseFloat(spreadBidPrice.replace(/,/g, "")) || 0;
+    const transport = parseFloat(spreadTransport.replace(/,/g, "")) || 0;
+    const dealerFee = parseFloat(spreadDealerFee.replace(/,/g, "")) || 0;
+    const landedCost = bid + transport + dealerFee;
+    const bestExit = bestRetailOffer || 0;
+    const netProfit = bestExit > 0 && landedCost > 0 ? bestExit - landedCost : null;
+    const adjMmr = parseFloat(spreadAdjMmr.replace(/,/g, "")) || 0;
+    const marketBuffer = adjMmr > 0 && landedCost > 0 ? adjMmr - landedCost : null;
+    return { bid, transport, dealerFee, landedCost, bestExit, netProfit, adjMmr, marketBuffer };
+  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr]);
+
+  const pushPipelineMutation = useMutation({
+    mutationFn: async (manualModelMatch: boolean) => {
+      const res = await apiRequest("POST", "/api/appraisal/push-to-pipeline", {
+        vin: vinInput || null,
+        year: decoded?.year ? parseInt(decoded.year) : null,
+        make: decoded?.make || null,
+        model: decoded?.model || null,
+        trim: decoded?.trim || null,
+        mileage: decoded?.mileageUsed || null,
+        bodyStyle: decoded?.bodyStyle || null,
+        engine: decoded?.engineType || null,
+        transmission: decoded?.transmission || null,
+        driveType: decoded?.driveType || null,
+        fuelType: decoded?.fuelType || null,
+        conditionGrade: parseFloat(spreadMmrGrade) || null,
+        wholesaleValue: decoded?.wholesaleValue || decoded?.estimatedValueLow || null,
+        retailValue: decoded?.retailValue || null,
+        adjMmr: spreadCalcs.adjMmr || null,
+        mmrConditionGrade: parseFloat(spreadMmrGrade) || null,
+        bidPrice: spreadCalcs.bid || null,
+        transportCost: spreadCalcs.transport || null,
+        dealerRepFee: spreadCalcs.dealerFee || null,
+        carvanaOffer: carvanaOffer || null,
+        carmaxOffer: carmaxOffer || null,
+        landedCost: spreadCalcs.landedCost || null,
+        netProfit: spreadCalcs.netProfit || null,
+        marketBuffer: spreadCalcs.marketBuffer || null,
+        visionNotes: spreadVisionNotes || null,
+        manualModelMatch,
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      toast({ title: "Pushed to Pipeline", description: `Lead #${data.leadId} — ${data.title} is now in the Sentinel feed.` });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Push Failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const handlePushToPipeline = () => {
+    if (!decoded) return;
+    if (!vinInput || vinInput.length < 11) {
+      setShowVinWarning(true);
+      return;
+    }
+    pushPipelineMutation.mutate(false);
+  };
 
   const handleSaveAppraisal = () => {
     if (!decoded) return;
@@ -818,7 +927,7 @@ export default function AppraisalTool() {
       {showScanner && (
         <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
       )}
-      <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
+      <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-8 pb-24 space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <Link href="/">
@@ -1334,6 +1443,198 @@ export default function AppraisalTool() {
 
         {hasValuation && (
           <>
+            <Card className="overflow-visible border-cyan-500/30" data-testid="card-spread-view">
+              <div className="p-4 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b border-cyan-500/30">
+                  <TrendingUp className="w-4 h-4 text-cyan-400" />
+                  <span className="text-sm font-semibold text-cyan-400">Sentinel Pipeline — Spread View</span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="space-y-3" data-testid="section-acquisition">
+                    <div className="flex items-center gap-2 pb-1 border-b">
+                      <Gavel className="w-3.5 h-3.5 text-amber-500" />
+                      <span className="text-xs font-semibold uppercase tracking-wider text-amber-500">Acquisition</span>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Bid Price ($)</label>
+                        <div className="relative">
+                          <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <Input
+                            data-testid="input-spread-bid"
+                            placeholder="Enter bid"
+                            value={spreadBidPrice}
+                            onChange={(e) => setSpreadBidPrice(e.target.value.replace(/[^0-9.]/g, ""))}
+                            className="pl-8 text-sm h-8"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Transport ($)</label>
+                        <div className="relative">
+                          <Truck className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <Input
+                            data-testid="input-spread-transport"
+                            value={spreadTransport}
+                            onChange={(e) => setSpreadTransport(e.target.value.replace(/[^0-9.]/g, ""))}
+                            className="pl-8 text-sm h-8"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Dealer Rep Fee ($)</label>
+                        <div className="relative">
+                          <Shield className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <Input
+                            data-testid="input-spread-dealer-fee"
+                            value={spreadDealerFee}
+                            onChange={(e) => setSpreadDealerFee(e.target.value.replace(/[^0-9.]/g, ""))}
+                            className="pl-8 text-sm h-8"
+                          />
+                        </div>
+                      </div>
+                      <div className="border-t pt-2 mt-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-muted-foreground">LANDED COST</span>
+                          <span data-testid="text-spread-landed" className="text-base font-bold text-amber-500">
+                            ${spreadCalcs.landedCost.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3" data-testid="section-intelligence">
+                    <div className="flex items-center gap-2 pb-1 border-b">
+                      <Zap className="w-3.5 h-3.5 text-purple-400" />
+                      <span className="text-xs font-semibold uppercase tracking-wider text-purple-400">Intelligence</span>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">ADJ MMR ($)</label>
+                        <div className="relative">
+                          <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <Input
+                            data-testid="input-spread-adj-mmr"
+                            placeholder="Manual MMR"
+                            value={spreadAdjMmr}
+                            onChange={(e) => setSpreadAdjMmr(e.target.value.replace(/[^0-9.]/g, ""))}
+                            className="pl-8 text-sm h-8"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Condition Grade</label>
+                        <Select value={spreadMmrGrade} onValueChange={setSpreadMmrGrade}>
+                          <SelectTrigger data-testid="select-spread-mmr-grade" className="h-8 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="1.0">1.0 — Rough</SelectItem>
+                            <SelectItem value="2.0">2.0 — Below Avg</SelectItem>
+                            <SelectItem value="3.0">3.0 — Average</SelectItem>
+                            <SelectItem value="4.0">4.0 — Above Avg</SelectItem>
+                            <SelectItem value="5.0">5.0 — Excellent</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Vision AI Notes</label>
+                        <Textarea
+                          data-testid="input-spread-vision-notes"
+                          placeholder="Condition notes, damage, photos..."
+                          value={spreadVisionNotes}
+                          onChange={(e) => setSpreadVisionNotes(e.target.value)}
+                          className="text-sm min-h-[60px] resize-none"
+                          rows={3}
+                        />
+                      </div>
+                      {spreadCalcs.adjMmr > 0 && spreadCalcs.landedCost > 0 && (
+                        <div className={`border-t pt-2 mt-2`}>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-muted-foreground">MARKET BUFFER</span>
+                            <span data-testid="text-spread-market-buffer" className={`text-base font-bold ${(spreadCalcs.marketBuffer ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                              {(spreadCalcs.marketBuffer ?? 0) >= 0 ? "+" : "-"}${Math.abs(spreadCalcs.marketBuffer ?? 0).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground mt-0.5">ADJ MMR − Landed Cost</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3" data-testid="section-exits">
+                    <div className="flex items-center gap-2 pb-1 border-b">
+                      <DollarSign className="w-3.5 h-3.5 text-green-400" />
+                      <span className="text-xs font-semibold uppercase tracking-wider text-green-400">Exits</span>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">Carvana Offer</label>
+                        <div data-testid="text-spread-cvna" className="rounded-md border bg-muted/50 px-3 py-1.5 text-sm font-semibold text-green-400">
+                          {carvanaOffer ? `$${carvanaOffer.toLocaleString()}` : "—"}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs text-muted-foreground">CarMax Offer</label>
+                        <div data-testid="text-spread-kmx" className="rounded-md border bg-muted/50 px-3 py-1.5 text-sm font-semibold text-green-400">
+                          {carmaxOffer ? `$${carmaxOffer.toLocaleString()}` : "—"}
+                        </div>
+                      </div>
+                      {vinInput && vinInput.length >= 11 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="w-full text-xs"
+                          data-testid="button-fetch-retail"
+                          onClick={() => fetchRetailMutation.mutate()}
+                          disabled={fetchRetailMutation.isPending}
+                        >
+                          {fetchRetailMutation.isPending ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                          ) : (
+                            <Zap className="w-3.5 h-3.5 mr-1" />
+                          )}
+                          {fetchRetailMutation.isPending ? "Fetching..." : "Get Live Offers"}
+                        </Button>
+                      )}
+                      {spreadCalcs.netProfit !== null && (
+                        <div className="border-t pt-2 mt-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-muted-foreground">NET PROFIT (INSTANT)</span>
+                            <span data-testid="text-spread-net-profit" className={`text-base font-bold ${spreadCalcs.netProfit >= 0 ? "text-green-400" : "text-red-400"}`}>
+                              {spreadCalcs.netProfit >= 0 ? "+" : "-"}${Math.abs(spreadCalcs.netProfit).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground mt-0.5">Max(CVNA, KMX) − Landed Cost</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-cyan-500/20 pt-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="text-xs text-muted-foreground">
+                    Push this vehicle into Sentinel's Live Lead Grid with all data pre-loaded.
+                  </div>
+                  <Button
+                    data-testid="button-push-pipeline"
+                    onClick={handlePushToPipeline}
+                    disabled={pushPipelineMutation.isPending || !decoded}
+                    className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold"
+                  >
+                    {pushPipelineMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                    ) : (
+                      <Rocket className="w-4 h-4 mr-1.5" />
+                    )}
+                    PUSH TO PIPELINE
+                  </Button>
+                </div>
+              </div>
+            </Card>
+
             <Card className="overflow-visible">
               <div className="p-4 sm:p-6 space-y-5">
                 <div className="flex items-center gap-2 pb-1 border-b">
@@ -2138,6 +2439,78 @@ export default function AppraisalTool() {
           </>
         )}
       </div>
+
+      {hasValuation && decoded && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 border-t bg-background/95 backdrop-blur-sm print:hidden" data-testid="sticky-footer-profit">
+          <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-6 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Landed</span>
+                <span className="text-sm font-bold text-amber-500" data-testid="text-footer-landed">
+                  ${spreadCalcs.landedCost.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Best Exit</span>
+                <span className="text-sm font-bold text-green-400" data-testid="text-footer-best-exit">
+                  {spreadCalcs.bestExit > 0 ? `$${spreadCalcs.bestExit.toLocaleString()}` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground uppercase font-semibold">Net Profit</span>
+                <span data-testid="text-footer-net-profit" className={`text-lg font-bold ${spreadCalcs.netProfit !== null && spreadCalcs.netProfit >= 0 ? "text-green-400" : spreadCalcs.netProfit !== null ? "text-red-400" : "text-muted-foreground"}`}>
+                  {spreadCalcs.netProfit !== null
+                    ? `${spreadCalcs.netProfit >= 0 ? "+" : "-"}$${Math.abs(spreadCalcs.netProfit).toLocaleString()}`
+                    : "—"}
+                </span>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              data-testid="button-push-pipeline-footer"
+              onClick={handlePushToPipeline}
+              disabled={pushPipelineMutation.isPending || !decoded}
+              className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold shrink-0"
+            >
+              {pushPipelineMutation.isPending ? (
+                <Loader2 className="w-4 h-4 animate-spin mr-1" />
+              ) : (
+                <Rocket className="w-4 h-4 mr-1" />
+              )}
+              PUSH
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Dialog open={showVinWarning} onOpenChange={setShowVinWarning}>
+        <DialogContent data-testid="dialog-vin-warning">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-500" />
+              VIN Required for Live Offers
+            </DialogTitle>
+            <DialogDescription>
+              Without a VIN, Carvana and CarMax offers cannot be fetched automatically. The lead will be pushed with manual model-match data only.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setShowVinWarning(false)} data-testid="button-vin-warning-cancel">
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                setShowVinWarning(false);
+                pushPipelineMutation.mutate(true);
+              }}
+              data-testid="button-vin-warning-proceed"
+              className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white"
+            >
+              Proceed with Manual Model-Match
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
