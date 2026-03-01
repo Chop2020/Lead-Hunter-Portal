@@ -3820,15 +3820,17 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
       const rad = parseInt(radius) || 50;
       const kw = keyword || "car";
       const { execFileSync } = await import("child_process");
-      const script = `import json,sys; from search.search_module import initiate_search; print("__JSON_START__"); print(json.dumps(initiate_search(sys.argv[1], radius=int(sys.argv[2]), keyword=sys.argv[3], quiet=True), default=str))`;
+      const script = `import json,sys,io,os; from search.search_module import initiate_search; _old=sys.stdout; sys.stdout=io.StringIO(); result=initiate_search(sys.argv[1], radius=int(sys.argv[2]), keyword=sys.argv[3], quiet=True); sys.stdout=_old; print("__JSON_START__"); print(json.dumps(result, default=str))`;
       const rawOutput = execFileSync("python3", ["-c", script, location, String(rad), kw], {
         encoding: "utf-8",
         timeout: 300000,
       });
       const jsonMarker = rawOutput.indexOf("__JSON_START__");
-      const jsonStr = jsonMarker >= 0
+      const afterMarker = jsonMarker >= 0
         ? rawOutput.slice(jsonMarker + "__JSON_START__".length).trim()
-        : rawOutput.trim().split("\n").pop() || "{}";
+        : rawOutput.trim();
+      const lines = afterMarker.split("\n").filter((l: string) => l.trim());
+      const jsonStr = lines[lines.length - 1] || "{}";
       res.json(JSON.parse(jsonStr));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
