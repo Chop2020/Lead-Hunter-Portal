@@ -10,8 +10,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Area, AreaChart } from "recharts";
 
 const TRANSPORT_BUFFER = 1200;
 const PSI_FEE = 150;
@@ -447,6 +448,7 @@ export default function AppraisalTool() {
   const [spreadVisionNotes, setSpreadVisionNotes] = useState("");
   const [reconBuffer, setReconBuffer] = useState("");
   const [retailCeiling, setRetailCeiling] = useState<number | null>(null);
+  const [msrpOverride, setMsrpOverride] = useState("");
   const [showVinWarning, setShowVinWarning] = useState(false);
   const [, navigate] = useLocation();
 
@@ -678,6 +680,99 @@ export default function AppraisalTool() {
 
     return { bid, transport, dealerFee, taxTitleFees, landedCost, bestExit, netProfit, adjMmr, marketBuffer, maxBid, recon, crFactor };
   }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade]);
+
+  const parsedMsrp = useMemo(() => {
+    if (msrpOverride) return parseFloat(msrpOverride.replace(/[^0-9.]/g, "")) || 0;
+    if (decoded?.msrp) return parseFloat(decoded.msrp.replace(/[^0-9.]/g, "")) || 0;
+    return 0;
+  }, [msrpOverride, decoded?.msrp]);
+
+  useEffect(() => {
+    if (decoded?.msrp && !msrpOverride) {
+      const val = parseFloat(decoded.msrp.replace(/[^0-9.]/g, ""));
+      if (val > 0) setMsrpOverride(Math.round(val).toString());
+    }
+  }, [decoded?.msrp]);
+
+  const depreciationData = useMemo(() => {
+    if (!parsedMsrp || parsedMsrp <= 0 || !decoded?.year) return null;
+    const currentYear = new Date().getFullYear();
+    const vehicleYear = parseInt(decoded.year);
+    const vehicleAge = currentYear - vehicleYear;
+    const currentMarketValue = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+
+    const retainedPct = currentMarketValue > 0 && parsedMsrp > 0
+      ? (currentMarketValue / parsedMsrp) * 100
+      : 0;
+
+    const depFromNew = currentMarketValue > 0 ? currentMarketValue - parsedMsrp : null;
+
+    const depRates: Record<number, number> = {
+      0: 1.00, 1: 0.70, 2: 0.575, 3: 0.47, 4: 0.39, 5: 0.33,
+      6: 0.28, 7: 0.24, 8: 0.205, 9: 0.175, 10: 0.15,
+      11: 0.13, 12: 0.11, 13: 0.09,
+    };
+
+    const getRetained = (age: number) => {
+      if (age <= 0) return 1.0;
+      if (age >= 13) return Math.max(0.05, 0.09 * Math.pow(0.92, age - 13));
+      return depRates[age] ?? 0.09;
+    };
+
+    const projectionYears = 5;
+    const endYear = vehicleYear + vehicleAge + projectionYears;
+    const curveData: Array<{ year: number; value: number; label: string; isProjected: boolean }> = [];
+
+    for (let y = vehicleYear; y <= endYear; y++) {
+      const age = y - vehicleYear;
+      const isCurrentOrPast = y <= currentYear;
+      let value: number;
+      if (age === 0) {
+        value = parsedMsrp;
+      } else if (isCurrentOrPast && age === vehicleAge && currentMarketValue > 0) {
+        value = currentMarketValue;
+      } else {
+        value = Math.round(parsedMsrp * getRetained(age));
+      }
+      curveData.push({
+        year: y,
+        value: Math.max(value, Math.round(parsedMsrp * 0.05)),
+        label: y === vehicleYear ? "MSRP" : y === currentYear ? "NOW" : `+${age - vehicleAge}yr`,
+        isProjected: y > currentYear,
+      });
+    }
+
+    const tableData: Array<{ yearLabel: string; year: number; value: number; depFromNew: number; retainedPct: number }> = [];
+    for (let i = 0; i <= projectionYears; i++) {
+      const targetYear = currentYear + i;
+      const age = targetYear - vehicleYear;
+      let value: number;
+      if (i === 0 && currentMarketValue > 0) {
+        value = currentMarketValue;
+      } else {
+        value = Math.round(parsedMsrp * getRetained(age));
+      }
+      value = Math.max(value, Math.round(parsedMsrp * 0.05));
+      tableData.push({
+        yearLabel: i === 0 ? "Now" : `+${i}yr (${targetYear})`,
+        year: targetYear,
+        value,
+        depFromNew: value - parsedMsrp,
+        retainedPct: (value / parsedMsrp) * 100,
+      });
+    }
+
+    let visualFlag: { label: string; color: string } | null = null;
+    if (currentMarketValue > 0) {
+      if (retainedPct < 20 && vehicleAge >= 5) {
+        visualFlag = { label: "Stabilized Value — Analog Era Classic", color: "text-blue-400" };
+      } else if (retainedPct > 70 && vehicleAge >= 3) {
+        visualFlag = { label: "High Premium / Short Supply", color: "text-amber-400" };
+      }
+    }
+
+    return { retainedPct, depFromNew, curveData, tableData, vehicleAge, currentMarketValue, visualFlag, hasMarketValue: currentMarketValue > 0 };
+  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow]);
 
   const pushPipelineMutation = useMutation({
     mutationFn: async (manualModelMatch: boolean) => {
@@ -1495,6 +1590,165 @@ export default function AppraisalTool() {
 
         {decoded && (
           <>
+            <Card className="overflow-visible" data-testid="card-depreciation">
+              <div className="p-4 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2 pb-1 border-b">
+                  <TrendingDown className="w-4 h-4 text-orange-400" />
+                  <span className="text-sm font-semibold text-orange-400">MSRP-Anchored Depreciation</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground font-medium">Original MSRP ($)</label>
+                    <div className="relative">
+                      <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                      <Input
+                        data-testid="input-msrp"
+                        placeholder="Enter or auto-populated"
+                        value={msrpOverride}
+                        onChange={(e) => setMsrpOverride(e.target.value.replace(/[^0-9.]/g, ""))}
+                        className="pl-8 text-sm h-9"
+                      />
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">Auto-populated from VIN decode when available</p>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground font-medium">Current Market Value</label>
+                    <div data-testid="text-current-market-value" className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">
+                      {depreciationData?.currentMarketValue ? `$${depreciationData.currentMarketValue.toLocaleString()}` : "—"}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">Wholesale estimate from valuation</p>
+                  </div>
+                </div>
+
+                {depreciationData && parsedMsrp > 0 && (
+                  <>
+                    {depreciationData.hasMarketValue && <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-8 py-3">
+                      <div className="relative flex items-center justify-center" data-testid="retained-value-dial">
+                        <svg viewBox="0 0 120 120" className="w-32 h-32">
+                          <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" strokeWidth="8" className="text-muted/30" />
+                          <circle
+                            cx="60" cy="60" r="52"
+                            fill="none"
+                            strokeWidth="8"
+                            strokeLinecap="round"
+                            strokeDasharray={`${Math.min(depreciationData.retainedPct, 100) * 3.267} 326.7`}
+                            strokeDashoffset="0"
+                            transform="rotate(-90 60 60)"
+                            className={depreciationData.retainedPct >= 70 ? "stroke-green-400" : depreciationData.retainedPct >= 40 ? "stroke-amber-400" : depreciationData.retainedPct >= 20 ? "stroke-orange-400" : "stroke-blue-400"}
+                          />
+                          <text x="60" y="54" textAnchor="middle" className="fill-foreground text-xl font-bold" style={{ fontSize: '22px' }}>
+                            {depreciationData.retainedPct.toFixed(1)}%
+                          </text>
+                          <text x="60" y="72" textAnchor="middle" className="fill-muted-foreground" style={{ fontSize: '9px' }}>
+                            RETAINED
+                          </text>
+                        </svg>
+                      </div>
+                      <div className="flex-1 space-y-2 text-center sm:text-left">
+                        <div>
+                          <span className="text-xs text-muted-foreground uppercase tracking-wider">Total Depreciation from New</span>
+                          <div data-testid="text-dep-from-new" className={`text-2xl font-bold ${depreciationData.depFromNew !== null && depreciationData.depFromNew >= 0 ? "text-green-400" : "text-red-400"}`}>
+                            {depreciationData.depFromNew !== null
+                              ? depreciationData.depFromNew >= 0
+                                ? `+$${depreciationData.depFromNew.toLocaleString()}`
+                                : `-$${Math.abs(depreciationData.depFromNew).toLocaleString()}`
+                              : "—"}
+                          </div>
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          MSRP ${parsedMsrp.toLocaleString()} → Current ${depreciationData.currentMarketValue > 0 ? `$${depreciationData.currentMarketValue.toLocaleString()}` : "N/A"} ({depreciationData.vehicleAge} years)
+                        </div>
+                        {depreciationData.visualFlag && (
+                          <div data-testid="depreciation-flag" className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold ${depreciationData.visualFlag.color} ${depreciationData.visualFlag.color.includes("blue") ? "bg-blue-500/10 border-blue-500/20" : "bg-amber-500/10 border-amber-500/20"}`}>
+                            <Activity className="w-3 h-3" />
+                            {depreciationData.visualFlag.label}
+                          </div>
+                        )}
+                      </div>
+                    </div>}
+
+                    <div className="space-y-2">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Curve-to-New — Depreciation Timeline</span>
+                      <div className="h-64 w-full" data-testid="depreciation-chart">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <AreaChart data={depreciationData.curveData} margin={{ top: 10, right: 10, left: 10, bottom: 5 }}>
+                            <defs>
+                              <linearGradient id="depGradient" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3} />
+                                <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                            <XAxis
+                              dataKey="year"
+                              tick={{ fill: '#888', fontSize: 11 }}
+                              tickLine={false}
+                              axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+                            />
+                            <YAxis
+                              tick={{ fill: '#888', fontSize: 11 }}
+                              tickFormatter={(v: number) => `$${(v / 1000).toFixed(0)}k`}
+                              tickLine={false}
+                              axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+                              width={50}
+                            />
+                            <Tooltip
+                              contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', fontSize: '12px' }}
+                              formatter={(value: number) => [`$${value.toLocaleString()}`, 'Value']}
+                              labelFormatter={(label: number) => `Year ${label}`}
+                            />
+                            <ReferenceLine x={new Date().getFullYear()} stroke="#22d3ee" strokeDasharray="4 4" label={{ value: "NOW", position: "top", fill: "#22d3ee", fontSize: 10 }} />
+                            <Area type="monotone" dataKey="value" stroke="#f59e0b" fill="url(#depGradient)" strokeWidth={2} dot={(props: any) => {
+                              const { cx, cy, payload } = props;
+                              if (payload.label === "MSRP" || payload.label === "NOW") {
+                                return <circle key={payload.year} cx={cx} cy={cy} r={4} fill={payload.label === "MSRP" ? "#22d3ee" : "#22c55e"} stroke="none" />;
+                              }
+                              return <circle key={payload.year} cx={cx} cy={cy} r={2} fill="#f59e0b" stroke="none" />;
+                            }} />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">5-Year Depreciation Forecast</span>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm" data-testid="depreciation-table">
+                          <thead>
+                            <tr className="border-b border-muted/30">
+                              <th className="text-left py-2 px-2 text-xs font-medium text-muted-foreground">Period</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Est. Value</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Dep. from New</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Retained %</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {depreciationData.tableData.map((row, i) => (
+                              <tr key={row.year} className={`border-b border-muted/10 ${i === 0 ? "bg-muted/10" : ""}`}>
+                                <td className="py-2 px-2 text-xs font-medium">{row.yearLabel}</td>
+                                <td className="py-2 px-2 text-right text-xs font-semibold">${row.value.toLocaleString()}</td>
+                                <td className={`py-2 px-2 text-right text-xs font-semibold ${row.depFromNew >= 0 ? "text-green-400" : "text-red-400"}`}>{row.depFromNew >= 0 ? `+$${row.depFromNew.toLocaleString()}` : `-$${Math.abs(row.depFromNew).toLocaleString()}`}</td>
+                                <td className="py-2 px-2 text-right text-xs font-semibold">
+                                  <span className={row.retainedPct >= 50 ? "text-green-400" : row.retainedPct >= 25 ? "text-amber-400" : "text-red-400"}>
+                                    {row.retainedPct.toFixed(1)}%
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {!depreciationData && parsedMsrp <= 0 && decoded && (
+                  <p className="text-xs text-muted-foreground py-2">Enter the Original MSRP above to see depreciation analysis.</p>
+                )}
+              </div>
+            </Card>
+
             <Card className="overflow-visible border-cyan-500/30" data-testid="card-valuation-toolbox">
               <div className="p-4 sm:p-6 space-y-6">
                 <div className="flex items-center gap-2 pb-1 border-b border-cyan-500/30">

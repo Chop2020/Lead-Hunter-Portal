@@ -1,6 +1,6 @@
 # Overview
 
-This project is a **Lead Hunter** application designed for car dealerships. It scrapes car-by-owner listings from various online marketplaces (Craigslist, Facebook Marketplace, Reddit, OfferUp, Hemmings, ClassicCars.com, Copart, Bring a Trailer, Cars & Bids, HiBid) based on user-defined criteria. The application provides real-time scrape progress, classifies "HOT" leads using keyword analysis and price thresholds, and stores all data in a PostgreSQL database. Key features include exporting leads to Google Sheets, sending leads to an integrated Appraisal Tool for instant deal analysis, and a Classic Valuation Tool for vintage vehicles. The system aims to streamline the lead acquisition and valuation process for car dealerships, offering tools for lead management, communication, and profit calculation.
+This project, named **Lead Hunter**, is a specialized application for car dealerships. Its core function is to scrape car-by-owner listings from various online marketplaces based on user-defined criteria. It provides real-time scrape progress, identifies "HOT" leads through keyword and price analysis, and stores all data in a PostgreSQL database. The application enhances the lead acquisition and valuation process by enabling lead export to Google Sheets, integration with an Appraisal Tool for instant deal analysis, and a Classic Valuation Tool for vintage vehicles. The system is designed to streamline lead management, communication, and profit calculation, ultimately boosting efficiency and profitability for dealerships.
 
 # User Preferences
 
@@ -8,57 +8,44 @@ Preferred communication style: Simple, everyday language.
 
 # System Architecture
 
-## Frontend (React + Vite)
+## Frontend
+The frontend is built with React and TypeScript using Vite, employing `wouter` for routing, TanStack React Query for server state management, and `shadcn/ui` (leveraging Radix UI and Tailwind CSS) for components. It supports real-time updates via WebSockets and enforces a dark mode by default.
 
-The frontend is built with React and TypeScript, using Vite for bundling. It leverages `wouter` for routing, TanStack React Query for server state management, and `shadcn/ui` (built on Radix UI and Tailwind CSS) for UI components. Real-time updates are handled via WebSocket connections. Dark mode is enforced by default.
-
-## Backend (Express + Node.js)
-
-The backend uses Express 5 on Node.js with TypeScript. It integrates a WebSocket server for real-time client updates. It exposes RESTful API endpoints and directly integrates with Apify for scraping various sources. A key feature is server-side AI analysis using OpenAI GPT-4o-mini for scoring seller motivation on leads, performed asynchronously in batches.
+## Backend
+The backend utilizes Express 5 with Node.js and TypeScript, incorporating a WebSocket server for real-time client communication. It offers RESTful API endpoints and directly integrates with Apify for scraping. Server-side AI analysis using OpenAI GPT-4o-mini asynchronously scores seller motivation for leads.
 
 ## Data Layer
+A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The schema (`shared/schema.ts`) includes tables for users, scrapes, leads, classic leads, AI activity, audit logs, SMS messages, lead notes, saved searches, auction comparables, saved appraisals, and settings.
 
-A PostgreSQL database is used for persistent storage, managed by Drizzle ORM. The schema is defined in `shared/schema.ts` and includes tables for `users`, `scrapes`, `leads`, `classic_scrapes`, `classic_leads`, `ai_activity_log`, `audit_logs`, `sms_messages`, `lead_notes`, `saved_searches`, `auction_comps`, `saved_appraisals`, and `settings`.
-
-## Features and Modules
-
--   **Appraisal Tool (Single-View Valuation Toolbox)**: A comprehensive tool for vehicle valuation and Sentinel Pipeline entry point. VIN decode via NHTSA, make/model/year lookups, AI-estimated market values, local comparables. Saved appraisals with named folders. After valuation, the **Single-View Valuation Toolbox** appears with: **Section A (The Buy)**: Auction Bid, Transport Fee (default $150 Central FL), Dealer Rep Toggle (Private Party → FL 6% state tax + 1% Polk surtax capped $5k + $75.75 title; Dealer Rep → flat fee, default $300) → Landed Cost. **Section B (Market Intelligence)**: Large ADJ MMR input with Market Buffer display, Retail Floor (Carvana/CarMax with individual Fetch buttons per source), Retail Ceiling (Cars.com average via Apify `POST /api/market-intel`). **Section C (Risk Adjusters)**: CR Factor dropdown (1.0-5.0, half-step increments, warning if <3.0), Recon Buffer (repairs/detailing $ subtracted from profit), Vision Notes. **Sticky Header (Live Spread Banner)**: Fixed top bar showing NET PROFIT (green/red) and MAX BID (cyan), updates instantly on any input change. Max Bid = ADJ MMR − $1,500 downside − Recon (or Best Exit − $2,000 − Recon − Transport if no MMR). **Commit to Pipeline**: "COMMIT TO PIPELINE" button saves valuation snapshot (including CR/Recon tweaks) as a lead in `leads` table + `intelligence_results` row; broadcasts `new_lead` WebSocket event. VIN-warning dialog for manual model-match. API: POST `/api/appraisal/push-to-pipeline`.
--   **Classic Valuation Tool**: An auction-based valuation tool for classic/vintage vehicles, with AI-powered classic VIN decoding (supports pre-1981 short VINs, 5-13 characters), provenance & paperwork multiplier (Matching Numbers, Paper Trail, Survivor Status bonuses), "tribal knowledge" known issues/value killers with severity ratings and buyer questions, market velocity & demand analytics (sell-through rate, days on market, 12-month trend, bubble risk, buyer profile), and detailed condition adjustments.
--   **Direct Apify Scraping**: The application directly utilizes Apify actors for scraping various online marketplaces without external workflow tools like n8n.
--   **HiBid Integration**: Dual-purpose HiBid scraping — active listings with bids feed both Lead Hunter and Classic Hunter as leads, completed/sold listings are stored in `auction_comps` table for valuation comparables. Zero-bid listings are excluded, and location proximity filtering ensures results match the search area.
--   **SMS Messaging**: Integration with Twilio for sending individual and bulk SMS messages to leads, including template support and message history tracking. SMS settings page for configuring default message template.
--   **Lead Notes & Follow-up Tracking**: Functionality to add notes to leads (both regular and classic), set follow-up dates, and track completion.
--   **Saved Search Profiles**: Users can save search configurations for quick re-use on both Lead Hunter and Classic Hunter.
--   **Lead Pipeline / Status Board**: A Kanban-style board (`/pipeline`) to manage lead status through different stages (New, Contacted, Negotiating, Purchased, Passed). Supports both regular and classic leads.
--   **Profit Calculator**: Built into the Appraisal Tool, calculates total investment, projected sale price, estimated profit, and profit margin with color-coded display.
--   **Deal Score v2**: Composite lead scoring (0-100) combining seller motivation (40%), price-vs-market-value (35%), and listing age (25%) with bonus/penalty signals. Computed server-side after AI analysis, stored in `deal_score` and `deal_score_breakdown` columns. Displayed as a visual bar with component breakdown on lead cards and detail views.
--   **Quick Scan Mode**: Mobile-optimized page (`/quick-scan`) for rapid VIN scanning at auctions or lots. Opens camera, scans VIN barcode, instantly decodes via NHTSA + AI valuation — no extra taps. Shows wholesale/retail estimates with option to go to full appraisal.
--   **Retail Checker**: `scrapers/retail_checker.py` — Looks up retail/ICO values for leads by VIN. Tries Carvana search scraper first, then CarMax, then falls back to an algorithmic Market Average estimate using NHTSA VIN decode + depreciation curve. Supports single and batch lookups.
--   **Search Module**: `search/search_module.py` — Primary entry point for lead discovery. Accepts location (ZIP, City/State, or State name), geocodes with geopy, maps states to top 5 auction hub cities, calculates transport distance/cost from Dundee FL (33838) using 2026 rates ($1.50/mi under 200mi, $1.10/mi over 200mi), triggers HiBid scraping, and stores leads in SQLite with `source_region` tags and `transport_quote`. API endpoints: POST `/api/search/initiate` and POST `/api/search/transport-quote`.
--   **VIN Scanner**: `search/vin_scanner.py` — OCR-based VIN extraction from images using Tesseract. Validates VINs via standard Mod 11 check digit algorithm. Decodes via NHTSA API, then runs full valuation engine + retail arbitrage to return Max Bid, Retail Spread, and Quick Flip status. Supports image input (file path, URL, or bytes) and direct text VIN input. API endpoint: POST `/api/vin-scan` with `{vin}` body.
--   **Arbitrage Dashboard**: A dedicated `/dashboard` page showing all leads with retail offers in a card-based layout. Color-coded by flip margin: Green (Instant Flip > $2,500), Yellow (Safe Buy $500-$2,499), Red (Pass). Green leads with VINs get a prominent "GET CARMAX QUOTE" button linking to CarMax with VIN pre-filled. Safe Buy leads get a "VERIFY ON CARMAX" button. Includes "Only Analog Era" (1995-2012) filter toggle, "Last Updated" timestamp, buy score progress bars, and stat summary cards. **Global "Buying Mode: Private / Dealer Rep" toggle** in header with dealer fee input (default $300) — flipping the toggle instantly recalculates Landed Cost and Instant Flip profit on all lead cards without page refresh; categories re-classify in real-time. "Tax Exempt" badge appears on each card when Dealer Rep mode is active. Data served via `/api/arbitrage-report/data` (JSON) and `/api/arbitrage-report` (full HTML report). Powered by `intelligence_layers/dashboard_service.py`.
--   **Sentinel (Command Center)**: Split-pane `/sentinel` page — left sidebar with Feed/Hunt/VIN tabs (scrollable `FeedCard` list with VIN REQUIRED badges, Quick-Add VIN, and buy score bars), right main `IntelPanel` populates on lead click with Vision AI, Dundee Landed Cost, Exit Prices (CVNA/KMX/Adj. MMR with Wholesale vs. Retail arbitrage badge), Market Intel, ADJ MMR Override section, Flip Signal, and Acquisition Cost Panel. Dealer Rep toggle in header. Leaflet.js Map Toggle. WebSocket real-time glow on updates.
--   **ADJ MMR Override**: In Sentinel IntelPanel — numeric input for Live ADJ MMR, dropdown for MMR Condition Grade (1.0-5.0). Auto-Adjuster: entering MMR auto-sets Max Bid to MMR minus $1,500 downside protection. Comparison Engine: if CVNA offer > ADJ MMR, shows green "Arbitrage Opportunity" badge with spread. Regional Weighting: Florida Regional Adjustment label (±$200 Dundee/Orlando market). Data stored in `leads.adj_mmr_manual`, `leads.mmr_condition_grade`, and mirrored to `intelligence_results`. API: PATCH `/api/leads/:id` with `{adjMmrManual, mmrConditionGrade}`.
--   **Finance Engine**: `intelligence_layers/finance_engine.py` — Calculates FL acquisition costs. Mode A (Private Party): 6% FL state tax + 1% Polk County surtax (capped at $5,000 taxable base) + $75.75 title transfer. Mode B (Dealer Rep): $0 tax/title + configurable dealer transaction fee (default $300). API endpoint: POST `/api/acquisition-costs` with `{purchasePrice, isDealerRep, dealerTransactionFee}`. Integrated into Sentinel page VIN Scout results and lead detail panels via `AcquisitionCostPanel` component with real-time toggle.
--   **Dealer Profiles**: Multi-profile dealer management in Settings (`/settings`). CRUD with active profile selection (radio button). Active profile auto-populates Bill of Sale and Resale Affidavit paperwork. Schema: `dealer_profiles` table with `business_name`, `license_number`, `tax_id`, `address`, `contact_phone`, `is_active`. API: `/api/dealer-profiles` (GET, POST), `/api/dealer-profiles/:id` (PUT, DELETE), `/api/dealer-profiles/:id/activate` (PUT).
--   **Paperwork Generation**: `intelligence_layers/paperwork_service.py` generates FL Bill of Sale (HSMV 82050 reference) and Resale Affidavit (FL Statute 212) as PDFs using ReportLab. Downloads as a ZIP via GET `/api/paperwork/:leadType/:leadId`. Pulls active dealer profile from PostgreSQL for buyer info auto-fill.
--   **Retail Estimates**: `retail_estimates` table stores per-VIN Carvana (CVNA) and CarMax (KMX) retail price lookups. Exit Strategy section on every Sentinel lead card displays CVNA/KMX prices (green if above landed cost). "Get Live" lightning bolt button triggers `scrapers/retail_checker.py` to fetch fresh retail offers via Apify. API: GET `/api/retail-estimates/bulk?vins=`, GET `/api/retail-estimates/:vin`, POST `/api/retail-estimates/check` with `{vin, leadId, title, mileage}`.
--   **Market Intel (Apify Connector)**: `scrapers/apify_connector.py` — Cars.com market intelligence via `jgleesti/cars-com-scraper` Apify actor. Function `get_cars_dot_com_market(make, model, year, zip_code='33838', radius=100)` scrapes top 10 listings, extracts average listing price as Retail Ceiling, calculates average Days on Market, and produces a Liquidity Score (1-10 scale: 10=high demand <15 days, 1=slow mover >60 days). Results saved to `leads.retail_ceiling` and `leads.liquidity_score` columns (also mirrored to `intelligence_results`). "Scan Market" button on Sentinel lead cards triggers POST `/api/market-intel` with `{make, model, year, leadId}`. Color-coded Liquidity display: green ≥7, yellow 4-6, red ≤3.
--   **Duplicate Detection**: Flags duplicate listings across scrapes.
--   **Mobile-Friendly Design**: The application is designed to be responsive and mobile-friendly using Tailwind CSS, including features like a VIN barcode/QR scanner.
+## Core Features and Modules
+-   **Lead Management**: Real-time scraping of car listings, classification of "HOT" leads, duplicate detection, and a Kanban-style Lead Pipeline/Status Board for managing lead stages.
+-   **Valuation & Appraisal Tools**:
+    -   **Appraisal Tool (Single-View Valuation Toolbox)**: Comprehensive vehicle valuation including VIN decoding (NHTSA), AI-estimated market values, local comparables, and integration of "The Buy" (acquisition costs), "Market Intelligence" (MMR, retail floors/ceilings), and "Risk Adjusters" (CR Factor, Recon Buffer). Features a dynamic "Live Spread Banner" for real-time profit and max bid calculation. Supports MSRP-anchored depreciation analysis.
+    -   **Classic Valuation Tool**: Auction-based valuation for vintage vehicles, featuring AI-powered classic VIN decoding, provenance multipliers, "tribal knowledge" integration for known issues, market velocity analytics, and condition adjustments.
+-   **Communication**: Integrated SMS messaging via Twilio for individual and bulk communication with leads, including templates and history tracking.
+-   **Search & Discovery**: Allows saving search profiles for re-use, includes a mobile-optimized Quick Scan mode for rapid VIN scanning and valuation, and a Retail Checker for obtaining Carvana/CarMax retail values.
+-   **Arbitrage Dashboard**: Provides a dedicated view of leads with retail offers, color-coded by flip margin, with options to get CarMax quotes. Features a global "Buying Mode: Private / Dealer Rep" toggle for instant recalculation of landed costs and profit.
+-   **Sentinel (Command Center)**: A split-pane interface for real-time lead feed, detailed lead intelligence (Vision AI, Landed Cost, Exit Prices, Market Intel, ADJ MMR Override), and an interactive map.
+-   **Financial & Paperwork**:
+    -   **ADJ MMR Override**: Allows manual adjustment of MMR and condition grade within Sentinel.
+    -   **Finance Engine**: Calculates Florida-specific acquisition costs based on private party or dealer representation modes.
+    -   **Dealer Profiles**: Manages multiple dealer profiles for auto-filling paperwork.
+    -   **Paperwork Generation**: Generates FL Bill of Sale and Resale Affidavit PDFs.
+-   **Market Intelligence**: Utilizes Apify to scrape Cars.com for market data, including average listing prices (Retail Ceiling), Days on Market, and Liquidity Scores.
+-   **Mobile-Friendly Design**: Responsive design using Tailwind CSS, including a VIN barcode/QR scanner.
 
 # External Dependencies
 
--   **PostgreSQL**: Primary database for all application data.
--   **Apify Client**: Used for programmatic interaction with Apify scrapers (`apify/cheerio-scraper`, `apify/facebook-marketplace-scraper`, `trudax/reddit-scraper`, `igolaizola/offerup-scraper`, `ecomscrape/hemmings-cars-search-scraper`, `ecomscrape/classiccars-com-search-scraper`, `parseforge/copart-public-search-scraper`, `parseforge/bringatrailer-auctions-scraper`, `ivanvs/cars-and-bids-scraper`, `lexis-solutions/hibid-com-scraper`).
--   **OpenAI GPT-4o-mini**: Integrated for server-side AI analysis of lead motivation and vehicle valuation.
--   **Twilio**: For sending SMS messages to leads. User declined Replit connector — needs manual secrets: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER via Secrets panel.
--   **NHTSA API**: Used for VIN decoding and vehicle information retrieval in the Appraisal Tool.
+-   **PostgreSQL**: Main database.
+-   **Apify Client**: Used for scraping various online marketplaces.
+-   **OpenAI GPT-4o-mini**: For AI-powered lead motivation and valuation analysis.
+-   **Twilio**: For SMS communication.
+-   **NHTSA API**: For VIN decoding.
+-   **Google Sheets API**: For exporting leads.
+-   **Drizzle ORM + Drizzle Kit**: For database management.
 -   **`ws` library**: For WebSocket communication.
--   **Drizzle ORM + Drizzle Kit**: For database interaction and schema management.
--   **Radix UI**: Headless UI primitives used by `shadcn/ui`.
--   **TanStack React Query**: For server state management in the frontend.
+-   **Radix UI**: UI primitives.
+-   **TanStack React Query**: Frontend server state management.
 -   **Vite**: Frontend build tool.
--   **Google Sheets API**: For exporting selected leads to Google Sheets.
--   **`html5-qrcode`**: For VIN barcode/QR scanning on mobile.
--   **Leaflet.js**: For interactive map display in the Sentinel page, plotting leads relative to Dundee, FL.
+-   **`html5-qrcode`**: For mobile VIN scanning.
+-   **Leaflet.js**: For interactive maps.
