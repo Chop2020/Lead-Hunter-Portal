@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Area, AreaChart } from "recharts";
 
@@ -449,6 +449,8 @@ export default function AppraisalTool() {
   const [reconBuffer, setReconBuffer] = useState("");
   const [retailCeiling, setRetailCeiling] = useState<number | null>(null);
   const [msrpOverride, setMsrpOverride] = useState("");
+  const [msrpSource, setMsrpSource] = useState<string>("");
+  const [msrpLoading, setMsrpLoading] = useState(false);
   const [showVinWarning, setShowVinWarning] = useState(false);
   const [, navigate] = useLocation();
 
@@ -688,11 +690,42 @@ export default function AppraisalTool() {
   }, [msrpOverride, decoded?.msrp]);
 
   useEffect(() => {
-    if (decoded?.msrp && !msrpOverride) {
+    if (!decoded) return;
+    if (decoded.msrp) {
       const val = parseFloat(decoded.msrp.replace(/[^0-9.]/g, ""));
-      if (val > 0) setMsrpOverride(Math.round(val).toString());
+      if (val > 0) {
+        setMsrpOverride(Math.round(val).toString());
+        setMsrpSource("VIN Decode (NHTSA)");
+        return;
+      }
     }
-  }, [decoded?.msrp]);
+    if (decoded.year && decoded.make && decoded.model) {
+      const controller = new AbortController();
+      setMsrpLoading(true);
+      setMsrpSource("");
+      fetch("/api/msrp-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          year: parseInt(decoded.year),
+          make: decoded.make,
+          model: decoded.model,
+          trim: decoded.trim || undefined,
+        }),
+        signal: controller.signal,
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.msrp && data.msrp > 0) {
+            setMsrpOverride(Math.round(data.msrp).toString());
+            setMsrpSource(data.source || "Auto Lookup");
+          }
+        })
+        .catch(() => {})
+        .finally(() => setMsrpLoading(false));
+      return () => controller.abort();
+    }
+  }, [decoded?.year, decoded?.make, decoded?.model, decoded?.msrp]);
 
   const depreciationData = useMemo(() => {
     if (!parsedMsrp || parsedMsrp <= 0 || !decoded?.year) return null;
@@ -1602,15 +1635,37 @@ export default function AppraisalTool() {
                     <label className="text-xs text-muted-foreground font-medium">Original MSRP ($)</label>
                     <div className="relative">
                       <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                      <Input
-                        data-testid="input-msrp"
-                        placeholder="Enter or auto-populated"
-                        value={msrpOverride}
-                        onChange={(e) => setMsrpOverride(e.target.value.replace(/[^0-9.]/g, ""))}
-                        className="pl-8 text-sm h-9"
-                      />
+                      {msrpLoading ? (
+                        <div className="flex items-center gap-2 h-9 px-3 pl-8 rounded-md border bg-muted/50 text-sm text-muted-foreground">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Looking up MSRP...</span>
+                        </div>
+                      ) : (
+                        <Input
+                          data-testid="input-msrp"
+                          placeholder="Enter or auto-populated"
+                          value={msrpOverride}
+                          onChange={(e) => {
+                            setMsrpOverride(e.target.value.replace(/[^0-9.]/g, ""));
+                            if (msrpSource && !e.target.value.replace(/[^0-9.]/g, "").length) {
+                              setMsrpSource("");
+                            } else if (msrpSource && msrpSource !== "Manual Override") {
+                              setMsrpSource("Manual Override");
+                            }
+                          }}
+                          className="pl-8 text-sm h-9"
+                        />
+                      )}
                     </div>
-                    <p className="text-[10px] text-muted-foreground">Auto-populated from VIN decode when available</p>
+                    {msrpSource && (
+                      <div className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="text-msrp-source">
+                        <Info className="w-3 h-3 shrink-0 cursor-help" title={`MSRP Source: ${msrpSource}`} />
+                        <span>Source: {msrpSource}</span>
+                      </div>
+                    )}
+                    {!msrpSource && !msrpLoading && (
+                      <p className="text-[10px] text-muted-foreground">Enter the original MSRP when new</p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs text-muted-foreground font-medium">Current Market Value</label>

@@ -4154,6 +4154,93 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/msrp-lookup", async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        vin: z.string().optional(),
+        year: z.number().int().min(1990).max(2030),
+        make: z.string().min(1),
+        model: z.string().min(1),
+        trim: z.string().optional(),
+      });
+      const body = schema.parse(req.body);
+
+      const { readFileSync } = await import("fs");
+      const { resolve } = await import("path");
+      const msrpPath = resolve(import.meta.dirname || __dirname, "msrp_reference.json");
+      const db: Record<string, Record<string, Record<string, number>>> = JSON.parse(readFileSync(msrpPath, "utf-8"));
+
+      const makeKey = body.make.toLowerCase().trim();
+      const modelKey = body.model.toLowerCase().trim();
+      const yearStr = String(body.year);
+
+      let msrp: number | null = null;
+      let source = "";
+
+      const makeData = db[makeKey];
+      if (makeData) {
+        const exactModel = makeData[modelKey];
+        if (exactModel && exactModel[yearStr]) {
+          msrp = exactModel[yearStr];
+          source = "Local Database";
+        } else {
+          for (const [mKey, mData] of Object.entries(makeData)) {
+            if (modelKey.includes(mKey) || mKey.includes(modelKey)) {
+              if (mData[yearStr]) {
+                msrp = mData[yearStr];
+                source = "Local Database (fuzzy match)";
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (!msrp) {
+        try {
+          const openaiKey = process.env.OPENAI_API_KEY;
+          if (openaiKey) {
+            const trimStr = body.trim ? ` ${body.trim}` : "";
+            const prompt = `What was the original base MSRP (manufacturer's suggested retail price when new) for a ${body.year} ${body.make} ${body.model}${trimStr} in US dollars? Reply with ONLY a JSON object: {"msrp": <number>, "confidence": "high"|"medium"|"low"}. No explanation.`;
+            const aiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` },
+              body: JSON.stringify({
+                model: "gpt-4o-mini",
+                messages: [{ role: "user", content: prompt }],
+                temperature: 0.1,
+                max_tokens: 100,
+              }),
+            });
+            if (aiRes.ok) {
+              const aiData = await aiRes.json();
+              const content = aiData.choices?.[0]?.message?.content?.trim() || "";
+              const jsonMatch = content.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                if (parsed.msrp && typeof parsed.msrp === "number" && parsed.msrp > 0) {
+                  msrp = Math.round(parsed.msrp);
+                  source = `AI Estimate (${parsed.confidence || "medium"} confidence)`;
+                }
+              }
+            }
+          }
+        } catch (aiErr) {
+          log(`MSRP AI lookup failed: ${aiErr}`, "msrp");
+        }
+      }
+
+      if (msrp) {
+        res.json({ msrp, source, year: body.year, make: body.make, model: body.model });
+      } else {
+        res.json({ msrp: null, source: "not_found", year: body.year, make: body.make, model: body.model });
+      }
+    } catch (err: any) {
+      log(`MSRP lookup error: ${err.message}`, "msrp");
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   app.post("/api/market-intel", async (req: Request, res: Response) => {
     try {
       const marketSchema = z.object({
