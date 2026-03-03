@@ -240,8 +240,18 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   const hasScannedRef = useRef(false);
   const stoppedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
+
+  useEffect(() => {
+    const checkOrientation = () => {
+      setOrientation(window.innerWidth > window.innerHeight ? "landscape" : "portrait");
+    };
+    checkOrientation();
+    window.addEventListener("resize", checkOrientation);
+    return () => window.removeEventListener("resize", checkOrientation);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -259,18 +269,36 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
 
     const startScanner = async () => {
       try {
-        const { Html5Qrcode } = await import("html5-qrcode");
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
         if (!mounted || !scannerRef.current) return;
 
-        const scanner = new Html5Qrcode("vin-scanner-region");
+        const formatsToSupport = [
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_93,
+          Html5QrcodeSupportedFormats.DATA_MATRIX,
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.PDF_417,
+        ];
+
+        const scanner = new Html5Qrcode("vin-scanner-region", {
+          formatsToSupport,
+          verbose: false,
+        });
         html5QrCodeRef.current = scanner;
+
+        const containerWidth = scannerRef.current.clientWidth || 360;
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const qrboxWidth = Math.min(containerWidth - 24, isLandscape ? 500 : 340);
+        const qrboxHeight = isLandscape ? 120 : 100;
 
         await scanner.start(
           { facingMode: "environment" },
           {
-            fps: 15,
-            qrbox: { width: 320, height: 80 },
-            aspectRatio: 16 / 9,
+            fps: 10,
+            qrbox: { width: qrboxWidth, height: qrboxHeight },
+            aspectRatio: isLandscape ? 16 / 9 : 4 / 3,
+            disableFlip: false,
           },
           (decodedText: string) => {
             if (!mounted || hasScannedRef.current) return;
@@ -290,11 +318,20 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         }
       } catch (err: any) {
         if (mounted) {
-          setError(err?.message || "Unable to access camera. Please check permissions.");
+          const msg = err?.message || "";
+          if (msg.includes("NotAllowedError") || msg.includes("Permission")) {
+            setError("Camera access denied. Please allow camera permissions in your browser settings and try again.");
+          } else if (msg.includes("NotFoundError") || msg.includes("no camera")) {
+            setError("No camera found on this device.");
+          } else {
+            setError(msg || "Unable to access camera. Please check permissions.");
+          }
         }
       }
     };
 
+    hasScannedRef.current = false;
+    stoppedRef.current = false;
     startScanner();
 
     return () => {
@@ -303,11 +340,11 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         stopScanner(html5QrCodeRef.current);
       }
     };
-  }, []);
+  }, [orientation]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" data-testid="vin-scanner-modal">
-      <div className="w-full max-w-lg px-4 space-y-3">
+      <div className={`w-full px-4 space-y-3 ${orientation === "landscape" ? "max-w-2xl" : "max-w-lg"}`}>
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
           <Button size="icon" variant="ghost" onClick={onClose} className="text-white" data-testid="button-close-scanner">
@@ -315,13 +352,23 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
           </Button>
         </div>
         {error ? (
-          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4">{error}</div>
+          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4" data-testid="text-scanner-error">
+            <p>{error}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); stoppedRef.current = false; setOrientation(prev => prev === "portrait" ? "landscape" : "portrait"); setTimeout(() => setOrientation(window.innerWidth > window.innerHeight ? "landscape" : "portrait"), 50); }} data-testid="button-retry-scanner">
+              Try Again
+            </Button>
+          </div>
         ) : (
           <div id="vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden w-full" />
         )}
-        <p className="text-xs text-white/60 text-center">
-          Hold the barcode horizontally across the scanning line
-        </p>
+        <div className="text-center space-y-1">
+          <p className="text-xs text-white/70">
+            Align the VIN barcode inside the box — works in portrait or landscape
+          </p>
+          <p className="text-[10px] text-white/40">
+            Supports Code 39, Code 128, QR codes, and Data Matrix
+          </p>
+        </div>
       </div>
     </div>
   );
