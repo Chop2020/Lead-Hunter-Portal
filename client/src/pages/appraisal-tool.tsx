@@ -234,15 +234,27 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
   return 1.0;
 }
 
+function isValidVin(text: string): string | null {
+  const cleaned = text.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+  if (cleaned.length === 17) return cleaned;
+  if (text.length >= 17) {
+    for (let i = 0; i <= text.length - 17; i++) {
+      const sub = text.substring(i, i + 17).replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+      if (sub.length === 17) return sub;
+    }
+  }
+  return null;
+}
+
 function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const scannerRef = useRef<any>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasScannedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(true);
+  const [scanStatus, setScanStatus] = useState<string>("Starting camera...");
+  const [method, setMethod] = useState<string>("");
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
@@ -259,15 +271,24 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
 
   useEffect(() => {
     let mounted = true;
+    let scanCount = 0;
 
-    const startCamera = async () => {
+    const handleResult = (text: string) => {
+      const vin = isValidVin(text);
+      if (vin && !hasScannedRef.current) {
+        hasScannedRef.current = true;
+        cleanup();
+        onScanRef.current(vin);
+      }
+    };
+
+    const startScanning = async () => {
       try {
-        const isLandscape = window.innerWidth > window.innerHeight;
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: isLandscape ? 1920 : 1280 },
-            height: { ideal: isLandscape ? 1080 : 720 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
           },
           audio: false,
         });
@@ -278,64 +299,83 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         }
 
         streamRef.current = stream;
+        const video = videoRef.current;
+        if (!video) return;
 
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.setAttribute("playsinline", "true");
-          await videoRef.current.play();
+        video.srcObject = stream;
+        video.setAttribute("playsinline", "true");
+        await video.play();
+
+        if (mounted) setScanStatus("Scanning...");
+
+        const hasBarcodeDetector = typeof (window as any).BarcodeDetector !== "undefined";
+
+        if (hasBarcodeDetector) {
+          if (mounted) setMethod("Native");
+          try {
+            const formats = await (window as any).BarcodeDetector.getSupportedFormats();
+            const vinFormats = ["code_39", "code_128", "code_93", "codabar", "itf", "data_matrix", "qr_code", "pdf417"]
+              .filter(f => formats.includes(f));
+            if (vinFormats.length === 0) vinFormats.push(...formats.slice(0, 5));
+
+            const detector = new (window as any).BarcodeDetector({ formats: vinFormats });
+
+            intervalRef.current = setInterval(async () => {
+              if (hasScannedRef.current || !mounted || !video || video.readyState < 2) return;
+              scanCount++;
+              if (mounted && scanCount % 5 === 0) setScanStatus(`Scanning... (${scanCount} frames)`);
+              try {
+                const barcodes = await detector.detect(video);
+                for (const bc of barcodes) {
+                  handleResult(bc.rawValue);
+                  if (hasScannedRef.current) break;
+                }
+              } catch {}
+            }, 200);
+            return;
+          } catch {
+          }
         }
 
+        if (mounted) setMethod("ZXing");
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+
         const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-
-        const formatsToSupport = [
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_93,
-          Html5QrcodeSupportedFormats.CODABAR,
-          Html5QrcodeSupportedFormats.ITF,
-          Html5QrcodeSupportedFormats.DATA_MATRIX,
-          Html5QrcodeSupportedFormats.QR_CODE,
-          Html5QrcodeSupportedFormats.PDF_417,
-        ];
-
         const scanner = new Html5Qrcode("vin-scanner-hidden", {
-          formatsToSupport,
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_93,
+            Html5QrcodeSupportedFormats.CODABAR,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.DATA_MATRIX,
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.PDF_417,
+          ],
           verbose: false,
         });
-        scannerRef.current = scanner;
 
         intervalRef.current = setInterval(async () => {
-          if (hasScannedRef.current || !mounted) return;
-          const video = videoRef.current;
-          const canvas = canvasRef.current;
-          if (!video || !canvas || video.readyState < 2) return;
+          if (hasScannedRef.current || !mounted || !video || video.readyState < 2) return;
+          scanCount++;
+          if (mounted && scanCount % 3 === 0) setScanStatus(`Scanning... (${scanCount} frames)`);
 
           canvas.width = video.videoWidth;
           canvas.height = video.videoHeight;
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          ctx.drawImage(video, 0, 0);
 
           try {
-            const blob = await new Promise<Blob | null>((resolve) => {
-              canvas.toBlob(resolve, "image/jpeg", 0.9);
-            });
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
             if (!blob || hasScannedRef.current) return;
-
-            const file = new File([blob], "frame.jpg", { type: "image/jpeg" });
-            const result = await scanner.scanFileV2(file, false);
-            const decoded = result.decodedText;
-            const cleaned = decoded.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-
-            if (cleaned.length === 17 && !hasScannedRef.current) {
-              hasScannedRef.current = true;
-              setScanning(false);
-              cleanup();
-              onScanRef.current(cleaned);
-            }
-          } catch {
-          }
-        }, 350);
+            const file = new File([blob], "f.png", { type: "image/png" });
+            const res = await scanner.scanFileV2(file, true);
+            handleResult(res.decodedText);
+          } catch {}
+        }, 500);
       } catch (err: any) {
         if (!mounted) return;
         const msg = err?.message || err?.name || "";
@@ -349,21 +389,20 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
       }
     };
 
-    startCamera();
-
-    return () => {
-      mounted = false;
-      cleanup();
-    };
+    startScanning();
+    return () => { mounted = false; cleanup(); };
   }, [cleanup]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col" data-testid="vin-scanner-modal">
       <div className="flex items-center justify-between gap-2 px-4 py-3 bg-black/80 z-10">
         <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
-        <Button size="icon" variant="ghost" onClick={() => { cleanup(); onClose(); }} className="text-white" data-testid="button-close-scanner">
-          <X className="w-5 h-5" />
-        </Button>
+        <div className="flex items-center gap-2">
+          {method && <span className="text-[10px] text-green-400/70 px-1.5 py-0.5 rounded border border-green-400/30">{method}</span>}
+          <Button size="icon" variant="ghost" onClick={() => { cleanup(); onClose(); }} className="text-white" data-testid="button-close-scanner">
+            <X className="w-5 h-5" />
+          </Button>
+        </div>
       </div>
 
       <div id="vin-scanner-hidden" className="hidden" />
@@ -373,7 +412,7 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         <div className="flex-1 flex items-center justify-center p-4">
           <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-6 max-w-sm" data-testid="text-scanner-error">
             <p>{error}</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); cleanup(); hasScannedRef.current = false; }} data-testid="button-retry-scanner">
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); hasScannedRef.current = false; }} data-testid="button-retry-scanner">
               Try Again
             </Button>
           </div>
@@ -388,30 +427,28 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
             autoPlay
             data-testid="video-scanner"
           />
-          {scanning && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="relative" style={{ width: "85%", maxWidth: "500px" }}>
-                <div className="border-2 border-green-400/80 rounded-lg" style={{ aspectRatio: "5/1", width: "100%" }}>
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full h-0.5 bg-red-500/70 animate-pulse" />
-                  </div>
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="relative" style={{ width: "90%", maxWidth: "550px" }}>
+              <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "4.5/1", width: "100%" }}>
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full h-0.5 bg-red-500 animate-pulse" />
                 </div>
-                <div className="absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 border-green-400 rounded-tl" />
-                <div className="absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 border-green-400 rounded-tr" />
-                <div className="absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 border-green-400 rounded-bl" />
-                <div className="absolute -bottom-1 -right-1 w-4 h-4 border-b-2 border-r-2 border-green-400 rounded-br" />
               </div>
+              <div className="absolute -top-1.5 -left-1.5 w-5 h-5 border-t-3 border-l-3 border-green-400 rounded-tl" />
+              <div className="absolute -top-1.5 -right-1.5 w-5 h-5 border-t-3 border-r-3 border-green-400 rounded-tr" />
+              <div className="absolute -bottom-1.5 -left-1.5 w-5 h-5 border-b-3 border-l-3 border-green-400 rounded-bl" />
+              <div className="absolute -bottom-1.5 -right-1.5 w-5 h-5 border-b-3 border-r-3 border-green-400 rounded-br" />
             </div>
-          )}
+          </div>
         </div>
       )}
 
       <div className="px-4 py-3 bg-black/80 text-center space-y-1">
-        <p className="text-xs text-white/70">
-          Point camera at VIN barcode — hold steady
+        <p className="text-xs text-white/80 font-medium" data-testid="text-scan-status">
+          {scanStatus}
         </p>
-        <p className="text-[10px] text-white/40">
-          Works portrait or landscape. Reads Code 39, Code 128, QR, Data Matrix.
+        <p className="text-[10px] text-white/50">
+          Point at VIN barcode and hold steady. Works portrait or landscape.
         </p>
       </div>
     </div>
