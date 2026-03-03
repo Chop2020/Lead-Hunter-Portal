@@ -235,140 +235,184 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
 }
 
 function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
-  const scannerRef = useRef<HTMLDivElement>(null);
-  const html5QrCodeRef = useRef<any>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scannerRef = useRef<any>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasScannedRef = useRef(false);
-  const stoppedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [scanning, setScanning] = useState(true);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
-  useEffect(() => {
-    const checkOrientation = () => {
-      setOrientation(window.innerWidth > window.innerHeight ? "landscape" : "portrait");
-    };
-    checkOrientation();
-    window.addEventListener("resize", checkOrientation);
-    return () => window.removeEventListener("resize", checkOrientation);
+  const cleanup = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
     let mounted = true;
 
-    const stopScanner = async (inst: any) => {
-      if (stoppedRef.current) return;
-      stoppedRef.current = true;
+    const startCamera = async () => {
       try {
-        const state = inst.getState();
-        if (state === 2) {
-          await inst.stop();
-        }
-      } catch {}
-    };
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: isLandscape ? 1920 : 1280 },
+            height: { ideal: isLandscape ? 1080 : 720 },
+          },
+          audio: false,
+        });
 
-    const startScanner = async () => {
-      try {
+        if (!mounted) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+
+        streamRef.current = stream;
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.setAttribute("playsinline", "true");
+          await videoRef.current.play();
+        }
+
         const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-        if (!mounted || !scannerRef.current) return;
 
         const formatsToSupport = [
           Html5QrcodeSupportedFormats.CODE_39,
           Html5QrcodeSupportedFormats.CODE_128,
           Html5QrcodeSupportedFormats.CODE_93,
+          Html5QrcodeSupportedFormats.CODABAR,
+          Html5QrcodeSupportedFormats.ITF,
           Html5QrcodeSupportedFormats.DATA_MATRIX,
           Html5QrcodeSupportedFormats.QR_CODE,
           Html5QrcodeSupportedFormats.PDF_417,
         ];
 
-        const scanner = new Html5Qrcode("vin-scanner-region", {
+        const scanner = new Html5Qrcode("vin-scanner-hidden", {
           formatsToSupport,
           verbose: false,
         });
-        html5QrCodeRef.current = scanner;
+        scannerRef.current = scanner;
 
-        const containerWidth = scannerRef.current.clientWidth || 360;
-        const isLandscape = window.innerWidth > window.innerHeight;
-        const qrboxWidth = Math.min(containerWidth - 24, isLandscape ? 500 : 340);
-        const qrboxHeight = isLandscape ? 120 : 100;
+        intervalRef.current = setInterval(async () => {
+          if (hasScannedRef.current || !mounted) return;
+          const video = videoRef.current;
+          const canvas = canvasRef.current;
+          if (!video || !canvas || video.readyState < 2) return;
 
-        await scanner.start(
-          { facingMode: "environment" },
-          {
-            fps: 10,
-            qrbox: { width: qrboxWidth, height: qrboxHeight },
-            aspectRatio: isLandscape ? 16 / 9 : 4 / 3,
-            disableFlip: false,
-          },
-          (decodedText: string) => {
-            if (!mounted || hasScannedRef.current) return;
-            const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-            if (cleaned.length === 17) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+          try {
+            const blob = await new Promise<Blob | null>((resolve) => {
+              canvas.toBlob(resolve, "image/jpeg", 0.9);
+            });
+            if (!blob || hasScannedRef.current) return;
+
+            const file = new File([blob], "frame.jpg", { type: "image/jpeg" });
+            const result = await scanner.scanFileV2(file, false);
+            const decoded = result.decodedText;
+            const cleaned = decoded.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+
+            if (cleaned.length === 17 && !hasScannedRef.current) {
               hasScannedRef.current = true;
-              stopScanner(scanner).then(() => {
-                onScanRef.current(cleaned);
-              });
+              setScanning(false);
+              cleanup();
+              onScanRef.current(cleaned);
             }
-          },
-          () => {}
-        );
-
-        if (!mounted) {
-          await stopScanner(scanner);
-        }
-      } catch (err: any) {
-        if (mounted) {
-          const msg = err?.message || "";
-          if (msg.includes("NotAllowedError") || msg.includes("Permission")) {
-            setError("Camera access denied. Please allow camera permissions in your browser settings and try again.");
-          } else if (msg.includes("NotFoundError") || msg.includes("no camera")) {
-            setError("No camera found on this device.");
-          } else {
-            setError(msg || "Unable to access camera. Please check permissions.");
+          } catch {
           }
+        }, 350);
+      } catch (err: any) {
+        if (!mounted) return;
+        const msg = err?.message || err?.name || "";
+        if (msg.includes("NotAllowedError") || msg.includes("Permission")) {
+          setError("Camera access denied. Please allow camera permissions in your browser settings and try again.");
+        } else if (msg.includes("NotFoundError") || msg.includes("Requested device not found")) {
+          setError("No camera found on this device.");
+        } else {
+          setError(msg || "Unable to access camera. Please check permissions.");
         }
       }
     };
 
-    hasScannedRef.current = false;
-    stoppedRef.current = false;
-    startScanner();
+    startCamera();
 
     return () => {
       mounted = false;
-      if (html5QrCodeRef.current) {
-        stopScanner(html5QrCodeRef.current);
-      }
+      cleanup();
     };
-  }, [orientation]);
+  }, [cleanup]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" data-testid="vin-scanner-modal">
-      <div className={`w-full px-4 space-y-3 ${orientation === "landscape" ? "max-w-2xl" : "max-w-lg"}`}>
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
-          <Button size="icon" variant="ghost" onClick={onClose} className="text-white" data-testid="button-close-scanner">
-            <X className="w-5 h-5" />
-          </Button>
-        </div>
-        {error ? (
-          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4" data-testid="text-scanner-error">
+    <div className="fixed inset-0 z-50 bg-black flex flex-col" data-testid="vin-scanner-modal">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 bg-black/80 z-10">
+        <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
+        <Button size="icon" variant="ghost" onClick={() => { cleanup(); onClose(); }} className="text-white" data-testid="button-close-scanner">
+          <X className="w-5 h-5" />
+        </Button>
+      </div>
+
+      <div id="vin-scanner-hidden" className="hidden" />
+      <canvas ref={canvasRef} className="hidden" />
+
+      {error ? (
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-6 max-w-sm" data-testid="text-scanner-error">
             <p>{error}</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); stoppedRef.current = false; setOrientation(prev => prev === "portrait" ? "landscape" : "portrait"); setTimeout(() => setOrientation(window.innerWidth > window.innerHeight ? "landscape" : "portrait"), 50); }} data-testid="button-retry-scanner">
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); cleanup(); hasScannedRef.current = false; }} data-testid="button-retry-scanner">
               Try Again
             </Button>
           </div>
-        ) : (
-          <div id="vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden w-full" />
-        )}
-        <div className="text-center space-y-1">
-          <p className="text-xs text-white/70">
-            Align the VIN barcode inside the box — works in portrait or landscape
-          </p>
-          <p className="text-[10px] text-white/40">
-            Supports Code 39, Code 128, QR codes, and Data Matrix
-          </p>
         </div>
+      ) : (
+        <div className="flex-1 relative overflow-hidden">
+          <video
+            ref={videoRef}
+            className="absolute inset-0 w-full h-full object-cover"
+            playsInline
+            muted
+            autoPlay
+            data-testid="video-scanner"
+          />
+          {scanning && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="relative" style={{ width: "85%", maxWidth: "500px" }}>
+                <div className="border-2 border-green-400/80 rounded-lg" style={{ aspectRatio: "5/1", width: "100%" }}>
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full h-0.5 bg-red-500/70 animate-pulse" />
+                  </div>
+                </div>
+                <div className="absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 border-green-400 rounded-tl" />
+                <div className="absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 border-green-400 rounded-tr" />
+                <div className="absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 border-green-400 rounded-bl" />
+                <div className="absolute -bottom-1 -right-1 w-4 h-4 border-b-2 border-r-2 border-green-400 rounded-br" />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="px-4 py-3 bg-black/80 text-center space-y-1">
+        <p className="text-xs text-white/70">
+          Point camera at VIN barcode — hold steady
+        </p>
+        <p className="text-[10px] text-white/40">
+          Works portrait or landscape. Reads Code 39, Code 128, QR, Data Matrix.
+        </p>
       </div>
     </div>
   );
