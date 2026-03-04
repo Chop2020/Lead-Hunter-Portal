@@ -2010,8 +2010,19 @@ export default function AppraisalTool() {
                             />
                             <Tooltip
                               contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', fontSize: '12px' }}
-                              formatter={(value: number) => [`$${value.toLocaleString()}`, 'Value']}
-                              labelFormatter={(label: number) => `Year ${label}`}
+                              content={({ active, payload, label }: any) => {
+                                if (!active || !payload?.[0]) return null;
+                                const val = payload[0].value as number;
+                                const lossFromNew = val - parsedMsrp;
+                                return (
+                                  <div className="bg-[#1a1a2e] border border-white/10 rounded-lg px-3 py-2 text-xs space-y-1">
+                                    <div className="font-semibold text-white">Year {label}</div>
+                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">Projected Value</span><span className="text-amber-400 font-semibold">${val.toLocaleString()}</span></div>
+                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">Total Loss from New</span><span className={`font-semibold ${lossFromNew >= 0 ? "text-green-400" : "text-red-400"}`}>{lossFromNew >= 0 ? "+" : "-"}${Math.abs(lossFromNew).toLocaleString()}</span></div>
+                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">% of MSRP</span><span className="font-semibold">{((val / parsedMsrp) * 100).toFixed(1)}%</span></div>
+                                  </div>
+                                );
+                              }}
                             />
                             <ReferenceLine x={new Date().getFullYear()} stroke="#22d3ee" strokeDasharray="4 4" label={{ value: "NOW", position: "top", fill: "#22d3ee", fontSize: 10 }} />
                             <Area type="monotone" dataKey="value" stroke="#f59e0b" fill="url(#depGradient)" strokeWidth={2} dot={(props: any) => {
@@ -2033,24 +2044,30 @@ export default function AppraisalTool() {
                           <thead>
                             <tr className="border-b border-muted/30">
                               <th className="text-left py-2 px-2 text-xs font-medium text-muted-foreground">Period</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Est. Value</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Dep. from New</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Retained %</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Market Value</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">% MSRP Retained</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Annual Loss ($)</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {depreciationData.tableData.map((row, i) => (
+                            {depreciationData.tableData.map((row, i, arr) => {
+                              const prevValue = i > 0 ? arr[i - 1].value : parsedMsrp;
+                              const annualLoss = prevValue - row.value;
+                              return (
                               <tr key={row.year} className={`border-b border-muted/10 ${i === 0 ? "bg-muted/10" : ""}`}>
                                 <td className="py-2 px-2 text-xs font-medium">{row.yearLabel}</td>
                                 <td className="py-2 px-2 text-right text-xs font-semibold">${row.value.toLocaleString()}</td>
-                                <td className={`py-2 px-2 text-right text-xs font-semibold ${row.depFromNew >= 0 ? "text-green-400" : "text-red-400"}`}>{row.depFromNew >= 0 ? `+$${row.depFromNew.toLocaleString()}` : `-$${Math.abs(row.depFromNew).toLocaleString()}`}</td>
                                 <td className="py-2 px-2 text-right text-xs font-semibold">
                                   <span className={row.retainedPct >= 50 ? "text-green-400" : row.retainedPct >= 25 ? "text-amber-400" : "text-red-400"}>
                                     {row.retainedPct.toFixed(1)}%
                                   </span>
                                 </td>
+                                <td className={`py-2 px-2 text-right text-xs font-semibold ${annualLoss > 0 ? "text-red-400" : annualLoss === 0 ? "text-muted-foreground" : "text-green-400"}`}>
+                                  {annualLoss > 0 ? `-$${annualLoss.toLocaleString()}` : annualLoss === 0 ? "$0" : `+$${Math.abs(annualLoss).toLocaleString()}`}
+                                </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -3217,19 +3234,42 @@ export default function AppraisalTool() {
               <TrendingUp className="w-4 h-4 text-cyan-400" />
               <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">Live Spread</span>
             </div>
-            <div className="flex items-center gap-6 flex-wrap">
+            <div className="flex items-center gap-4 sm:gap-6 flex-wrap">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Net Profit</span>
                 <span data-testid="text-header-net-profit" className={`text-xl font-bold tabular-nums ${spreadCalcs.netProfit !== null && spreadCalcs.netProfit >= 0 ? "text-green-400" : spreadCalcs.netProfit !== null ? "text-red-400" : "text-muted-foreground"}`}>
                   {spreadCalcs.netProfit !== null
                     ? `${spreadCalcs.netProfit >= 0 ? "+" : "-"}$${Math.abs(spreadCalcs.netProfit).toLocaleString()}`
-                    : "—"}
+                    : "\u2014"}
                 </span>
               </div>
+              {velocityData && (
+                <div className="flex items-center gap-1.5" data-testid="header-vscore">
+                  <div className="relative w-7 h-7">
+                    <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+                      <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" className="text-muted/20" strokeWidth="10" />
+                      <circle cx="60" cy="60" r="50" fill="none" strokeWidth="10" strokeLinecap="round"
+                        strokeDasharray={`${(velocityData.velocityScore / 10) * 314} 314`}
+                        className={velocityData.velocityScore <= 3 ? "stroke-green-400" : velocityData.velocityScore <= 7 ? "stroke-amber-400" : "stroke-red-400"}
+                      />
+                    </svg>
+                    <span className={`absolute inset-0 flex items-center justify-center text-[10px] font-black ${velocityData.exitColor}`}>{velocityData.velocityScore}</span>
+                  </div>
+                  <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">V</span>
+                </div>
+              )}
+              {velocityData?.daysToBreakeven !== null && velocityData?.daysToBreakeven !== undefined && (
+                <div className="flex items-center gap-1.5" data-testid="header-breakeven">
+                  <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Breakeven</span>
+                  <span className={`text-sm font-bold tabular-nums ${velocityData.daysToBreakeven < 14 ? "text-red-500 animate-pulse" : velocityData.daysToBreakeven < 30 ? "text-red-400" : velocityData.daysToBreakeven < 60 ? "text-amber-400" : "text-green-400"}`}>
+                    {velocityData.daysToBreakeven}d
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Max Bid</span>
                 <span data-testid="text-header-max-bid" className="text-xl font-bold text-cyan-400 tabular-nums">
-                  {spreadCalcs.maxBid > 0 ? `$${Math.round(spreadCalcs.maxBid).toLocaleString()}` : "—"}
+                  {spreadCalcs.maxBid > 0 ? `$${Math.round(spreadCalcs.maxBid).toLocaleString()}` : "\u2014"}
                 </span>
               </div>
             </div>
