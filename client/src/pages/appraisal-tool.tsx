@@ -917,7 +917,7 @@ export default function AppraisalTool() {
 
     const projectionYears = 5;
     const endYear = vehicleYear + vehicleAge + projectionYears;
-    const curveData: Array<{ year: number; value: number; label: string; isProjected: boolean }> = [];
+    const curveData: Array<{ year: number; value: number; marketValue?: number; label: string; isProjected: boolean }> = [];
 
     for (let y = vehicleYear; y <= endYear; y++) {
       const age = y - vehicleYear;
@@ -967,8 +967,37 @@ export default function AppraisalTool() {
       }
     }
 
+    const adjMmr = spreadCalcs.adjMmr;
+    if (adjMmr > 0) {
+      const titleStr = `${decoded?.make || ""} ${decoded?.model || ""} ${decoded?.trim || ""} ${decoded?.engineType || ""}`.toLowerCase();
+      const EV_KW = ["electric", " ev ", "bev", "tesla", "rivian", "lucid", "polestar", "ioniq", "mach-e", "bolt", "leaf", "id.4", "i4", "ix", "lightning"];
+      const LUX_KW = ["mercedes", "benz", "bmw", "audi", "porsche", "lexus", "infiniti", "cadillac", "lincoln", "jaguar", "land rover", "maserati", "bentley", "rolls", "aston", "ferrari", "lamborghini", "mclaren", "genesis"];
+      const ANALOG_KW = ["manual", "stick shift", "6-speed", "5-speed", "6 speed", "5 speed", "naturally aspirated", "v8", "v10", "v12", "flat six", "flat-6", "boxer"];
+      const isEv = EV_KW.some(kw => titleStr.includes(kw));
+      const isLux = LUX_KW.some(kw => titleStr.includes(kw));
+      const isAnalog = ANALOG_KW.some(kw => titleStr.includes(kw));
+      let segRate: number;
+      if (isEv) segRate = 0.18;
+      else if (isLux || isAnalog) segRate = 0.08;
+      else if (vehicleAge <= 1) segRate = 0.20;
+      else if (vehicleAge <= 3) segRate = 0.12;
+      else if (vehicleAge <= 5) segRate = 0.10;
+      else if (vehicleAge <= 8) segRate = 0.07;
+      else segRate = 0.05;
+
+      for (const point of curveData) {
+        const yearsFromNow = point.year - currentYear;
+        if (yearsFromNow < 0) continue;
+        if (yearsFromNow === 0) {
+          point.marketValue = adjMmr;
+        } else {
+          point.marketValue = Math.round(adjMmr * Math.pow(1 - segRate, yearsFromNow));
+        }
+      }
+    }
+
     return { retainedPct, depFromNew, curveData, tableData, vehicleAge, currentMarketValue, visualFlag, hasMarketValue: currentMarketValue > 0 };
-  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow]);
+  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow, spreadCalcs.adjMmr, decoded?.make, decoded?.model, decoded?.trim, decoded?.engineType]);
 
   const velocityData = useMemo(() => {
     const currentMmr = spreadCalcs.adjMmr;
@@ -1984,7 +2013,13 @@ export default function AppraisalTool() {
                     </div>}
 
                     <div className="space-y-2">
-                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Curve-to-New — Depreciation Timeline</span>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Curve-to-New — Depreciation Timeline</span>
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1"><div className="w-3 h-0.5 bg-amber-500 rounded" /><span className="text-[10px] text-muted-foreground">MSRP Curve</span></div>
+                          {spreadCalcs.adjMmr > 0 && <div className="flex items-center gap-1"><div className="w-3 h-0.5 bg-cyan-400 rounded border-dashed" style={{ borderTop: '2px dashed #22d3ee', height: 0, backgroundColor: 'transparent' }} /><span className="text-[10px] text-muted-foreground">Market (MMR)</span></div>}
+                        </div>
+                      </div>
                       <div className="h-64 w-full" data-testid="depreciation-chart">
                         <ResponsiveContainer width="100%" height="100%">
                           <AreaChart data={depreciationData.curveData} margin={{ top: 10, right: 10, left: 10, bottom: 5 }}>
@@ -1992,6 +2027,10 @@ export default function AppraisalTool() {
                               <linearGradient id="depGradient" x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3} />
                                 <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
+                              </linearGradient>
+                              <linearGradient id="mmrGradient" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.2} />
+                                <stop offset="95%" stopColor="#22d3ee" stopOpacity={0.01} />
                               </linearGradient>
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
@@ -2011,15 +2050,22 @@ export default function AppraisalTool() {
                             <Tooltip
                               contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', fontSize: '12px' }}
                               content={({ active, payload, label }: any) => {
-                                if (!active || !payload?.[0]) return null;
-                                const val = payload[0].value as number;
-                                const lossFromNew = val - parsedMsrp;
+                                if (!active || !payload?.length) return null;
+                                const msrpVal = payload.find((p: any) => p.dataKey === "value")?.value as number | undefined;
+                                const mmrVal = payload.find((p: any) => p.dataKey === "marketValue")?.value as number | undefined;
                                 return (
                                   <div className="bg-[#1a1a2e] border border-white/10 rounded-lg px-3 py-2 text-xs space-y-1">
                                     <div className="font-semibold text-white">Year {label}</div>
-                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">Projected Value</span><span className="text-amber-400 font-semibold">${val.toLocaleString()}</span></div>
-                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">Total Loss from New</span><span className={`font-semibold ${lossFromNew >= 0 ? "text-green-400" : "text-red-400"}`}>{lossFromNew >= 0 ? "+" : "-"}${Math.abs(lossFromNew).toLocaleString()}</span></div>
-                                    <div className="flex justify-between gap-4"><span className="text-muted-foreground">% of MSRP</span><span className="font-semibold">{((val / parsedMsrp) * 100).toFixed(1)}%</span></div>
+                                    {msrpVal != null && (
+                                      <>
+                                        <div className="flex justify-between gap-4"><span className="text-muted-foreground">MSRP Curve</span><span className="text-amber-400 font-semibold">${msrpVal.toLocaleString()}</span></div>
+                                        <div className="flex justify-between gap-4"><span className="text-muted-foreground">Total Loss from New</span><span className={`font-semibold ${(msrpVal - parsedMsrp) >= 0 ? "text-green-400" : "text-red-400"}`}>{(msrpVal - parsedMsrp) >= 0 ? "+" : "-"}${Math.abs(msrpVal - parsedMsrp).toLocaleString()}</span></div>
+                                        <div className="flex justify-between gap-4"><span className="text-muted-foreground">% of MSRP</span><span className="font-semibold">{((msrpVal / parsedMsrp) * 100).toFixed(1)}%</span></div>
+                                      </>
+                                    )}
+                                    {mmrVal != null && (
+                                      <div className="flex justify-between gap-4 border-t border-white/10 pt-1 mt-1"><span className="text-muted-foreground">Market Value (MMR)</span><span className="text-cyan-400 font-semibold">${mmrVal.toLocaleString()}</span></div>
+                                    )}
                                   </div>
                                 );
                               }}
@@ -2028,10 +2074,17 @@ export default function AppraisalTool() {
                             <Area type="monotone" dataKey="value" stroke="#f59e0b" fill="url(#depGradient)" strokeWidth={2} dot={(props: any) => {
                               const { cx, cy, payload } = props;
                               if (payload.label === "MSRP" || payload.label === "NOW") {
-                                return <circle key={payload.year} cx={cx} cy={cy} r={4} fill={payload.label === "MSRP" ? "#22d3ee" : "#22c55e"} stroke="none" />;
+                                return <circle key={`msrp-${payload.year}`} cx={cx} cy={cy} r={4} fill={payload.label === "MSRP" ? "#22d3ee" : "#22c55e"} stroke="none" />;
                               }
-                              return <circle key={payload.year} cx={cx} cy={cy} r={2} fill="#f59e0b" stroke="none" />;
-                            }} />
+                              return <circle key={`msrp-${payload.year}`} cx={cx} cy={cy} r={2} fill="#f59e0b" stroke="none" />;
+                            }} name="MSRP Curve" />
+                            {depreciationData.curveData.some(d => d.marketValue != null) && (
+                              <Area type="monotone" dataKey="marketValue" stroke="#22d3ee" fill="url(#mmrGradient)" strokeWidth={2} strokeDasharray="5 3" dot={(props: any) => {
+                                const { cx, cy, payload } = props;
+                                if (payload.marketValue == null) return <></>;
+                                return <circle key={`mmr-${payload.year}`} cx={cx} cy={cy} r={3} fill="#22d3ee" stroke="none" />;
+                              }} name="Market Value (MMR)" connectNulls />
+                            )}
                           </AreaChart>
                         </ResponsiveContainer>
                       </div>
