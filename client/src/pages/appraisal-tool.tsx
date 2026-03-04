@@ -1821,9 +1821,13 @@ export default function AppraisalTool() {
                       )}
                     </div>
                     {msrpSource && (
-                      <div className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="text-msrp-source">
-                        <Info className="w-3 h-3 shrink-0 cursor-help" title={`MSRP Source: ${msrpSource}`} />
-                        <span>Source: {msrpSource}</span>
+                      <div className={`flex items-center gap-1 text-[10px] ${msrpSource.startsWith("Google") ? "text-blue-400" : "text-muted-foreground"}`} data-testid="text-msrp-source">
+                        {msrpSource.startsWith("Google") ? (
+                          <Search className="w-3 h-3 shrink-0" title={`MSRP Source: ${msrpSource}`} />
+                        ) : (
+                          <Info className="w-3 h-3 shrink-0 cursor-help" title={`MSRP Source: ${msrpSource}`} />
+                        )}
+                        <span>{msrpSource.startsWith("Google") ? "Sourced from Google" : `Source: ${msrpSource}`}</span>
                       </div>
                     )}
                     {!msrpSource && !msrpLoading && (

@@ -4198,6 +4198,33 @@ print(json.dumps(r, default=str))
 
       if (!msrp) {
         try {
+          const serpKey = process.env.SERPAPI_KEY;
+          if (serpKey) {
+            const { execFile } = await import("child_process");
+            const { resolve: resolvePath } = await import("path");
+            const scraperPath = resolvePath(import.meta.dirname || __dirname, "..", "scrapers", "google_msrp_scraper.py");
+            const args = [scraperPath, String(body.year), body.make, body.model];
+            if (body.trim) args.push(body.trim);
+            const output = await new Promise<string>((resolve, reject) => {
+              const proc = execFile("python3", args, { timeout: 20000 }, (err, stdout, stderr) => {
+                if (err) return reject(err);
+                resolve(stdout || "");
+              });
+            });
+            const googleResult = JSON.parse(output.trim());
+            if (googleResult.msrp && typeof googleResult.msrp === "number" && googleResult.msrp > 0) {
+              msrp = Math.round(googleResult.msrp);
+              source = googleResult.source || "Google Search";
+              log(`MSRP Google lookup found: $${msrp} for ${body.year} ${body.make} ${body.model}`, "msrp");
+            }
+          }
+        } catch (googleErr: any) {
+          log(`MSRP Google lookup failed: ${googleErr.message || googleErr}`, "msrp");
+        }
+      }
+
+      if (!msrp) {
+        try {
           const openaiKey = process.env.OPENAI_API_KEY;
           if (openaiKey) {
             const trimStr = body.trim ? ` ${body.trim}` : "";
