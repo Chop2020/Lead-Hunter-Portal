@@ -264,71 +264,68 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   }, []);
 
   const handleSnap = useCallback(async () => {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) return;
+    try {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.readyState < 2) return;
 
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0);
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0);
 
-    setScanStatus("Analyzing photo...");
+      setScanStatus("Analyzing photo...");
 
-    const tryDetect = async (src: ImageBitmapSource | Blob) => {
-      const hasBD = typeof (window as any).BarcodeDetector !== "undefined";
-      if (hasBD) {
+      const tryNativeDetect = async (imgCanvas: HTMLCanvasElement) => {
         try {
-          const allFormats = await (window as any).BarcodeDetector.getSupportedFormats();
-          const detector = new (window as any).BarcodeDetector({ formats: allFormats });
-          const barcodes = await detector.detect(src instanceof Blob ? await createImageBitmap(src) : src);
+          const hasBD = typeof (window as any).BarcodeDetector !== "undefined";
+          if (!hasBD) return [];
+          const formats = await (window as any).BarcodeDetector.getSupportedFormats();
+          const safeFormats = formats.filter((f: string) =>
+            ["code_39", "code_128", "code_93", "codabar", "itf", "qr_code", "data_matrix", "pdf417", "ean_13", "ean_8", "upc_a", "upc_e"].includes(f)
+          );
+          if (safeFormats.length === 0) return [];
+          const detector = new (window as any).BarcodeDetector({ formats: safeFormats });
+          const bitmap = await createImageBitmap(imgCanvas);
+          const barcodes = await detector.detect(bitmap);
+          bitmap.close();
           return barcodes.map((b: any) => b.rawValue);
-        } catch {}
-      }
-      try {
-        const { Html5Qrcode } = await import("html5-qrcode");
-        const scanner = new Html5Qrcode("vin-scanner-hidden", { verbose: false });
-        const blob = src instanceof Blob ? src : await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
-        if (!blob) return [];
-        const file = new File([blob], "snap.png", { type: "image/png" });
-        const res = await scanner.scanFileV2(file, true);
-        return [res.decodedText];
-      } catch {}
-      return [];
-    };
+        } catch { return []; }
+      };
 
-    const fullBlob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
-    let results = fullBlob ? await tryDetect(fullBlob) : [];
+      let results = await tryNativeDetect(canvas);
 
-    if (results.length === 0) {
-      const cropY = Math.floor(canvas.height * 0.25);
-      const cropH = Math.floor(canvas.height * 0.5);
-      const cropCanvas = document.createElement("canvas");
-      cropCanvas.width = canvas.width;
-      cropCanvas.height = cropH;
-      const cropCtx = cropCanvas.getContext("2d");
-      if (cropCtx) {
-        cropCtx.drawImage(canvas, 0, cropY, canvas.width, cropH, 0, 0, canvas.width, cropH);
-        const cropBlob = await new Promise<Blob | null>(r => cropCanvas.toBlob(r, "image/png"));
-        if (cropBlob) results = await tryDetect(cropBlob);
-      }
-    }
-
-    if (results.length > 0) {
-      for (const raw of results) {
-        const vin = extractVin(raw);
-        if (vin) {
-          hasScannedRef.current = true;
-          cleanup();
-          onScanRef.current(vin);
-          return;
+      if (results.length === 0) {
+        const cropY = Math.floor(canvas.height * 0.25);
+        const cropH = Math.floor(canvas.height * 0.5);
+        const cropCanvas = document.createElement("canvas");
+        cropCanvas.width = canvas.width;
+        cropCanvas.height = cropH;
+        const cropCtx = cropCanvas.getContext("2d");
+        if (cropCtx) {
+          cropCtx.drawImage(canvas, 0, cropY, canvas.width, cropH, 0, 0, canvas.width, cropH);
+          results = await tryNativeDetect(cropCanvas);
         }
       }
-      setLastDetected(`Found: ${results[0]} (not a valid VIN)`);
-      setScanStatus("Barcode found but not a VIN. Try again.");
-    } else {
-      setScanStatus("No barcode detected. Move closer and try again.");
+
+      if (results.length > 0) {
+        for (const raw of results) {
+          const vin = extractVin(raw);
+          if (vin) {
+            hasScannedRef.current = true;
+            cleanup();
+            onScanRef.current(vin);
+            return;
+          }
+        }
+        setLastDetected(`Found: ${results[0]} (not a valid VIN)`);
+        setScanStatus("Barcode found but not a VIN. Try again.");
+      } else {
+        setScanStatus("No barcode detected. Move closer and try again.");
+      }
+    } catch (err: any) {
+      setScanStatus("Snap failed. Try again.");
     }
   }, [cleanup]);
 
@@ -360,8 +357,12 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
         if (hasBD) {
           if (mounted) setMethod("Native");
           try {
-            const allFormats = await (window as any).BarcodeDetector.getSupportedFormats();
-            const detector = new (window as any).BarcodeDetector({ formats: allFormats });
+            const supportedFormats = await (window as any).BarcodeDetector.getSupportedFormats();
+            const safeFormats = supportedFormats.filter((f: string) =>
+              ["code_39", "code_128", "code_93", "codabar", "itf", "qr_code", "data_matrix", "pdf417", "ean_13", "ean_8", "upc_a", "upc_e"].includes(f)
+            );
+            if (safeFormats.length === 0) throw new Error("No supported barcode formats");
+            const detector = new (window as any).BarcodeDetector({ formats: safeFormats });
 
             intervalRef.current = setInterval(async () => {
               if (hasScannedRef.current || !mounted || !video || video.readyState < 2 || busyRef.current) return;
@@ -397,43 +398,10 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
           } catch {}
         }
 
-        if (mounted) setMethod("ZXing");
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-
-        const { Html5Qrcode } = await import("html5-qrcode");
-        const scanner = new Html5Qrcode("vin-scanner-hidden", { verbose: false });
-
-        intervalRef.current = setInterval(async () => {
-          if (hasScannedRef.current || !mounted || !video || video.readyState < 2 || busyRef.current) return;
-          busyRef.current = true;
-          scanCount++;
-          if (mounted) setScanStatus(`Scanning... frame ${scanCount}`);
-
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) { busyRef.current = false; return; }
-          ctx.drawImage(video, 0, 0);
-
-          try {
-            const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
-            if (!blob || hasScannedRef.current) { busyRef.current = false; return; }
-            const file = new File([blob], "f.png", { type: "image/png" });
-            const res = await scanner.scanFileV2(file, true);
-            const vin = extractVin(res.decodedText);
-            if (vin && !hasScannedRef.current) {
-              hasScannedRef.current = true;
-              cleanup();
-              onScanRef.current(vin);
-              return;
-            }
-            if (mounted) {
-              setLastDetected(res.decodedText);
-              setScanStatus(`Detected: ${res.decodedText.substring(0, 20)}...`);
-            }
-          } catch {} finally { busyRef.current = false; }
-        }, 400);
+        if (mounted) {
+          setMethod("Fallback");
+          setScanStatus("Live scan unavailable. Use Snap Photo button below.");
+        }
       } catch (err: any) {
         if (!mounted) return;
         const msg = err?.message || err?.name || "";
