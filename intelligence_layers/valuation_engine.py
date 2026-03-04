@@ -128,6 +128,81 @@ def _compute_buy_score(base_value, adjusted_value):
         return max(0, int(ratio * 44))
 
 
+def depreciation_velocity(current_mmr, mmr_forecast_12mo=None, landed_cost=0,
+                          current_offer=0, vehicle_age_years=0, title=None):
+    if not mmr_forecast_12mo:
+        segment = _detect_segment(title)
+        if segment == "ev":
+            annual_dep_rate = 0.18
+        elif segment == "luxury_analog":
+            annual_dep_rate = 0.08
+        else:
+            if vehicle_age_years <= 1:
+                annual_dep_rate = 0.20
+            elif vehicle_age_years <= 3:
+                annual_dep_rate = 0.12
+            elif vehicle_age_years <= 6:
+                annual_dep_rate = 0.08
+            else:
+                annual_dep_rate = 0.05
+        mmr_forecast_12mo = round(current_mmr * (1 - annual_dep_rate))
+
+    monthly_burn = round((current_mmr - mmr_forecast_12mo) / 12, 2)
+    daily_burn = round(monthly_burn / 30, 2)
+
+    if monthly_burn <= 0:
+        velocity_score = 1
+    else:
+        burn_pct = (monthly_burn / current_mmr * 100) if current_mmr > 0 else 0
+        if burn_pct <= 0.3:
+            velocity_score = 1
+        elif burn_pct <= 0.5:
+            velocity_score = 2
+        elif burn_pct <= 0.7:
+            velocity_score = 3
+        elif burn_pct <= 0.9:
+            velocity_score = 4
+        elif burn_pct <= 1.1:
+            velocity_score = 5
+        elif burn_pct <= 1.3:
+            velocity_score = 6
+        elif burn_pct <= 1.5:
+            velocity_score = 7
+        elif burn_pct <= 1.8:
+            velocity_score = 8
+        elif burn_pct <= 2.2:
+            velocity_score = 9
+        else:
+            velocity_score = 10
+
+    if velocity_score <= 3:
+        exit_strategy = "Slow Burn — Hold for max profit"
+    elif velocity_score <= 7:
+        exit_strategy = "Steady — Standard 30-day flip"
+    else:
+        exit_strategy = "High Velocity — Move immediately (Wholesale Exit)"
+
+    days_to_breakeven = None
+    profit_expiry_date = None
+    if daily_burn > 0 and current_offer > 0 and landed_cost > 0:
+        current_margin = current_offer - landed_cost
+        if current_margin > 0:
+            days_to_breakeven = round(current_margin / daily_burn)
+            from datetime import timedelta
+            profit_expiry_date = (date.today() + timedelta(days=days_to_breakeven)).isoformat()
+
+    return {
+        "current_mmr": current_mmr,
+        "mmr_forecast_12mo": mmr_forecast_12mo,
+        "monthly_burn": monthly_burn,
+        "daily_burn": daily_burn,
+        "velocity_score": velocity_score,
+        "exit_strategy": exit_strategy,
+        "days_to_breakeven": days_to_breakeven,
+        "profit_expiry_date": profit_expiry_date,
+    }
+
+
 def full_valuation(base_value, source, predicted_autograde=None,
                    critical_flag=False, target_profit=2000, title=None):
     mmr = adjusted_mmr(base_value, predicted_autograde, critical_flag)

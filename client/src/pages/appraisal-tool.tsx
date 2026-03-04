@@ -970,6 +970,99 @@ export default function AppraisalTool() {
     return { retainedPct, depFromNew, curveData, tableData, vehicleAge, currentMarketValue, visualFlag, hasMarketValue: currentMarketValue > 0 };
   }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow]);
 
+  const velocityData = useMemo(() => {
+    const currentMmr = spreadCalcs.adjMmr;
+    if (!currentMmr || currentMmr <= 0 || !decoded?.year) return null;
+
+    const currentYear = new Date().getFullYear();
+    const vehicleAge = currentYear - parseInt(decoded.year);
+    const titleStr = `${decoded?.make || ""} ${decoded?.model || ""} ${decoded?.trim || ""} ${decoded?.engineType || ""}`.toLowerCase();
+
+    const EV_KW = ["electric", " ev ", "bev", "tesla", "rivian", "lucid", "polestar", "ioniq", "mach-e", "bolt", "leaf", "id.4", "i4", "ix", "lightning"];
+    const LUX_KW = ["mercedes", "benz", "bmw", "audi", "porsche", "lexus", "infiniti", "cadillac", "lincoln", "jaguar", "land rover", "maserati", "bentley", "rolls", "aston", "ferrari", "lamborghini", "mclaren", "genesis"];
+    const ANALOG_KW = ["manual", "stick shift", "6-speed", "5-speed", "6 speed", "5 speed", "naturally aspirated", "v8", "v10", "v12", "flat six", "flat-6", "boxer"];
+
+    const isEv = EV_KW.some(kw => titleStr.includes(kw));
+    const isLux = LUX_KW.some(kw => titleStr.includes(kw));
+    const isAnalog = ANALOG_KW.some(kw => titleStr.includes(kw));
+
+    let annualDepRate: number;
+    if (isEv) {
+      annualDepRate = 0.18;
+    } else if (isLux || isAnalog) {
+      annualDepRate = 0.08;
+    } else if (vehicleAge <= 1) {
+      annualDepRate = 0.20;
+    } else if (vehicleAge <= 3) {
+      annualDepRate = 0.12;
+    } else if (vehicleAge <= 6) {
+      annualDepRate = 0.08;
+    } else {
+      annualDepRate = 0.05;
+    }
+
+    const mmrForecast = Math.round(currentMmr * (1 - annualDepRate));
+    const monthlyBurn = Math.round(((currentMmr - mmrForecast) / 12) * 100) / 100;
+    const dailyBurn = Math.round((monthlyBurn / 30) * 100) / 100;
+
+    let velocityScore: number;
+    if (monthlyBurn <= 0) {
+      velocityScore = 1;
+    } else {
+      const burnPct = (monthlyBurn / currentMmr) * 100;
+      if (burnPct <= 0.3) velocityScore = 1;
+      else if (burnPct <= 0.5) velocityScore = 2;
+      else if (burnPct <= 0.7) velocityScore = 3;
+      else if (burnPct <= 0.9) velocityScore = 4;
+      else if (burnPct <= 1.1) velocityScore = 5;
+      else if (burnPct <= 1.3) velocityScore = 6;
+      else if (burnPct <= 1.5) velocityScore = 7;
+      else if (burnPct <= 1.8) velocityScore = 8;
+      else if (burnPct <= 2.2) velocityScore = 9;
+      else velocityScore = 10;
+    }
+
+    let exitStrategy: string;
+    let exitColor: string;
+    if (velocityScore <= 3) {
+      exitStrategy = "Slow Burn \u2014 Hold for max profit";
+      exitColor = "text-green-400";
+    } else if (velocityScore <= 7) {
+      exitStrategy = "Steady \u2014 Standard 30-day flip";
+      exitColor = "text-amber-400";
+    } else {
+      exitStrategy = "High Velocity \u2014 Move immediately (Wholesale Exit)";
+      exitColor = "text-red-400";
+    }
+
+    let daysToBreakeven: number | null = null;
+    let profitExpiryDate: string | null = null;
+    const bestOffer = spreadCalcs.bestExit;
+    const landed = spreadCalcs.landedCost;
+    if (dailyBurn > 0 && bestOffer > 0 && landed > 0) {
+      const currentMargin = bestOffer - landed;
+      if (currentMargin > 0) {
+        daysToBreakeven = Math.round(currentMargin / dailyBurn);
+        const expiry = new Date();
+        expiry.setDate(expiry.getDate() + daysToBreakeven);
+        profitExpiryDate = expiry.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      }
+    }
+
+    return {
+      mmrForecast,
+      monthlyBurn,
+      dailyBurn,
+      velocityScore,
+      exitStrategy,
+      exitColor,
+      daysToBreakeven,
+      profitExpiryDate,
+      annualDepRate,
+      segment: isEv ? "EV" : (isLux || isAnalog) ? "Luxury/Analog" : "Standard",
+    };
+  }, [spreadCalcs.adjMmr, spreadCalcs.bestExit, spreadCalcs.landedCost, decoded?.year, decoded?.make, decoded?.model, decoded?.trim, decoded?.engineType]);
+
   const pushPipelineMutation = useMutation({
     mutationFn: async (manualModelMatch: boolean) => {
       const reconVal = parseFloat(reconBuffer.replace(/,/g, "")) || 0;
@@ -2218,6 +2311,76 @@ export default function AppraisalTool() {
                     <span data-testid="text-spread-net-profit" className={`text-lg font-bold ${spreadCalcs.netProfit >= 0 ? "text-green-400" : "text-red-400"}`}>
                       {spreadCalcs.netProfit >= 0 ? "+" : "-"}${Math.abs(spreadCalcs.netProfit).toLocaleString()}
                     </span>
+                  </div>
+                )}
+
+                {velocityData && (
+                  <div className="space-y-3 rounded-lg border border-purple-500/20 bg-purple-500/5 p-4" data-testid="section-velocity">
+                    <div className="flex items-center gap-2 pb-1 border-b border-purple-500/15">
+                      <Activity className="w-3.5 h-3.5 text-purple-400" />
+                      <span className="text-xs font-semibold uppercase tracking-wider text-purple-400">Depreciation Velocity</span>
+                      <span className="ml-auto text-[10px] text-muted-foreground">{velocityData.segment} segment</span>
+                    </div>
+
+                    <div className="flex items-center gap-6 flex-wrap">
+                      <div className="flex flex-col items-center gap-1">
+                        <div className="relative w-20 h-20">
+                          <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+                            <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" className="text-muted/20" strokeWidth="8" />
+                            <circle
+                              cx="60" cy="60" r="52"
+                              fill="none"
+                              strokeWidth="8"
+                              strokeLinecap="round"
+                              strokeDasharray={`${(velocityData.velocityScore / 10) * 326.7} 326.7`}
+                              className={velocityData.velocityScore <= 3 ? "stroke-green-400" : velocityData.velocityScore <= 7 ? "stroke-amber-400" : "stroke-red-400"}
+                            />
+                          </svg>
+                          <div className="absolute inset-0 flex flex-col items-center justify-center">
+                            <span data-testid="text-vscore-value" className={`text-2xl font-black tabular-nums ${velocityData.exitColor}`}>{velocityData.velocityScore}</span>
+                            <span className="text-[8px] text-muted-foreground uppercase tracking-wider">V-Score</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex-1 space-y-2 min-w-[180px]">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-muted-foreground">Monthly Burn</span>
+                          <span data-testid="text-monthly-burn" className="font-semibold text-red-400">-${velocityData.monthlyBurn.toLocaleString()}/mo</span>
+                        </div>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-muted-foreground">Daily Burn</span>
+                          <span data-testid="text-daily-burn" className="font-semibold text-red-400">-${velocityData.dailyBurn.toLocaleString()}/day</span>
+                        </div>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-muted-foreground">12mo MMR Forecast</span>
+                          <span data-testid="text-mmr-forecast" className="font-semibold">${velocityData.mmrForecast.toLocaleString()}</span>
+                        </div>
+                        <div className="flex justify-between text-xs">
+                          <span className="text-muted-foreground">Exit Strategy</span>
+                          <span data-testid="text-exit-strategy" className={`font-semibold ${velocityData.exitColor}`}>{velocityData.exitStrategy.split(" \u2014 ")[0]}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p data-testid="text-exit-detail" className={`text-xs font-medium ${velocityData.exitColor}`}>{velocityData.exitStrategy}</p>
+
+                    {velocityData.daysToBreakeven !== null && velocityData.profitExpiryDate && (
+                      <div className="flex items-center justify-between rounded-md border px-3 py-2" style={{ borderColor: velocityData.daysToBreakeven > 60 ? 'rgba(34,197,94,0.3)' : velocityData.daysToBreakeven > 30 ? 'rgba(234,179,8,0.3)' : 'rgba(239,68,68,0.3)', backgroundColor: velocityData.daysToBreakeven > 60 ? 'rgba(34,197,94,0.06)' : velocityData.daysToBreakeven > 30 ? 'rgba(234,179,8,0.06)' : 'rgba(239,68,68,0.06)' }}>
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Profit Expiry</span>
+                          <div data-testid="text-profit-expiry" className={`text-sm font-bold ${velocityData.daysToBreakeven > 60 ? "text-green-400" : velocityData.daysToBreakeven > 30 ? "text-amber-400" : "text-red-400"}`}>
+                            {velocityData.profitExpiryDate}
+                          </div>
+                        </div>
+                        <div className="text-right space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Days to Breakeven</span>
+                          <div data-testid="text-days-breakeven" className={`text-lg font-black tabular-nums ${velocityData.daysToBreakeven > 60 ? "text-green-400" : velocityData.daysToBreakeven > 30 ? "text-amber-400" : "text-red-400"}`}>
+                            {velocityData.daysToBreakeven}d
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
