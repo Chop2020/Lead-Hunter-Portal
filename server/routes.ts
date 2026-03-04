@@ -4165,9 +4165,11 @@ print(json.dumps(r, default=str))
       });
       const body = schema.parse(req.body);
 
-      const { readFileSync } = await import("fs");
+      const { readFileSync, existsSync } = await import("fs");
       const { resolve } = await import("path");
-      const msrpPath = resolve(import.meta.dirname || __dirname, "msrp_reference.json");
+      const msrpPathPrimary = resolve(process.cwd(), "server", "msrp_reference.json");
+      const msrpPathFallback = resolve(import.meta.dirname || __dirname, "msrp_reference.json");
+      const msrpPath = existsSync(msrpPathPrimary) ? msrpPathPrimary : msrpPathFallback;
       const db: Record<string, Record<string, Record<string, number>>> = JSON.parse(readFileSync(msrpPath, "utf-8"));
 
       const makeKey = body.make.toLowerCase().trim();
@@ -4202,7 +4204,7 @@ print(json.dumps(r, default=str))
           if (serpKey) {
             const { execFile } = await import("child_process");
             const { resolve: resolvePath } = await import("path");
-            const scraperPath = resolvePath(import.meta.dirname || __dirname, "..", "scrapers", "google_msrp_scraper.py");
+            const scraperPath = resolvePath(process.cwd(), "scrapers", "google_msrp_scraper.py");
             const args = [scraperPath, String(body.year), body.make, body.model];
             if (body.trim) args.push(body.trim);
             const output = await new Promise<string>((resolve, reject) => {
