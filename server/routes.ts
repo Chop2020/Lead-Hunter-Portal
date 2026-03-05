@@ -4280,10 +4280,17 @@ print(json.dumps(r, default=str))
       });
       const body = schema.parse(req.body);
 
-      let issues: Array<{ title?: string; description?: string; issue: string; estimatedCost: number; matchedKeyword: string | null; source?: string; sourceUrl?: string }> = [];
+      type IssueItem = { title: string; description: string; estimatedCost: number };
+      type CategoryGroup = { category: string; issues: IssueItem[] };
+
+      let categories: CategoryGroup[] = [];
       let issueSource = "none";
       let status: "ok" | "partial" | "unavailable" = "ok";
 
+      const aiPrompt = `List the common problems for a ${body.year} ${body.make} ${body.model}. Return ONLY a JSON array — no markdown, no code fences, no extra text. Each element: {"category":"Engine & Performance","issues":[{"title":"Oil Leaks","description":"Valve cover gaskets are a frequent issue, often leading to oil burning and smells.","estimatedCost":800}]}. Categories to use (only include ones with known issues): Engine & Performance, Transmission, Electrical & Sensors, Suspension & Steering, Brakes, Cooling & Climate, Interior & Exterior. Each issue: short 2-4 word title, then 1 concise sentence description of the specific problem for this exact year/make/model. estimatedCost = typical repair cost USD.`;
+
+      // Step 1: Gather raw search context from SerpAPI
+      let rawContext = "";
       try {
         const serpKey = process.env.SERPAPI_KEY;
         if (serpKey) {
@@ -4297,21 +4304,63 @@ print(json.dumps(r, default=str))
             });
           });
           const parsed = JSON.parse(output.trim());
-          if (parsed.issues && Array.isArray(parsed.issues)) {
-            issues = parsed.issues;
-            issueSource = parsed.source || "Google Search";
+          if (parsed.raw_snippets && Array.isArray(parsed.raw_snippets) && parsed.raw_snippets.length > 0) {
+            rawContext = parsed.raw_snippets.join("\n").slice(0, 3000);
           }
-        } else {
-          status = "partial";
-          issueSource = "NHTSA Complaints";
         }
       } catch (scoutErr: any) {
         log(`Reliability scout scraper failed: ${scoutErr.message || scoutErr}`, "reliability");
-        status = "partial";
-        issueSource = "NHTSA Complaints";
       }
 
-      if (issues.length === 0) {
+      // Step 2: Use OpenAI to produce clean categorized output
+      if (process.env.OPENAI_API_KEY) {
+        try {
+          const systemMsg = "You are a vehicle reliability expert who produces structured JSON reports. Return ONLY valid JSON arrays, no markdown fences, no commentary.";
+          const userMsg = rawContext
+            ? `Here is real search data about ${body.year} ${body.make} ${body.model} problems:\n\n${rawContext}\n\nBased on this data, ${aiPrompt}`
+            : aiPrompt;
+
+          const openaiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.OPENAI_API_KEY}` },
+            body: JSON.stringify({
+              model: "gpt-4o-mini",
+              temperature: 0.2,
+              max_tokens: 1500,
+              messages: [
+                { role: "system", content: systemMsg },
+                { role: "user", content: userMsg },
+              ],
+            }),
+          });
+          if (openaiRes.ok) {
+            const aiData = await openaiRes.json() as any;
+            const content = (aiData.choices?.[0]?.message?.content || "").trim();
+            const jsonStr = content.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+            const jsonMatch = jsonStr.match(/\[[\s\S]*\]/);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                categories = parsed.map((cat: any) => ({
+                  category: cat.category || "General",
+                  issues: (cat.issues || []).slice(0, 5).map((i: any) => ({
+                    title: i.title || "Issue",
+                    description: i.description || "",
+                    estimatedCost: typeof i.estimatedCost === "number" ? i.estimatedCost : 500,
+                  })),
+                })).filter((c: CategoryGroup) => c.issues.length > 0);
+                issueSource = rawContext ? "Google + AI" : "AI Analysis";
+                status = "ok";
+              }
+            }
+          }
+        } catch (aiErr: any) {
+          log(`Reliability scout AI failed: ${aiErr.message || aiErr}`, "reliability");
+        }
+      }
+
+      // Step 3: NHTSA complaints fallback if no AI results
+      if (categories.length === 0) {
         try {
           const complaintsRes = await fetch(
             `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(body.make)}&model=${encodeURIComponent(body.model)}&modelYear=${body.year}`
@@ -4319,55 +4368,53 @@ print(json.dumps(r, default=str))
           if (complaintsRes.ok) {
             const cData = await complaintsRes.json() as any;
             if (cData.results && Array.isArray(cData.results) && cData.results.length > 0) {
-              const componentCounts: Record<string, { count: number; sample: string }> = {};
+              const componentCounts: Record<string, { count: number; samples: string[] }> = {};
               for (const c of cData.results) {
                 const comp = (c.components || "UNKNOWN").split(":")[0].trim();
-                if (!componentCounts[comp]) {
-                  componentCounts[comp] = { count: 0, sample: c.summary || "" };
-                }
+                if (!componentCounts[comp]) componentCounts[comp] = { count: 0, samples: [] };
                 componentCounts[comp].count++;
+                if (componentCounts[comp].samples.length < 2 && c.summary) {
+                  componentCounts[comp].samples.push(c.summary.slice(0, 200));
+                }
               }
-              const sorted = Object.entries(componentCounts)
-                .sort((a, b) => b[1].count - a[1].count)
-                .slice(0, 5);
 
+              const catMap: Record<string, string> = {
+                "ENGINE": "Engine & Performance", "POWER TRAIN": "Transmission",
+                "ELECTRICAL SYSTEM": "Electrical & Sensors", "AIR BAGS": "Electrical & Sensors",
+                "SERVICE BRAKES": "Brakes", "STEERING": "Suspension & Steering",
+                "FUEL SYSTEM": "Engine & Performance", "SUSPENSION": "Suspension & Steering",
+                "SEATS": "Interior & Exterior", "EXTERIOR LIGHTING": "Electrical & Sensors",
+                "VISIBILITY": "Interior & Exterior",
+              };
               const costMap: Record<string, number> = {
                 "ENGINE": 2500, "POWER TRAIN": 3000, "ELECTRICAL SYSTEM": 800,
                 "AIR BAGS": 800, "SERVICE BRAKES": 600, "STEERING": 900,
-                "FUEL SYSTEM": 650, "SUSPENSION": 800, "SEATS": 400,
-                "EXTERIOR LIGHTING": 300, "VISIBILITY": 250, "WHEELS": 400,
-                "TIRES": 350, "STRUCTURE": 1200, "LATCHES": 300,
+                "FUEL SYSTEM": 650, "SUSPENSION": 800,
               };
 
-              const titleMap: Record<string, string> = {
-                "ENGINE": "Engine Problems", "POWER TRAIN": "Powertrain Issues",
-                "ELECTRICAL SYSTEM": "Electrical System Faults", "AIR BAGS": "Airbag Warning / Malfunction",
-                "SERVICE BRAKES": "Brake System Issues", "STEERING": "Steering Problems",
-                "FUEL SYSTEM": "Fuel System Issues", "SUSPENSION": "Suspension Component Wear",
-                "SEATS": "Seat Mechanism Issues", "EXTERIOR LIGHTING": "Exterior Lighting Problems",
-                "VISIBILITY": "Visibility / Wiper Issues", "WHEELS": "Wheel Problems",
-                "TIRES": "Tire Defects", "STRUCTURE": "Structural / Frame Issues", "LATCHES": "Latch / Lock Failures",
-              };
+              const catGroups: Record<string, IssueItem[]> = {};
+              const sorted = Object.entries(componentCounts).sort((a, b) => b[1].count - a[1].count).slice(0, 8);
 
               for (const [comp, data] of sorted) {
-                const cost = costMap[comp] || 500;
-                const desc = data.sample.length > 250 ? data.sample.slice(0, 250) + "..." : data.sample;
-                issues.push({
-                  title: titleMap[comp] || comp.charAt(0) + comp.slice(1).toLowerCase() + " Issues",
-                  description: `${data.count} NHTSA complaint${data.count > 1 ? "s" : ""} reported. ${desc}`,
-                  issue: `${comp} — ${data.count} complaints reported.`,
-                  estimatedCost: cost,
-                  matchedKeyword: comp.toLowerCase(),
-                  source: "NHTSA",
+                const catName = catMap[comp] || "General";
+                if (!catGroups[catName]) catGroups[catName] = [];
+                catGroups[catName].push({
+                  title: `${comp.charAt(0)}${comp.slice(1).toLowerCase()}`,
+                  description: `${data.count} NHTSA complaint${data.count > 1 ? "s" : ""} filed. ${data.samples[0]?.slice(0, 150) || ""}`,
+                  estimatedCost: costMap[comp] || 500,
                 });
               }
+
+              for (const cn of ["Engine & Performance", "Transmission", "Electrical & Sensors", "Suspension & Steering", "Brakes", "Interior & Exterior", "General"]) {
+                if (catGroups[cn]) categories.push({ category: cn, issues: catGroups[cn] });
+              }
               issueSource = "NHTSA Complaints";
-              if (status === "partial") status = "partial";
+              status = categories.length > 0 ? "partial" : "unavailable";
             }
           }
         } catch (nhtsaErr: any) {
           log(`NHTSA complaints fallback failed: ${nhtsaErr.message || nhtsaErr}`, "reliability");
-          if (issues.length === 0) status = "unavailable";
+          status = "unavailable";
         }
       }
 
@@ -4392,7 +4439,7 @@ print(json.dumps(r, default=str))
         log(`NHTSA recall check failed: ${recallErr.message || recallErr}`, "reliability");
       }
 
-      res.json({ issues, issueSource, recalls, recallCount: recalls.length, status });
+      res.json({ categories, issueSource, recalls, recallCount: recalls.length, status });
     } catch (err: any) {
       log(`Reliability scout error: ${err.message}`, "reliability");
       res.status(400).json({ error: err.message });
