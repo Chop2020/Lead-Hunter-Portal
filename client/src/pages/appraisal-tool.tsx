@@ -2637,116 +2637,6 @@ export default function AppraisalTool() {
               </div>
             </Card>
 
-            <Card className="overflow-visible">
-              <div className="p-4 sm:p-6 space-y-5">
-                <div className="flex items-center gap-2 pb-1 border-b">
-                  <BarChart3 className="w-4 h-4 text-blue-500" />
-                  <span className="text-sm font-medium">Local Market Comparisons</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Search Craigslist for {decoded?.make} {decoded?.model} listings (all years) in your area to see what competitors are asking.
-                </p>
-
-                <div className="flex gap-2 items-end">
-                  <div className="flex-1 space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Search Area
-                    </label>
-                    <Select
-                      value={compArea}
-                      onValueChange={setCompArea}
-                      disabled={compMutation.isPending}
-                    >
-                      <SelectTrigger data-testid="select-comp-area">
-                        <SelectValue placeholder="Select area" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {CRAIGSLIST_AREAS.map(a => (
-                          <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <Button
-                    data-testid="button-search-comps"
-                    onClick={handleSearchComps}
-                    disabled={compMutation.isPending}
-                  >
-                    {compMutation.isPending ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Search className="w-4 h-4" />
-                    )}
-                    <span>{compMutation.isPending ? "Searching..." : "Search Comps"}</span>
-                  </Button>
-                </div>
-
-                {compMutation.isPending && (
-                  <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Searching Craigslist for comparable listings... This may take 30-60 seconds.</span>
-                  </div>
-                )}
-
-                {comparables.length > 0 && (
-                  <div className="space-y-3">
-                    {compPrices && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                        <div className="space-y-1">
-                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
-                          <div data-testid="text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
-                            ${compPrices.low.toLocaleString()}
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Average Asking</label>
-                          <div data-testid="text-comp-avg" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
-                            ${compPrices.avg.toLocaleString()}
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Highest Asking</label>
-                          <div data-testid="text-comp-high" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
-                            ${compPrices.high.toLocaleString()}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        {comparables.length} Listings Found
-                      </label>
-                      <div className="border rounded-md divide-y max-h-64 overflow-y-auto">
-                        {comparables.map((comp, i) => (
-                          <div key={i} data-testid={`comp-listing-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
-                            <div className="flex-1 min-w-0">
-                              <p className="truncate font-medium">{comp.title}</p>
-                              <p className="text-xs text-muted-foreground flex items-center gap-1 flex-wrap">
-                                <MapPin className="w-3 h-3" />
-                                {comp.location}
-                              </p>
-                            </div>
-                            <span className="font-mono font-semibold text-blue-500 whitespace-nowrap">{comp.price}</span>
-                            {comp.url && (
-                              <a href={comp.url} target="_blank" rel="noopener noreferrer" data-testid={`link-comp-${i}`}>
-                                <Button size="icon" variant="ghost">
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </Button>
-                              </a>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Prices shown are asking prices from Craigslist owner listings. Actual sale prices may be lower.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </Card>
-
             {decoded?.nhtsaHistory && (
               <Card className="overflow-visible">
                 <div className="p-4 sm:p-6 space-y-5">
@@ -3439,6 +3329,118 @@ export default function AppraisalTool() {
               );
             })()}
           </>
+        )}
+
+        {decoded && (
+          <Card className="overflow-visible">
+            <div className="p-4 sm:p-6 space-y-5">
+              <div className="flex items-center gap-2 pb-1 border-b">
+                <BarChart3 className="w-4 h-4 text-blue-500" />
+                <span className="text-sm font-medium">Local Market Comparisons</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Search Craigslist for {decoded?.make} {decoded?.model} listings (all years) in your area to see what competitors are asking.
+              </p>
+
+              <div className="flex gap-2 items-end">
+                <div className="flex-1 space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Search Area
+                  </label>
+                  <Select
+                    value={compArea}
+                    onValueChange={setCompArea}
+                    disabled={compMutation.isPending}
+                  >
+                    <SelectTrigger data-testid="select-comp-area">
+                      <SelectValue placeholder="Select area" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CRAIGSLIST_AREAS.map(a => (
+                        <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  data-testid="button-search-comps"
+                  onClick={handleSearchComps}
+                  disabled={compMutation.isPending}
+                >
+                  {compMutation.isPending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Search className="w-4 h-4" />
+                  )}
+                  <span>{compMutation.isPending ? "Searching..." : "Search Comps"}</span>
+                </Button>
+              </div>
+
+              {compMutation.isPending && (
+                <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Searching Craigslist for comparable listings... This may take 30-60 seconds.</span>
+                </div>
+              )}
+
+              {comparables.length > 0 && (
+                <div className="space-y-3">
+                  {compPrices && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Lowest Asking</label>
+                        <div data-testid="text-comp-low" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                          ${compPrices.low.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Average Asking</label>
+                        <div data-testid="text-comp-avg" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                          ${compPrices.avg.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Highest Asking</label>
+                        <div data-testid="text-comp-high" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500">
+                          ${compPrices.high.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      {comparables.length} Listings Found
+                    </label>
+                    <div className="border rounded-md divide-y max-h-64 overflow-y-auto">
+                      {comparables.map((comp, i) => (
+                        <div key={i} data-testid={`comp-listing-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+                          <div className="flex-1 min-w-0">
+                            <p className="truncate font-medium">{comp.title}</p>
+                            <p className="text-xs text-muted-foreground flex items-center gap-1 flex-wrap">
+                              <MapPin className="w-3 h-3" />
+                              {comp.location}
+                            </p>
+                          </div>
+                          <span className="font-mono font-semibold text-blue-500 whitespace-nowrap">{comp.price}</span>
+                          {comp.url && (
+                            <a href={comp.url} target="_blank" rel="noopener noreferrer" data-testid={`link-comp-${i}`}>
+                              <Button size="icon" variant="ghost">
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </Button>
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Prices shown are asking prices from Craigslist owner listings. Actual sale prices may be lower.
+                  </p>
+                </div>
+              )}
+            </div>
+          </Card>
         )}
       </div>
 
