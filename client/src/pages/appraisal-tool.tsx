@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Area, AreaChart } from "recharts";
 
@@ -572,54 +572,138 @@ function AuctionCompsSection({ make, model, year }: { make: string; model: strin
 
 export default function AppraisalTool() {
   const { toast } = useToast();
-  const [searchTab, setSearchTab] = useState("vin");
-  const [vinInput, setVinInput] = useState("");
-  const [mmyYear, setMmyYear] = useState("");
-  const [mmyMake, setMmyMake] = useState("");
-  const [mmyModel, setMmyModel] = useState("");
-  const [mmyTrim, setMmyTrim] = useState("");
-  const [mileageInput, setMileageInput] = useState("");
-  const [conditionGrade, setConditionGrade] = useState("3.0");
-  const [decoded, setDecoded] = useState<VinDecodeResult | null>(null);
-  const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
+
+  const saved = useRef<any>(null);
+  if (!saved.current) {
+    try {
+      const raw = sessionStorage.getItem("appraisal_state");
+      if (raw) saved.current = JSON.parse(raw);
+    } catch { saved.current = null; }
+  }
+  const s = saved.current;
+
+  const [searchTab, setSearchTab] = useState(s?.searchTab ?? "vin");
+  const [vinInput, setVinInput] = useState(s?.vinInput ?? "");
+  const [mmyYear, setMmyYear] = useState(s?.mmyYear ?? "");
+  const [mmyMake, setMmyMake] = useState(s?.mmyMake ?? "");
+  const [mmyModel, setMmyModel] = useState(s?.mmyModel ?? "");
+  const [mmyTrim, setMmyTrim] = useState(s?.mmyTrim ?? "");
+  const [mileageInput, setMileageInput] = useState(s?.mileageInput ?? "");
+  const [conditionGrade, setConditionGrade] = useState(s?.conditionGrade ?? "3.0");
+  const [decoded, setDecoded] = useState<VinDecodeResult | null>(s?.decoded ?? null);
+  const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set(s?.checkedItems ?? []));
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(CATEGORIES));
-  const [compArea, setCompArea] = useState("newyork");
-  const [comparables, setComparables] = useState<ComparableResult[]>([]);
-  const [numOwners, setNumOwners] = useState("1");
-  const [numAccidents, setNumAccidents] = useState("0");
-  const [titleStatus, setTitleStatus] = useState("clean");
-  const [hasFrameDamage, setHasFrameDamage] = useState(false);
-  const [hasAirbagDeploy, setHasAirbagDeploy] = useState(false);
-  const [hasFloodDamage, setHasFloodDamage] = useState(false);
+  const [compArea, setCompArea] = useState(s?.compArea ?? "newyork");
+  const [comparables, setComparables] = useState<ComparableResult[]>(s?.comparables ?? []);
+  const [numOwners, setNumOwners] = useState(s?.numOwners ?? "1");
+  const [numAccidents, setNumAccidents] = useState(s?.numAccidents ?? "0");
+  const [titleStatus, setTitleStatus] = useState(s?.titleStatus ?? "clean");
+  const [hasFrameDamage, setHasFrameDamage] = useState(s?.hasFrameDamage ?? false);
+  const [hasAirbagDeploy, setHasAirbagDeploy] = useState(s?.hasAirbagDeploy ?? false);
+  const [hasFloodDamage, setHasFloodDamage] = useState(s?.hasFloodDamage ?? false);
   const [showScanner, setShowScanner] = useState(false);
-  const [leadAskingPrice, setLeadAskingPrice] = useState<number | null>(null);
-  const [leadListingUrl, setLeadListingUrl] = useState<string | null>(null);
-  const [leadTitle, setLeadTitle] = useState<string | null>(null);
-  const [prefillApplied, setPrefillApplied] = useState(false);
-  const [profitBuyPrice, setProfitBuyPrice] = useState("");
-  const [profitReconCost, setProfitReconCost] = useState("0");
-  const [profitAdditionalCost, setProfitAdditionalCost] = useState("0");
-  const [auctionSource, setAuctionSource] = useState("hibid");
-  const [bidTargetProfit, setBidTargetProfit] = useState("2000");
-  const [hammerPriceInput, setHammerPriceInput] = useState("");
-  const [spreadBidPrice, setSpreadBidPrice] = useState("");
-  const [spreadTransport, setSpreadTransport] = useState("150");
-  const [spreadDealerFee, setSpreadDealerFee] = useState("300");
-  const [isDealerRep, setIsDealerRep] = useState(false);
-  const [spreadAdjMmr, setSpreadAdjMmr] = useState("");
-  const [spreadMmrGrade, setSpreadMmrGrade] = useState("3.0");
-  const [spreadVisionNotes, setSpreadVisionNotes] = useState("");
-  const [reconBuffer, setReconBuffer] = useState("");
-  const [reliabilityData, setReliabilityData] = useState<{ categories: Array<{ category: string; issues: Array<{ title: string; description: string; estimatedCost: number; matchedKeyword: string | null }> }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(null);
+  const [leadAskingPrice, setLeadAskingPrice] = useState<number | null>(s?.leadAskingPrice ?? null);
+  const [leadListingUrl, setLeadListingUrl] = useState<string | null>(s?.leadListingUrl ?? null);
+  const [leadTitle, setLeadTitle] = useState<string | null>(s?.leadTitle ?? null);
+  const [prefillApplied, setPrefillApplied] = useState(s?.prefillApplied ?? false);
+  const [profitBuyPrice, setProfitBuyPrice] = useState(s?.profitBuyPrice ?? "");
+  const [profitReconCost, setProfitReconCost] = useState(s?.profitReconCost ?? "0");
+  const [profitAdditionalCost, setProfitAdditionalCost] = useState(s?.profitAdditionalCost ?? "0");
+  const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
+  const [bidTargetProfit, setBidTargetProfit] = useState(s?.bidTargetProfit ?? "2000");
+  const [hammerPriceInput, setHammerPriceInput] = useState(s?.hammerPriceInput ?? "");
+  const [spreadBidPrice, setSpreadBidPrice] = useState(s?.spreadBidPrice ?? "");
+  const [spreadTransport, setSpreadTransport] = useState(s?.spreadTransport ?? "150");
+  const [spreadDealerFee, setSpreadDealerFee] = useState(s?.spreadDealerFee ?? "300");
+  const [isDealerRep, setIsDealerRep] = useState(s?.isDealerRep ?? false);
+  const [spreadAdjMmr, setSpreadAdjMmr] = useState(s?.spreadAdjMmr ?? "");
+  const [spreadMmrGrade, setSpreadMmrGrade] = useState(s?.spreadMmrGrade ?? "3.0");
+  const [spreadVisionNotes, setSpreadVisionNotes] = useState(s?.spreadVisionNotes ?? "");
+  const [reconBuffer, setReconBuffer] = useState(s?.reconBuffer ?? "");
+  const [reliabilityData, setReliabilityData] = useState<{ categories: Array<{ category: string; issues: Array<{ title: string; description: string; estimatedCost: number; matchedKeyword: string | null }> }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(s?.reliabilityData ?? null);
   const [reliabilityLoading, setReliabilityLoading] = useState(false);
-  const [checkedIssues, setCheckedIssues] = useState<Record<string, boolean>>({});
+  const [checkedIssues, setCheckedIssues] = useState<Record<string, boolean>>(s?.checkedIssues ?? {});
   const [expandedRecalls, setExpandedRecalls] = useState<Record<number, boolean>>({});
-  const [retailCeiling, setRetailCeiling] = useState<number | null>(null);
-  const [msrpOverride, setMsrpOverride] = useState("");
-  const [msrpSource, setMsrpSource] = useState<string>("");
+  const [retailCeiling, setRetailCeiling] = useState<number | null>(s?.retailCeiling ?? null);
+  const [msrpOverride, setMsrpOverride] = useState(s?.msrpOverride ?? "");
+  const [msrpSource, setMsrpSource] = useState<string>(s?.msrpSource ?? "");
   const [msrpLoading, setMsrpLoading] = useState(false);
   const [showVinWarning, setShowVinWarning] = useState(false);
   const [, navigate] = useLocation();
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("appraisal_state", JSON.stringify({
+        searchTab, vinInput, mmyYear, mmyMake, mmyModel, mmyTrim, mileageInput, conditionGrade,
+        decoded, checkedItems: Array.from(checkedItems), compArea, comparables,
+        numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage,
+        leadAskingPrice, leadListingUrl, leadTitle, prefillApplied,
+        profitBuyPrice, profitReconCost, profitAdditionalCost,
+        auctionSource, bidTargetProfit, hammerPriceInput,
+        spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
+        spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
+        reliabilityData, checkedIssues, retailCeiling, msrpOverride, msrpSource,
+      }));
+    } catch {}
+  }, [searchTab, vinInput, mmyYear, mmyMake, mmyModel, mmyTrim, mileageInput, conditionGrade,
+    decoded, checkedItems, compArea, comparables,
+    numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage,
+    leadAskingPrice, leadListingUrl, leadTitle, prefillApplied,
+    profitBuyPrice, profitReconCost, profitAdditionalCost,
+    auctionSource, bidTargetProfit, hammerPriceInput,
+    spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
+    spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
+    reliabilityData, checkedIssues, retailCeiling, msrpOverride, msrpSource]);
+
+  const handleClearAppraisal = useCallback(() => {
+    sessionStorage.removeItem("appraisal_state");
+    setSearchTab("vin");
+    setVinInput("");
+    setMmyYear("");
+    setMmyMake("");
+    setMmyModel("");
+    setMmyTrim("");
+    setMileageInput("");
+    setConditionGrade("3.0");
+    setDecoded(null);
+    setCheckedItems(new Set());
+    setComparables([]);
+    setCompArea("newyork");
+    setNumOwners("1");
+    setNumAccidents("0");
+    setTitleStatus("clean");
+    setHasFrameDamage(false);
+    setHasAirbagDeploy(false);
+    setHasFloodDamage(false);
+    setLeadAskingPrice(null);
+    setLeadListingUrl(null);
+    setLeadTitle(null);
+    setPrefillApplied(false);
+    setProfitBuyPrice("");
+    setProfitReconCost("0");
+    setProfitAdditionalCost("0");
+    setAuctionSource("hibid");
+    setBidTargetProfit("2000");
+    setHammerPriceInput("");
+    setSpreadBidPrice("");
+    setSpreadTransport("150");
+    setSpreadDealerFee("300");
+    setIsDealerRep(false);
+    setSpreadAdjMmr("");
+    setSpreadMmrGrade("3.0");
+    setSpreadVisionNotes("");
+    setReconBuffer("");
+    setReliabilityData(null);
+    setCheckedIssues({});
+    setExpandedRecalls({});
+    setRetailCeiling(null);
+    setExpandedCategories(new Set(CATEGORIES));
+    setMsrpOverride("");
+    setMsrpSource("");
+    setShowScanner(false);
+    setShowVinWarning(false);
+    toast({ title: "Cleared", description: "Appraisal data has been reset." });
+  }, [toast]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1471,6 +1555,16 @@ export default function AppraisalTool() {
                 <span className="hidden sm:inline">Saved</span>
               </Button>
             </Link>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="button-clear-appraisal"
+              onClick={handleClearAppraisal}
+              className="text-red-500 hover:text-red-600 hover:bg-red-500/10"
+            >
+              <Trash2 className="w-4 h-4 mr-1.5" />
+              <span className="hidden sm:inline">Clear</span>
+            </Button>
           </div>
         </div>
 
