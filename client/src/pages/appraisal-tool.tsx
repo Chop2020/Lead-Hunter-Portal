@@ -1439,14 +1439,14 @@ export default function AppraisalTool() {
     const histPP = historyDeductions.privateDeduction;
     const histRt = historyDeductions.retailDeduction;
 
-    const totalWs = repairTotal + histWs;
-    const totalPP = repairTotal + histPP;
-    const totalRt = repairTotal + histRt;
+    const totalWs = repairTotal + histWs + reliabilityReconTotal;
+    const totalPP = repairTotal + histPP + reliabilityReconTotal;
+    const totalRt = repairTotal + histRt + reliabilityReconTotal;
     const low = wsVal ? Math.max(0, wsVal - totalWs) : null;
     const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
     const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
     return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
-  }, [decoded, totalRepairDeductions, historyDeductions]);
+  }, [decoded, totalRepairDeductions, historyDeductions, reliabilityReconTotal]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -3126,10 +3126,16 @@ export default function AppraisalTool() {
                       <span className="font-mono text-red-500">-${historyDeductions.wholesaleDeduction.toLocaleString()}</span>
                     </div>
                   )}
+                  {reliabilityReconTotal > 0 && (
+                    <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                      <span>+ Critical Checkpoints recon</span>
+                      <span className="font-mono text-red-400" data-testid="text-deduction-checkpoint-recon">-${reliabilityReconTotal.toLocaleString()}</span>
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Final Adjusted Values (repairs {historyDeductions.totalPct > 0 ? "+ history" : ""})
+                      Final Adjusted Values (repairs{historyDeductions.totalPct > 0 ? " + history" : ""}{reliabilityReconTotal > 0 ? " + checkpoints" : ""})
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1.5">
