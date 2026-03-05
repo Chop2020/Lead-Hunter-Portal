@@ -31,6 +31,8 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
     -   **Finance Engine**: Calculates Florida-specific acquisition costs based on private party or dealer representation modes.
     -   **Dealer Profiles**: Manages multiple dealer profiles for auto-filling paperwork.
     -   **Paperwork Generation**: Generates FL Bill of Sale and Resale Affidavit PDFs.
+-   **HiBid Auction Integration**: Scrapes HiBid auction listings via `lexis-solutions/hibid-com-scraper` Apify actor for both Lead Hunter and Classic Hunter. Active listings become leads; completed/sold listings are stored as `auction_comps` for valuation comparables in the Appraisal Tool. 15% buyer's premium applied. Schema: `auction_comps` table with soldPrice, auctionDate, auctionHouse, buyerPremium fields.
+-   **Reliability Scout (Critical Checkpoints)**: Auto-triggered on VIN decode in the Appraisal Tool. Backend (`POST /api/reliability-scout`) uses SerpAPI scraper (`scrapers/reliability_scout.py`) as primary source with NHTSA Complaints API as fallback. Displays known issues as checkboxes — checking an issue adds its estimated repair cost to the Recon Buffer. Also shows NHTSA safety recalls. Returns `status` field ("ok", "partial", "unavailable") for proper UX messaging.
 -   **Market Intelligence**: Utilizes Apify to scrape Cars.com for market data, including average listing prices (Retail Ceiling), Days on Market, and Liquidity Scores.
 -   **Mobile-Friendly Design**: Responsive design using Tailwind CSS, including a VIN barcode/QR scanner.
 

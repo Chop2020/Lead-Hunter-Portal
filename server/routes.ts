@@ -4270,6 +4270,122 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/reliability-scout", async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        year: z.number().int().min(1900).max(2030),
+        make: z.string().min(1),
+        model: z.string().min(1),
+        vin: z.string().optional(),
+      });
+      const body = schema.parse(req.body);
+
+      let issues: Array<{ issue: string; estimatedCost: number; matchedKeyword: string | null }> = [];
+      let issueSource = "none";
+      let status: "ok" | "partial" | "unavailable" = "ok";
+
+      try {
+        const serpKey = process.env.SERPAPI_KEY;
+        if (serpKey) {
+          const { execFile } = await import("child_process");
+          const { resolve: resolvePath } = await import("path");
+          const scraperPath = resolvePath(process.cwd(), "scrapers", "reliability_scout.py");
+          const output = await new Promise<string>((resolve, reject) => {
+            execFile("python3", [scraperPath, String(body.year), body.make, body.model], { timeout: 25000 }, (err, stdout) => {
+              if (err) return reject(err);
+              resolve(stdout || "");
+            });
+          });
+          const parsed = JSON.parse(output.trim());
+          if (parsed.issues && Array.isArray(parsed.issues)) {
+            issues = parsed.issues;
+            issueSource = parsed.source || "Google Search";
+          }
+        } else {
+          status = "partial";
+          issueSource = "NHTSA Complaints";
+        }
+      } catch (scoutErr: any) {
+        log(`Reliability scout scraper failed: ${scoutErr.message || scoutErr}`, "reliability");
+        status = "partial";
+        issueSource = "NHTSA Complaints";
+      }
+
+      if (issues.length === 0) {
+        try {
+          const complaintsRes = await fetch(
+            `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(body.make)}&model=${encodeURIComponent(body.model)}&modelYear=${body.year}`
+          );
+          if (complaintsRes.ok) {
+            const cData = await complaintsRes.json() as any;
+            if (cData.results && Array.isArray(cData.results) && cData.results.length > 0) {
+              const componentCounts: Record<string, { count: number; sample: string }> = {};
+              for (const c of cData.results) {
+                const comp = (c.components || "UNKNOWN").split(":")[0].trim();
+                if (!componentCounts[comp]) {
+                  componentCounts[comp] = { count: 0, sample: c.summary || "" };
+                }
+                componentCounts[comp].count++;
+              }
+              const sorted = Object.entries(componentCounts)
+                .sort((a, b) => b[1].count - a[1].count)
+                .slice(0, 5);
+
+              const costMap: Record<string, number> = {
+                "ENGINE": 2500, "POWER TRAIN": 3000, "ELECTRICAL SYSTEM": 800,
+                "AIR BAGS": 800, "SERVICE BRAKES": 600, "STEERING": 900,
+                "FUEL SYSTEM": 650, "SUSPENSION": 800, "SEATS": 400,
+                "EXTERIOR LIGHTING": 300, "VISIBILITY": 250, "WHEELS": 400,
+                "TIRES": 350, "STRUCTURE": 1200, "LATCHES": 300,
+              };
+
+              for (const [comp, data] of sorted) {
+                const cost = costMap[comp] || 500;
+                const desc = data.sample.length > 100 ? data.sample.slice(0, 100) + "..." : data.sample;
+                issues.push({
+                  issue: `${comp} — ${data.count} complaints reported. ${desc}`,
+                  estimatedCost: cost,
+                  matchedKeyword: comp.toLowerCase(),
+                });
+              }
+              issueSource = "NHTSA Complaints";
+              if (status === "partial") status = "partial";
+            }
+          }
+        } catch (nhtsaErr: any) {
+          log(`NHTSA complaints fallback failed: ${nhtsaErr.message || nhtsaErr}`, "reliability");
+          if (issues.length === 0) status = "unavailable";
+        }
+      }
+
+      let recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }> = [];
+      try {
+        const recallRes = await fetch(
+          `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(body.make)}&model=${encodeURIComponent(body.model)}&modelYear=${body.year}`
+        );
+        if (recallRes.ok) {
+          const recallData = await recallRes.json() as any;
+          if (recallData.results && Array.isArray(recallData.results)) {
+            recalls = recallData.results.slice(0, 10).map((r: any) => ({
+              campaignNumber: r.NHTSACampaignNumber || "",
+              component: r.Component || "",
+              summary: r.Summary || "",
+              consequence: r.Consequence || "",
+              remedy: r.Remedy || "",
+            }));
+          }
+        }
+      } catch (recallErr: any) {
+        log(`NHTSA recall check failed: ${recallErr.message || recallErr}`, "reliability");
+      }
+
+      res.json({ issues, issueSource, recalls, recallCount: recalls.length, status });
+    } catch (err: any) {
+      log(`Reliability scout error: ${err.message}`, "reliability");
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   app.post("/api/market-intel", async (req: Request, res: Response) => {
     try {
       const marketSchema = z.object({

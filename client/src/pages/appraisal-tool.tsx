@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Area, AreaChart } from "recharts";
 
@@ -610,6 +610,9 @@ export default function AppraisalTool() {
   const [spreadMmrGrade, setSpreadMmrGrade] = useState("3.0");
   const [spreadVisionNotes, setSpreadVisionNotes] = useState("");
   const [reconBuffer, setReconBuffer] = useState("");
+  const [reliabilityData, setReliabilityData] = useState<{ issues: Array<{ issue: string; estimatedCost: number; matchedKeyword: string | null }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(null);
+  const [reliabilityLoading, setReliabilityLoading] = useState(false);
+  const [checkedIssues, setCheckedIssues] = useState<Record<number, boolean>>({});
   const [retailCeiling, setRetailCeiling] = useState<number | null>(null);
   const [msrpOverride, setMsrpOverride] = useState("");
   const [msrpSource, setMsrpSource] = useState<string>("");
@@ -816,10 +819,18 @@ export default function AppraisalTool() {
     },
   });
 
+  const reliabilityReconTotal = useMemo(() => {
+    if (!reliabilityData?.issues) return 0;
+    return reliabilityData.issues.reduce((sum, issue, idx) => {
+      return sum + (checkedIssues[idx] ? issue.estimatedCost : 0);
+    }, 0);
+  }, [reliabilityData, checkedIssues]);
+
   const spreadCalcs = useMemo(() => {
     const bid = parseFloat(spreadBidPrice.replace(/,/g, "")) || 0;
     const transport = parseFloat(spreadTransport.replace(/,/g, "")) || 0;
-    const recon = parseFloat(reconBuffer.replace(/,/g, "")) || 0;
+    const baseRecon = parseFloat(reconBuffer.replace(/,/g, "")) || 0;
+    const recon = baseRecon + reliabilityReconTotal;
     const adjMmr = parseFloat(spreadAdjMmr.replace(/,/g, "")) || 0;
     const crFactor = parseFloat(spreadMmrGrade) || 3.0;
 
@@ -844,7 +855,7 @@ export default function AppraisalTool() {
     const maxBid = adjMmr > 0 ? adjMmr - 1500 - recon : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
 
     return { bid, transport, dealerFee, taxTitleFees, landedCost, bestExit, netProfit, adjMmr, marketBuffer, maxBid, recon, crFactor };
-  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade]);
+  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal]);
 
   const parsedMsrp = useMemo(() => {
     if (msrpOverride) return parseFloat(msrpOverride.replace(/[^0-9.]/g, "")) || 0;
@@ -889,6 +900,30 @@ export default function AppraisalTool() {
       return () => controller.abort();
     }
   }, [decoded?.year, decoded?.make, decoded?.model, decoded?.msrp]);
+
+  useEffect(() => {
+    if (!decoded?.year || !decoded?.make || !decoded?.model) return;
+    const controller = new AbortController();
+    setReliabilityLoading(true);
+    setReliabilityData(null);
+    setCheckedIssues({});
+    fetch("/api/reliability-scout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        year: parseInt(decoded.year),
+        make: decoded.make,
+        model: decoded.model,
+        vin: decoded.vin || undefined,
+      }),
+      signal: controller.signal,
+    })
+      .then((r) => r.json())
+      .then((data) => setReliabilityData(data))
+      .catch(() => {})
+      .finally(() => setReliabilityLoading(false));
+    return () => controller.abort();
+  }, [decoded?.year, decoded?.make, decoded?.model, decoded?.vin]);
 
   const depreciationData = useMemo(() => {
     if (!parsedMsrp || parsedMsrp <= 0 || !decoded?.year) return null;
@@ -2341,10 +2376,100 @@ export default function AppraisalTool() {
                         />
                       </div>
                       {spreadCalcs.recon > 0 && (
-                        <p className="text-[10px] text-muted-foreground">Subtracted from final profit calculation</p>
+                        <p className="text-[10px] text-muted-foreground">
+                          Subtracted from final profit calculation
+                          {reliabilityReconTotal > 0 && <span className="text-red-400"> (incl. ${reliabilityReconTotal.toLocaleString()} from checkpoints)</span>}
+                        </p>
                       )}
                     </div>
                   </div>
+
+                  {(reliabilityData || reliabilityLoading) && (
+                    <div className="space-y-3 rounded-lg border border-red-500/20 bg-red-500/5 p-4" data-testid="section-critical-checkpoints">
+                      <div className="flex items-center gap-2 pb-1 border-b border-red-500/15">
+                        <Flag className="w-3.5 h-3.5 text-red-400" />
+                        <span className="text-xs font-semibold uppercase tracking-wider text-red-400">Critical Checkpoints</span>
+                        {reliabilityLoading && <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin ml-auto" />}
+                        {reliabilityData?.issueSource && !reliabilityLoading && (
+                          <span className="ml-auto text-[10px] text-muted-foreground">{reliabilityData.issueSource}</span>
+                        )}
+                      </div>
+
+                      {reliabilityLoading && (
+                        <div className="flex items-center gap-2 py-2">
+                          <Loader2 className="w-4 h-4 text-red-400 animate-spin" />
+                          <span className="text-xs text-muted-foreground">Scanning for known issues and recalls...</span>
+                        </div>
+                      )}
+
+                      {reliabilityData && reliabilityData.issues.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Known Issues — check to add recon cost</span>
+                          {reliabilityData.issues.map((issue, idx) => (
+                            <div key={idx} className={`flex items-start gap-2.5 rounded-md border px-3 py-2 transition-colors ${checkedIssues[idx] ? "border-red-500/40 bg-red-500/10" : "border-muted/30 bg-muted/5"}`} data-testid={`checkpoint-issue-${idx}`}>
+                              <Checkbox
+                                data-testid={`checkbox-issue-${idx}`}
+                                checked={!!checkedIssues[idx]}
+                                onCheckedChange={(checked) => {
+                                  setCheckedIssues(prev => ({ ...prev, [idx]: !!checked }));
+                                }}
+                                className="mt-0.5 border-red-400/50 data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start gap-1.5">
+                                  <TriangleAlert className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                                  <span className="text-xs leading-relaxed">{issue.issue}</span>
+                                </div>
+                              </div>
+                              <span className={`text-xs font-bold shrink-0 tabular-nums ${checkedIssues[idx] ? "text-red-400" : "text-muted-foreground"}`}>
+                                +${issue.estimatedCost.toLocaleString()}
+                              </span>
+                            </div>
+                          ))}
+                          {reliabilityReconTotal > 0 && (
+                            <div className="flex items-center justify-between px-3 py-1.5 rounded bg-red-500/10 border border-red-500/20">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-red-400">Checkpoint Recon Added</span>
+                              <span className="text-sm font-bold text-red-400 tabular-nums" data-testid="text-checkpoint-recon-total">+${reliabilityReconTotal.toLocaleString()}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {reliabilityData && reliabilityData.issues.length === 0 && !reliabilityLoading && (
+                        <p className="text-xs text-muted-foreground py-1">
+                          {reliabilityData.status === "unavailable"
+                            ? "Reliability data is temporarily unavailable. Inspect vehicle manually."
+                            : "No common reliability issues found for this vehicle."}
+                        </p>
+                      )}
+
+                      {reliabilityData && reliabilityData.recalls.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-red-500/15">
+                          <div className="flex items-center gap-1.5">
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                            <span className="text-[10px] font-medium text-amber-400 uppercase tracking-wider">NHTSA Recalls ({reliabilityData.recalls.length})</span>
+                          </div>
+                          {reliabilityData.recalls.map((recall, idx) => (
+                            <div key={idx} className="rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 space-y-0.5" data-testid={`recall-${idx}`}>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-mono text-amber-400">{recall.campaignNumber}</span>
+                                <span className="text-xs font-medium">{recall.component}</span>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground leading-relaxed">{recall.summary.slice(0, 200)}{recall.summary.length > 200 ? "..." : ""}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {reliabilityData && reliabilityData.recalls.length === 0 && !reliabilityLoading && decoded?.vin && (
+                        <div className="flex items-center gap-1.5 pt-1 border-t border-red-500/15">
+                          <ShieldCheck className="w-3.5 h-3.5 text-green-400" />
+                          <span className="text-xs text-green-400">No open NHTSA recalls found</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="space-y-1">
                     <label className="text-xs text-muted-foreground">Notes (Condition, Damage, Photos)</label>
                     <Textarea
