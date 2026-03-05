@@ -4280,7 +4280,7 @@ print(json.dumps(r, default=str))
       });
       const body = schema.parse(req.body);
 
-      let issues: Array<{ issue: string; estimatedCost: number; matchedKeyword: string | null }> = [];
+      let issues: Array<{ title?: string; description?: string; issue: string; estimatedCost: number; matchedKeyword: string | null; source?: string; sourceUrl?: string }> = [];
       let issueSource = "none";
       let status: "ok" | "partial" | "unavailable" = "ok";
 
@@ -4339,13 +4339,26 @@ print(json.dumps(r, default=str))
                 "TIRES": 350, "STRUCTURE": 1200, "LATCHES": 300,
               };
 
+              const titleMap: Record<string, string> = {
+                "ENGINE": "Engine Problems", "POWER TRAIN": "Powertrain Issues",
+                "ELECTRICAL SYSTEM": "Electrical System Faults", "AIR BAGS": "Airbag Warning / Malfunction",
+                "SERVICE BRAKES": "Brake System Issues", "STEERING": "Steering Problems",
+                "FUEL SYSTEM": "Fuel System Issues", "SUSPENSION": "Suspension Component Wear",
+                "SEATS": "Seat Mechanism Issues", "EXTERIOR LIGHTING": "Exterior Lighting Problems",
+                "VISIBILITY": "Visibility / Wiper Issues", "WHEELS": "Wheel Problems",
+                "TIRES": "Tire Defects", "STRUCTURE": "Structural / Frame Issues", "LATCHES": "Latch / Lock Failures",
+              };
+
               for (const [comp, data] of sorted) {
                 const cost = costMap[comp] || 500;
-                const desc = data.sample.length > 100 ? data.sample.slice(0, 100) + "..." : data.sample;
+                const desc = data.sample.length > 250 ? data.sample.slice(0, 250) + "..." : data.sample;
                 issues.push({
-                  issue: `${comp} — ${data.count} complaints reported. ${desc}`,
+                  title: titleMap[comp] || comp.charAt(0) + comp.slice(1).toLowerCase() + " Issues",
+                  description: `${data.count} NHTSA complaint${data.count > 1 ? "s" : ""} reported. ${desc}`,
+                  issue: `${comp} — ${data.count} complaints reported.`,
                   estimatedCost: cost,
                   matchedKeyword: comp.toLowerCase(),
+                  source: "NHTSA",
                 });
               }
               issueSource = "NHTSA Complaints";

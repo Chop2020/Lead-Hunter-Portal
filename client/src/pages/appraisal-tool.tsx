@@ -610,9 +610,11 @@ export default function AppraisalTool() {
   const [spreadMmrGrade, setSpreadMmrGrade] = useState("3.0");
   const [spreadVisionNotes, setSpreadVisionNotes] = useState("");
   const [reconBuffer, setReconBuffer] = useState("");
-  const [reliabilityData, setReliabilityData] = useState<{ issues: Array<{ issue: string; estimatedCost: number; matchedKeyword: string | null }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(null);
+  const [reliabilityData, setReliabilityData] = useState<{ issues: Array<{ title?: string; description?: string; issue: string; estimatedCost: number; matchedKeyword: string | null; source?: string; sourceUrl?: string }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(null);
   const [reliabilityLoading, setReliabilityLoading] = useState(false);
   const [checkedIssues, setCheckedIssues] = useState<Record<number, boolean>>({});
+  const [expandedIssues, setExpandedIssues] = useState<Record<number, boolean>>({});
+  const [expandedRecalls, setExpandedRecalls] = useState<Record<number, boolean>>({});
   const [retailCeiling, setRetailCeiling] = useState<number | null>(null);
   const [msrpOverride, setMsrpOverride] = useState("");
   const [msrpSource, setMsrpSource] = useState<string>("");
@@ -2385,86 +2387,145 @@ export default function AppraisalTool() {
                   </div>
 
                   {(reliabilityData || reliabilityLoading) && (
-                    <div className="space-y-3 rounded-lg border border-red-500/20 bg-red-500/5 p-4" data-testid="section-critical-checkpoints">
-                      <div className="flex items-center gap-2 pb-1 border-b border-red-500/15">
-                        <Flag className="w-3.5 h-3.5 text-red-400" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-red-400">Critical Checkpoints</span>
-                        {reliabilityLoading && <Loader2 className="w-3.5 h-3.5 text-red-400 animate-spin ml-auto" />}
+                    <div className="space-y-0 rounded-xl border border-border/60 bg-card overflow-hidden" data-testid="section-critical-checkpoints">
+                      <div className="flex items-center gap-2.5 px-4 py-3 bg-muted/30 border-b border-border/40">
+                        <div className="w-5 h-5 rounded-full bg-red-500/15 flex items-center justify-center shrink-0">
+                          <Flag className="w-3 h-3 text-red-400" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <span className="text-sm font-semibold">Common problems</span>
+                          {decoded?.year && decoded?.make && decoded?.model && (
+                            <span className="text-xs text-muted-foreground ml-1.5">{decoded.year} {decoded.make} {decoded.model}</span>
+                          )}
+                        </div>
+                        {reliabilityLoading && <Loader2 className="w-4 h-4 text-muted-foreground animate-spin" />}
                         {reliabilityData?.issueSource && !reliabilityLoading && (
-                          <span className="ml-auto text-[10px] text-muted-foreground">{reliabilityData.issueSource}</span>
+                          <span className="text-[10px] text-muted-foreground bg-muted/50 px-2 py-0.5 rounded-full">{reliabilityData.issueSource}</span>
                         )}
                       </div>
 
                       {reliabilityLoading && (
-                        <div className="flex items-center gap-2 py-2">
-                          <Loader2 className="w-4 h-4 text-red-400 animate-spin" />
-                          <span className="text-xs text-muted-foreground">Scanning for known issues and recalls...</span>
+                        <div className="flex items-center gap-3 px-4 py-6 justify-center">
+                          <Loader2 className="w-4 h-4 text-muted-foreground animate-spin" />
+                          <span className="text-sm text-muted-foreground">Searching for known issues...</span>
                         </div>
                       )}
 
                       {reliabilityData && reliabilityData.issues.length > 0 && (
-                        <div className="space-y-1.5">
-                          <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Known Issues — check to add recon cost</span>
-                          {reliabilityData.issues.map((issue, idx) => (
-                            <div key={idx} className={`flex items-start gap-2.5 rounded-md border px-3 py-2 transition-colors ${checkedIssues[idx] ? "border-red-500/40 bg-red-500/10" : "border-muted/30 bg-muted/5"}`} data-testid={`checkpoint-issue-${idx}`}>
-                              <Checkbox
-                                data-testid={`checkbox-issue-${idx}`}
-                                checked={!!checkedIssues[idx]}
-                                onCheckedChange={(checked) => {
-                                  setCheckedIssues(prev => ({ ...prev, [idx]: !!checked }));
-                                }}
-                                className="mt-0.5 border-red-400/50 data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-start gap-1.5">
-                                  <TriangleAlert className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
-                                  <span className="text-xs leading-relaxed">{issue.issue}</span>
-                                </div>
+                        <div className="divide-y divide-border/40">
+                          {reliabilityData.issues.map((issue, idx) => {
+                            const isExpanded = !!expandedIssues[idx];
+                            const isChecked = !!checkedIssues[idx];
+                            const displayTitle = issue.title || issue.issue.split(/[.·—]/).filter(s => s.trim().length > 3)[0]?.trim() || "Reported Issue";
+                            const displayDesc = issue.description || issue.issue;
+
+                            return (
+                              <div key={idx} className={`transition-colors ${isChecked ? "bg-red-500/5" : ""}`} data-testid={`checkpoint-issue-${idx}`}>
+                                <button
+                                  type="button"
+                                  className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-muted/20 transition-colors"
+                                  onClick={() => setExpandedIssues(prev => ({ ...prev, [idx]: !prev[idx] }))}
+                                  data-testid={`button-expand-issue-${idx}`}
+                                >
+                                  <Checkbox
+                                    data-testid={`checkbox-issue-${idx}`}
+                                    checked={isChecked}
+                                    onCheckedChange={(checked) => {
+                                      setCheckedIssues(prev => ({ ...prev, [idx]: !!checked }));
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="shrink-0 border-muted-foreground/30 data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500"
+                                  />
+                                  <span className={`flex-1 text-sm ${isChecked ? "text-red-300" : ""}`}>{displayTitle}</span>
+                                  <span className={`text-xs font-semibold tabular-nums shrink-0 px-2 py-0.5 rounded-full ${isChecked ? "bg-red-500/20 text-red-400" : "bg-muted/50 text-muted-foreground"}`}>
+                                    ${issue.estimatedCost.toLocaleString()}
+                                  </span>
+                                  <ChevronDown className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
+                                </button>
+                                {isExpanded && (
+                                  <div className="px-4 pb-3 pl-[52px]">
+                                    <p className="text-xs text-muted-foreground leading-relaxed">{displayDesc}</p>
+                                    {issue.source && (
+                                      <div className="flex items-center gap-1.5 mt-2">
+                                        {issue.sourceUrl ? (
+                                          <a href={issue.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-blue-400 hover:underline flex items-center gap-1">
+                                            <ExternalLink className="w-2.5 h-2.5" />{issue.source}
+                                          </a>
+                                        ) : (
+                                          <span className="text-[10px] text-muted-foreground">{issue.source}</span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                              <span className={`text-xs font-bold shrink-0 tabular-nums ${checkedIssues[idx] ? "text-red-400" : "text-muted-foreground"}`}>
-                                +${issue.estimatedCost.toLocaleString()}
-                              </span>
-                            </div>
-                          ))}
-                          {reliabilityReconTotal > 0 && (
-                            <div className="flex items-center justify-between px-3 py-1.5 rounded bg-red-500/10 border border-red-500/20">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-red-400">Checkpoint Recon Added</span>
-                              <span className="text-sm font-bold text-red-400 tabular-nums" data-testid="text-checkpoint-recon-total">+${reliabilityReconTotal.toLocaleString()}</span>
-                            </div>
-                          )}
+                            );
+                          })}
                         </div>
                       )}
 
                       {reliabilityData && reliabilityData.issues.length === 0 && !reliabilityLoading && (
-                        <p className="text-xs text-muted-foreground py-1">
-                          {reliabilityData.status === "unavailable"
-                            ? "Reliability data is temporarily unavailable. Inspect vehicle manually."
-                            : "No common reliability issues found for this vehicle."}
-                        </p>
+                        <div className="px-4 py-4">
+                          <p className="text-sm text-muted-foreground">
+                            {reliabilityData.status === "unavailable"
+                              ? "Reliability data is temporarily unavailable. Inspect vehicle manually."
+                              : "No common problems found for this vehicle."}
+                          </p>
+                        </div>
+                      )}
+
+                      {reliabilityReconTotal > 0 && (
+                        <div className="flex items-center justify-between px-4 py-2.5 bg-red-500/8 border-t border-red-500/15">
+                          <span className="text-xs font-medium text-red-400">Added to Recon Buffer</span>
+                          <span className="text-sm font-bold text-red-400 tabular-nums" data-testid="text-checkpoint-recon-total">+${reliabilityReconTotal.toLocaleString()}</span>
+                        </div>
                       )}
 
                       {reliabilityData && reliabilityData.recalls.length > 0 && (
-                        <div className="space-y-1.5 pt-1 border-t border-red-500/15">
-                          <div className="flex items-center gap-1.5">
+                        <div className="border-t border-border/40">
+                          <div className="flex items-center gap-2.5 px-4 py-2.5 bg-amber-500/5 border-b border-border/40">
                             <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-                            <span className="text-[10px] font-medium text-amber-400 uppercase tracking-wider">NHTSA Recalls ({reliabilityData.recalls.length})</span>
+                            <span className="text-xs font-semibold text-amber-400">Safety Recalls</span>
+                            <span className="text-[10px] bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-full font-semibold">{reliabilityData.recalls.length}</span>
                           </div>
-                          {reliabilityData.recalls.map((recall, idx) => (
-                            <div key={idx} className="rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 space-y-0.5" data-testid={`recall-${idx}`}>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[10px] font-mono text-amber-400">{recall.campaignNumber}</span>
-                                <span className="text-xs font-medium">{recall.component}</span>
-                              </div>
-                              <p className="text-[11px] text-muted-foreground leading-relaxed">{recall.summary.slice(0, 200)}{recall.summary.length > 200 ? "..." : ""}</p>
-                            </div>
-                          ))}
+                          <div className="divide-y divide-border/40">
+                            {reliabilityData.recalls.map((recall, idx) => {
+                              const isExpanded = !!expandedRecalls[idx];
+                              return (
+                                <div key={idx} data-testid={`recall-${idx}`}>
+                                  <button
+                                    type="button"
+                                    className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/20 transition-colors"
+                                    onClick={() => setExpandedRecalls(prev => ({ ...prev, [idx]: !prev[idx] }))}
+                                    data-testid={`button-expand-recall-${idx}`}
+                                  >
+                                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    <span className="flex-1 text-sm">{recall.component}</span>
+                                    <span className="text-[10px] font-mono text-muted-foreground shrink-0">{recall.campaignNumber}</span>
+                                    <ChevronDown className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
+                                  </button>
+                                  {isExpanded && (
+                                    <div className="px-4 pb-3 pl-[52px] space-y-1.5">
+                                      <p className="text-xs text-muted-foreground leading-relaxed">{recall.summary}</p>
+                                      {recall.consequence && (
+                                        <p className="text-xs text-red-400/80 leading-relaxed"><span className="font-medium text-red-400">Risk:</span> {recall.consequence}</p>
+                                      )}
+                                      {recall.remedy && (
+                                        <p className="text-xs text-green-400/80 leading-relaxed"><span className="font-medium text-green-400">Fix:</span> {recall.remedy}</p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
 
                       {reliabilityData && reliabilityData.recalls.length === 0 && !reliabilityLoading && decoded?.vin && (
-                        <div className="flex items-center gap-1.5 pt-1 border-t border-red-500/15">
+                        <div className="flex items-center gap-2 px-4 py-2.5 border-t border-border/40">
                           <ShieldCheck className="w-3.5 h-3.5 text-green-400" />
-                          <span className="text-xs text-green-400">No open NHTSA recalls found</span>
+                          <span className="text-xs text-green-400">No open safety recalls</span>
                         </div>
                       )}
                     </div>

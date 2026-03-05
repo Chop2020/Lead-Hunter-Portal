@@ -68,6 +68,63 @@ KNOWN_ISSUES_COSTS = {
     "airbag": 800,
 }
 
+TITLE_MAP = {
+    "transmission": "Transmission Problems",
+    "cvt": "CVT Transmission Failure",
+    "head gasket": "Head Gasket Failure",
+    "timing chain": "Timing Chain Issues",
+    "timing belt": "Timing Belt Wear",
+    "turbo": "Turbocharger Failure",
+    "turbocharger": "Turbocharger Failure",
+    "oil consumption": "Excessive Oil Consumption",
+    "oil leak": "Oil Leak",
+    "engine mount": "Engine Mount Deterioration",
+    "water pump": "Water Pump Failure",
+    "alternator": "Alternator Failure",
+    "starter": "Starter Motor Issues",
+    "catalytic converter": "Catalytic Converter Failure",
+    "exhaust manifold": "Exhaust Manifold Leak / Crack",
+    "fuel pump": "Fuel Pump Failure",
+    "fuel injector": "Fuel Injector Issues",
+    "ignition coil": "Ignition Coil Failure",
+    "spark plug": "Spark Plug Wear",
+    "brake rotor": "Brake Rotor Warping",
+    "warped rotor": "Warped Brake Rotors",
+    "brake caliper": "Brake Caliper Sticking",
+    "ball joint": "Ball Joint Wear",
+    "control arm": "Control Arm Bushing Failure",
+    "strut": "Strut / Strut Mount Failure",
+    "shock": "Shock Absorber Wear",
+    "wheel bearing": "Wheel Bearing Noise / Failure",
+    "tie rod": "Tie Rod End Wear",
+    "power steering": "Power Steering Issues",
+    "steering rack": "Steering Rack Leak / Failure",
+    "ac compressor": "A/C Compressor Failure",
+    "air conditioning": "Air Conditioning Issues",
+    "heater core": "Heater Core Leak",
+    "radiator": "Radiator Leak / Failure",
+    "thermostat": "Thermostat Failure",
+    "window regulator": "Window Regulator Failure",
+    "door lock actuator": "Door Lock Actuator Failure",
+    "infotainment": "Infotainment System Issues",
+    "bluetooth": "Bluetooth Connectivity Problems",
+    "navigation": "Navigation System Malfunction",
+    "battery": "Battery Drain / Failure",
+    "hybrid battery": "Hybrid Battery Degradation",
+    "ev battery": "EV Battery Degradation",
+    "suspension": "Suspension Component Wear",
+    "rust": "Rust / Corrosion",
+    "paint": "Paint Peeling / Fading",
+    "clear coat": "Clear Coat Peeling",
+    "valve cover": "Valve Cover Gasket Leak",
+    "pcv valve": "PCV Valve Failure",
+    "egr valve": "EGR Valve Issues",
+    "mass air flow": "Mass Air Flow Sensor Failure",
+    "oxygen sensor": "Oxygen Sensor Failure",
+    "abs": "ABS System Malfunction",
+    "airbag": "Airbag Warning Light / Recall",
+}
+
 
 def estimate_repair_cost(issue_text):
     text_lower = issue_text.lower()
@@ -77,11 +134,22 @@ def estimate_repair_cost(issue_text):
     return 500, None
 
 
+def make_title(keyword, fallback_text):
+    if keyword and keyword in TITLE_MAP:
+        return TITLE_MAP[keyword]
+    cleaned = re.sub(r'\b(?:the|a|an|is|are|was|were|has|have|had|been|be|of|in|on|at|to|for|with|by|from|this|that|these|those)\b', '', fallback_text, flags=re.IGNORECASE)
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    words = cleaned.split()[:5]
+    if words:
+        return ' '.join(words).capitalize()
+    return "Reported Issue"
+
+
 def fetch_reliability_issues(year, make, model):
     if not SERPAPI_KEY:
         return {"issues": [], "source": "error", "error": "SERPAPI_KEY not configured"}
 
-    query = f"{year} {make} {model} common reliability issues and recalls"
+    query = f"{year} {make} {model} common problems"
 
     try:
         params = {
@@ -95,24 +163,44 @@ def fetch_reliability_issues(year, make, model):
         results = search.get_dict()
 
         issues = []
-        seen = set()
+        seen_keywords = set()
+        seen_titles = set()
 
         for result in results.get("organic_results", [])[:8]:
             snippet = result.get("snippet", "")
             title = result.get("title", "")
+            source_url = result.get("link", "")
+            source_name = result.get("displayed_link", "").split(" › ")[0] if result.get("displayed_link") else ""
             combined = f"{title}. {snippet}"
 
             extracted = _extract_issues(combined, year, make, model)
-            for issue in extracted:
-                normalized = issue.lower().strip()
-                short_key = re.sub(r'[^a-z]', '', normalized)[:30]
-                if short_key not in seen and len(issues) < 5:
-                    seen.add(short_key)
-                    cost, matched_keyword = estimate_repair_cost(issue)
+            for issue_text in extracted:
+                cost, matched_keyword = estimate_repair_cost(issue_text)
+
+                if matched_keyword and matched_keyword in seen_keywords:
+                    continue
+
+                issue_title = make_title(matched_keyword, issue_text)
+                title_key = issue_title.lower()
+                if title_key in seen_titles:
+                    continue
+
+                if matched_keyword:
+                    seen_keywords.add(matched_keyword)
+                seen_titles.add(title_key)
+
+                description = issue_text.strip()
+                if len(description) < 15:
+                    description = snippet.strip()
+
+                if len(issues) < 8:
                     issues.append({
-                        "issue": issue,
+                        "title": issue_title,
+                        "description": description[:300],
                         "estimatedCost": cost,
                         "matchedKeyword": matched_keyword,
+                        "source": source_name,
+                        "sourceUrl": source_url,
                     })
 
         return {"issues": issues, "source": "Google Search"}
@@ -137,7 +225,7 @@ def _extract_issues(text, year, make, model):
             parts = re.split(r',\s*(?:and\s+)?|;\s*', match.strip())
             for part in parts:
                 cleaned = part.strip().rstrip('.')
-                if 5 < len(cleaned) < 120:
+                if 5 < len(cleaned) < 200:
                     cleaned = re.sub(r'^(?:the|a|an)\s+', '', cleaned, flags=re.IGNORECASE)
                     issues.append(cleaned.capitalize())
 
@@ -146,12 +234,12 @@ def _extract_issues(text, year, make, model):
             sentences = re.split(r'[.!]', text)
             for sent in sentences:
                 if keyword in sent.lower() and len(sent.strip()) > 10:
-                    cleaned = sent.strip()[:100]
+                    cleaned = sent.strip()[:200]
                     if cleaned and len(cleaned) > 10:
                         issues.append(cleaned.capitalize())
                         break
 
-    return issues[:5]
+    return issues[:8]
 
 
 if __name__ == "__main__":
