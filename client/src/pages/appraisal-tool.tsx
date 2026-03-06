@@ -1026,7 +1026,11 @@ export default function AppraisalTool() {
     const currentYear = new Date().getFullYear();
     const vehicleYear = parseInt(decoded.year);
     const vehicleAge = currentYear - vehicleYear;
-    const currentMarketValue = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+
+    const anchorValue = spreadCalcs.adjMmr > 0
+      ? spreadCalcs.adjMmr
+      : (decoded.wholesaleValue || decoded.estimatedValueLow || 0);
+    const currentMarketValue = anchorValue;
 
     const retainedPct = currentMarketValue > 0 && parsedMsrp > 0
       ? (currentMarketValue / parsedMsrp) * 100
@@ -1034,41 +1038,92 @@ export default function AppraisalTool() {
 
     const depFromNew = currentMarketValue > 0 ? currentMarketValue - parsedMsrp : null;
 
-    const depRates: Record<number, number> = {
-      0: 1.00, 1: 0.70, 2: 0.575, 3: 0.47, 4: 0.39, 5: 0.33,
-      6: 0.28, 7: 0.24, 8: 0.205, 9: 0.175, 10: 0.15,
-      11: 0.13, 12: 0.11, 13: 0.09,
-    };
+    const titleStr = `${decoded?.make || ""} ${decoded?.model || ""} ${decoded?.trim || ""} ${decoded?.bodyStyle || ""} ${decoded?.engineType || ""}`.toLowerCase();
+    const TRUCK_SUV_KW = ["truck", "pickup", "f-150", "f-250", "f-350", "silverado", "sierra", "ram", "tundra", "tacoma", "ranger", "colorado", "canyon", "frontier", "gladiator", "titan", "ridgeline", "maverick", "santa cruz", "suv", "4runner", "wrangler", "bronco", "tahoe", "suburban", "expedition", "sequoia", "land cruiser", "defender", "g-wagon", "g wagon", "gx", "lx"];
+    const EV_KW = ["electric", " ev ", "bev", "tesla", "rivian", "lucid", "polestar", "ioniq", "mach-e", "bolt", "leaf", "id.4", "i4", "ix", "lightning"];
+    const LUX_KW = ["mercedes", "benz", "bmw", "audi", "porsche", "lexus", "infiniti", "cadillac", "lincoln", "jaguar", "land rover", "maserati", "bentley", "rolls", "aston", "ferrari", "lamborghini", "mclaren", "genesis"];
+    const ANALOG_KW = ["manual", "stick shift", "6-speed", "5-speed", "6 speed", "5 speed", "naturally aspirated", "v8", "v10", "v12", "flat six", "flat-6", "boxer"];
 
-    const getRetained = (age: number) => {
-      if (age <= 0) return 1.0;
-      if (age >= 13) return Math.max(0.05, 0.09 * Math.pow(0.92, age - 13));
-      return depRates[age] ?? 0.09;
-    };
+    const isTruckSuv = TRUCK_SUV_KW.some(kw => titleStr.includes(kw));
+    const isEv = EV_KW.some(kw => titleStr.includes(kw));
+    const isLux = LUX_KW.some(kw => titleStr.includes(kw));
+    const isAnalog = ANALOG_KW.some(kw => titleStr.includes(kw));
+
+    let backwardAppreciation: number;
+    let forwardAnnualDep: number;
+    if (isEv) {
+      backwardAppreciation = 0.18;
+      forwardAnnualDep = 0.18;
+    } else if (isTruckSuv) {
+      backwardAppreciation = 0.12;
+      forwardAnnualDep = 0.10;
+    } else if (isLux || isAnalog) {
+      backwardAppreciation = 0.08;
+      forwardAnnualDep = 0.08;
+    } else if (vehicleAge <= 1) {
+      backwardAppreciation = 0.20;
+      forwardAnnualDep = 0.20;
+    } else if (vehicleAge <= 3) {
+      backwardAppreciation = 0.12;
+      forwardAnnualDep = 0.12;
+    } else if (vehicleAge <= 6) {
+      backwardAppreciation = 0.08;
+      forwardAnnualDep = 0.08;
+    } else {
+      backwardAppreciation = 0.05;
+      forwardAnnualDep = 0.05;
+    }
+
+    const effectiveAnchor = currentMarketValue > 0 ? currentMarketValue : Math.round(parsedMsrp * 0.5);
+    const monthlyBurnRate = (effectiveAnchor * forwardAnnualDep) / 12;
 
     const projectionYears = 5;
-    const endYear = vehicleYear + vehicleAge + projectionYears;
+    const endYear = currentYear + projectionYears;
     const curveData: Array<{ year: number; value: number; depreciation: number; label: string; isProjected: boolean }> = [];
+
+    const yearValues: Record<number, number> = {};
+    yearValues[currentYear] = effectiveAnchor;
+
+    if (vehicleAge > 0 && effectiveAnchor < parsedMsrp) {
+      for (let y = currentYear - 1; y >= vehicleYear; y--) {
+        const nextVal = yearValues[y + 1];
+        const extrapolated = Math.round(nextVal * (1 + backwardAppreciation));
+        yearValues[y] = Math.min(extrapolated, parsedMsrp);
+      }
+      if (yearValues[vehicleYear] >= parsedMsrp) {
+        yearValues[vehicleYear] = parsedMsrp;
+        for (let y = vehicleYear + 1; y < currentYear; y++) {
+          const t = (y - vehicleYear) / vehicleAge;
+          yearValues[y] = Math.round(parsedMsrp + (effectiveAnchor - parsedMsrp) * t);
+        }
+      }
+    } else if (vehicleAge > 0 && effectiveAnchor >= parsedMsrp) {
+      for (let y = currentYear - 1; y >= vehicleYear; y--) {
+        const t = (y - vehicleYear) / vehicleAge;
+        yearValues[y] = Math.round(parsedMsrp + (effectiveAnchor - parsedMsrp) * t);
+      }
+      yearValues[vehicleYear] = parsedMsrp;
+    }
+
+    for (let y = currentYear + 1; y <= endYear; y++) {
+      const yearsOut = y - currentYear;
+      const monthsOut = yearsOut * 12;
+      yearValues[y] = Math.max(
+        Math.round(yearValues[currentYear] - (monthlyBurnRate * monthsOut)),
+        Math.round(parsedMsrp * 0.05)
+      );
+    }
 
     let prevValue = parsedMsrp;
     for (let y = vehicleYear; y <= endYear; y++) {
       const age = y - vehicleYear;
-      const isCurrentOrPast = y <= currentYear;
-      let value: number;
-      if (age === 0) {
-        value = parsedMsrp;
-      } else if (isCurrentOrPast && age === vehicleAge && currentMarketValue > 0) {
-        value = currentMarketValue;
-      } else {
-        value = Math.round(parsedMsrp * getRetained(age));
-      }
-      value = Math.max(value, Math.round(parsedMsrp * 0.05));
+      const value = yearValues[y] ?? Math.round(parsedMsrp * 0.05);
       const annualLoss = prevValue - value;
       curveData.push({
         year: y,
         value,
         depreciation: Math.max(annualLoss, 0),
-        label: y === vehicleYear ? "MSRP" : y === currentYear ? "NOW" : `+${age - vehicleAge}yr`,
+        label: y === vehicleYear ? "MSRP" : y === currentYear ? "NOW" : y > currentYear ? `+${y - currentYear}yr` : `${y}`,
         isProjected: y > currentYear,
       });
       prevValue = value;
@@ -1077,14 +1132,7 @@ export default function AppraisalTool() {
     const tableData: Array<{ yearLabel: string; year: number; value: number; depFromNew: number; retainedPct: number }> = [];
     for (let i = 0; i <= projectionYears; i++) {
       const targetYear = currentYear + i;
-      const age = targetYear - vehicleYear;
-      let value: number;
-      if (i === 0 && currentMarketValue > 0) {
-        value = currentMarketValue;
-      } else {
-        value = Math.round(parsedMsrp * getRetained(age));
-      }
-      value = Math.max(value, Math.round(parsedMsrp * 0.05));
+      const value = yearValues[targetYear] ?? Math.round(parsedMsrp * 0.05);
       tableData.push({
         yearLabel: i === 0 ? "Now" : `+${i}yr (${targetYear})`,
         year: targetYear,
@@ -1104,7 +1152,7 @@ export default function AppraisalTool() {
     }
 
     return { retainedPct, depFromNew, curveData, tableData, vehicleAge, currentMarketValue, visualFlag, hasMarketValue: currentMarketValue > 0 };
-  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow]);
+  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.make, decoded?.model, decoded?.trim, decoded?.bodyStyle, decoded?.engineType, spreadCalcs.adjMmr]);
 
   const velocityData = useMemo(() => {
     const currentMmr = spreadCalcs.adjMmr;

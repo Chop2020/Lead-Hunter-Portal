@@ -33,21 +33,28 @@ EV_KEYWORDS = [
     "mustang mach", "f-150 lightning", "lightning electric",
     "hummer ev", "lyriq", "blazer ev", "equinox ev", "silverado ev",
 ]
+TRUCK_SUV_KEYWORDS = [
+    "truck", "pickup", "f-150", "f-250", "f-350", "silverado", "sierra",
+    "ram", "tundra", "tacoma", "ranger", "colorado", "canyon", "frontier",
+    "gladiator", "titan", "ridgeline", "maverick", "santa cruz",
+    "suv", "4runner", "wrangler", "bronco", "tahoe", "suburban",
+    "expedition", "sequoia", "land cruiser", "defender", "g-wagon",
+    "g wagon", "gx", "lx",
+]
 
 
 def _detect_segment(title):
     lower = f" {(title or '').lower()} "
+    is_truck_suv = any(kw in lower for kw in TRUCK_SUV_KEYWORDS)
     is_luxury = any(kw in lower for kw in LUXURY_KEYWORDS)
     is_analog = any(kw in lower for kw in ANALOG_KEYWORDS)
     is_ev = any(kw in lower for kw in EV_KEYWORDS)
 
     if is_ev:
         return "ev"
-    if is_luxury and is_analog:
-        return "luxury_analog"
-    if is_luxury:
-        return "luxury_analog"
-    if is_analog:
+    if is_truck_suv:
+        return "truck_suv"
+    if is_luxury or is_analog:
         return "luxury_analog"
     return "standard"
 
@@ -128,23 +135,111 @@ def _compute_buy_score(base_value, adjusted_value):
         return max(0, int(ratio * 44))
 
 
+def _get_segment_rates(segment, vehicle_age_years=0):
+    if segment == "ev":
+        return 0.18, 0.18
+    elif segment == "truck_suv":
+        return 0.12, 0.10
+    elif segment == "luxury_analog":
+        return 0.08, 0.08
+    else:
+        if vehicle_age_years <= 1:
+            return 0.20, 0.20
+        elif vehicle_age_years <= 3:
+            return 0.12, 0.12
+        elif vehicle_age_years <= 6:
+            return 0.08, 0.08
+        else:
+            return 0.05, 0.05
+
+
+def depreciation_curve(msrp, anchor_value, vehicle_year, title=None, projection_years=5):
+    current_year = date.today().year
+    vehicle_age = current_year - vehicle_year
+    segment = _detect_segment(title)
+    backward_rate, forward_rate = _get_segment_rates(segment, vehicle_age)
+
+    effective_anchor = anchor_value if anchor_value > 0 else round(msrp * 0.5)
+    monthly_burn = (effective_anchor * forward_rate) / 12
+    floor = round(msrp * 0.05)
+
+    year_values = {}
+    year_values[current_year] = effective_anchor
+
+    if vehicle_age > 0 and effective_anchor < msrp:
+        for y in range(current_year - 1, vehicle_year - 1, -1):
+            extrapolated = round(year_values[y + 1] * (1 + backward_rate))
+            year_values[y] = min(extrapolated, msrp)
+        if year_values.get(vehicle_year, 0) >= msrp:
+            year_values[vehicle_year] = msrp
+            for y in range(vehicle_year + 1, current_year):
+                t = (y - vehicle_year) / vehicle_age
+                year_values[y] = round(msrp + (effective_anchor - msrp) * t)
+    elif vehicle_age > 0 and effective_anchor >= msrp:
+        for y in range(current_year - 1, vehicle_year - 1, -1):
+            t = (y - vehicle_year) / vehicle_age
+            year_values[y] = round(msrp + (effective_anchor - msrp) * t)
+        year_values[vehicle_year] = msrp
+
+    end_year = current_year + projection_years
+    for y in range(current_year + 1, end_year + 1):
+        months_out = (y - current_year) * 12
+        year_values[y] = max(round(year_values[current_year] - monthly_burn * months_out), floor)
+
+    curve_data = []
+    prev_value = msrp
+    for y in range(vehicle_year, end_year + 1):
+        value = year_values.get(y, floor)
+        annual_loss = max(prev_value - value, 0)
+        if y == vehicle_year:
+            label = "MSRP"
+        elif y == current_year:
+            label = "NOW"
+        elif y > current_year:
+            label = f"+{y - current_year}yr"
+        else:
+            label = str(y)
+        curve_data.append({
+            "year": y,
+            "value": value,
+            "depreciation": annual_loss,
+            "label": label,
+            "is_projected": y > current_year,
+        })
+        prev_value = value
+
+    table_data = []
+    for i in range(projection_years + 1):
+        target_year = current_year + i
+        value = year_values.get(target_year, floor)
+        table_data.append({
+            "year_label": "Now" if i == 0 else f"+{i}yr ({target_year})",
+            "year": target_year,
+            "value": value,
+            "dep_from_new": value - msrp,
+            "retained_pct": round((value / msrp) * 100, 1) if msrp > 0 else 0,
+        })
+
+    retained_pct = round((anchor_value / msrp) * 100, 1) if msrp > 0 and anchor_value > 0 else 0
+
+    return {
+        "segment": segment,
+        "backward_appreciation": backward_rate,
+        "forward_annual_dep": forward_rate,
+        "monthly_burn": round(monthly_burn, 2),
+        "anchor_value": anchor_value,
+        "retained_pct": retained_pct,
+        "curve_data": curve_data,
+        "table_data": table_data,
+    }
+
+
 def depreciation_velocity(current_mmr, mmr_forecast_12mo=None, landed_cost=0,
                           current_offer=0, vehicle_age_years=0, title=None):
     if not mmr_forecast_12mo:
         segment = _detect_segment(title)
-        if segment == "ev":
-            annual_dep_rate = 0.18
-        elif segment == "luxury_analog":
-            annual_dep_rate = 0.08
-        else:
-            if vehicle_age_years <= 1:
-                annual_dep_rate = 0.20
-            elif vehicle_age_years <= 3:
-                annual_dep_rate = 0.12
-            elif vehicle_age_years <= 6:
-                annual_dep_rate = 0.08
-            else:
-                annual_dep_rate = 0.05
+        _, forward_rate = _get_segment_rates(segment, vehicle_age_years)
+        annual_dep_rate = forward_rate
         mmr_forecast_12mo = round(current_mmr * (1 - annual_dep_rate))
 
     monthly_burn = round((current_mmr - mmr_forecast_12mo) / 12, 2)
