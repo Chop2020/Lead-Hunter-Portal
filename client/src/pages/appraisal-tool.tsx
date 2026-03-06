@@ -1468,7 +1468,7 @@ export default function AppraisalTool() {
 
   const handleSaveAppraisal = () => {
     if (!decoded) return;
-    const ws = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+    const ws = effectiveValues.wholesale || decoded.wholesaleValue || decoded.estimatedValueLow || 0;
     const bidCalc = calculateMaxBid(ws, auctionSource, parseInt(bidTargetProfit) || 2000);
     saveMutation.mutate({
       vin: vinInput || null,
@@ -1479,9 +1479,9 @@ export default function AppraisalTool() {
       bodyStyle: decoded.bodyStyle,
       mileage: decoded.mileageUsed,
       conditionGrade: decoded.conditionGrade,
-      wholesaleValue: decoded.wholesaleValue || decoded.estimatedValueLow,
-      privatePartyValue: decoded.estimatedValueHigh,
-      retailValue: decoded.retailValue || (decoded.estimatedValueHigh ? Math.round(decoded.estimatedValueHigh * 1.22) : null),
+      wholesaleValue: effectiveValues.wholesale || decoded.wholesaleValue || decoded.estimatedValueLow,
+      privatePartyValue: effectiveValues.privateParty || decoded.estimatedValueHigh,
+      retailValue: effectiveValues.retail || decoded.retailValue || (decoded.estimatedValueHigh ? Math.round(decoded.estimatedValueHigh * 1.22) : null),
       adjustedWholesale: adjustedLow,
       adjustedPrivateParty: adjustedHigh,
       adjustedRetail: adjustedRetail,
@@ -1628,31 +1628,37 @@ export default function AppraisalTool() {
 
     const cappedPct = Math.min(totalPct, 85);
 
-    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = decoded?.estimatedValueHigh;
-    const rtVal = decoded?.retailValue;
-    const historyDollar = wsVal ? Math.round(wsVal * cappedPct / 100) : 0;
-    const historyDollarPP = ppVal ? Math.round(ppVal * cappedPct / 100) : 0;
-    const historyDollarRetail = rtVal ? Math.round(rtVal * cappedPct / 100) : 0;
-
     return {
       items,
       totalPct: cappedPct,
-      wholesaleDeduction: historyDollar,
-      privateDeduction: historyDollarPP,
-      retailDeduction: historyDollarRetail,
     };
-  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded]);
+  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage]);
+
+  const effectiveValues = useMemo(() => {
+    const aiWholesale = decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
+    const aiPrivate = decoded?.estimatedValueHigh || 0;
+    const aiRetail = decoded?.retailValue || (aiPrivate ? Math.round(aiPrivate * 1.22) : 0);
+
+    const adjMmr = spreadCalcs.adjMmr;
+    if (adjMmr > 0) {
+      const ws = adjMmr;
+      const pp = Math.round(adjMmr * 1.18);
+      const rt = Math.round(adjMmr * 1.38);
+      return { wholesale: ws, privateParty: pp, retail: rt, source: "ADJ MMR" as const };
+    }
+    return { wholesale: aiWholesale, privateParty: aiPrivate, retail: aiRetail, source: "AI Estimate" as const };
+  }, [decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.estimatedValueHigh, decoded?.retailValue, spreadCalcs.adjMmr]);
 
   const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
-    const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = decoded?.estimatedValueHigh;
-    const rtVal = decoded?.retailValue;
+    const wsVal = effectiveValues.wholesale || null;
+    const ppVal = effectiveValues.privateParty || null;
+    const rtVal = effectiveValues.retail || null;
 
     const repairTotal = totalRepairDeductions;
-    const histWs = historyDeductions.wholesaleDeduction;
-    const histPP = historyDeductions.privateDeduction;
-    const histRt = historyDeductions.retailDeduction;
+    const histPct = historyDeductions.totalPct / 100;
+    const histWs = wsVal ? Math.round(wsVal * histPct) : 0;
+    const histPP = ppVal ? Math.round(ppVal * histPct) : 0;
+    const histRt = rtVal ? Math.round(rtVal * histPct) : 0;
 
     const totalWs = repairTotal + histWs + reliabilityReconTotal;
     const totalPP = repairTotal + histPP + reliabilityReconTotal;
@@ -1661,7 +1667,7 @@ export default function AppraisalTool() {
     const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
     const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
     return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
-  }, [decoded, totalRepairDeductions, historyDeductions, reliabilityReconTotal]);
+  }, [effectiveValues, totalRepairDeductions, historyDeductions, reliabilityReconTotal]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -1701,7 +1707,7 @@ export default function AppraisalTool() {
     { label: "MSRP (Original)", value: decoded?.msrp || "" },
   ];
 
-  const hasValuation = decoded?.estimatedValueLow && decoded?.estimatedValueHigh;
+  const hasValuation = (decoded?.estimatedValueLow && decoded?.estimatedValueHigh) || spreadCalcs.adjMmr > 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -2091,7 +2097,7 @@ export default function AppraisalTool() {
               </div>
 
               {leadAskingPrice && decoded && hasValuation && (() => {
-                const wholesale = decoded.wholesaleValue || decoded.estimatedValueLow || 0;
+                const wholesale = effectiveValues.wholesale || 0;
                 const spread = leadAskingPrice - wholesale;
                 const spreadPct = wholesale > 0 ? Math.round((spread / wholesale) * 100) : 0;
                 const isGoodDeal = spread < 0;
@@ -2144,7 +2150,7 @@ export default function AppraisalTool() {
                         data-testid="text-value-wholesale"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-amber-500"
                       >
-                        ${(decoded!.wholesaleValue || decoded!.estimatedValueLow!).toLocaleString()}
+                        ${effectiveValues.wholesale.toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
@@ -2155,7 +2161,7 @@ export default function AppraisalTool() {
                         data-testid="text-value-private"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-green-500"
                       >
-                        ${decoded!.estimatedValueHigh!.toLocaleString()}
+                        ${effectiveValues.privateParty.toLocaleString()}
                       </div>
                     </div>
                     <div className="space-y-1.5">
@@ -2166,11 +2172,16 @@ export default function AppraisalTool() {
                         data-testid="text-value-retail"
                         className="rounded-md border bg-muted/50 px-3 py-2 text-lg font-semibold text-blue-500"
                       >
-                        ${(decoded!.retailValue || Math.round(decoded!.estimatedValueHigh! * 1.22)).toLocaleString()}
+                        ${effectiveValues.retail.toLocaleString()}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span data-testid="text-valuation-source" className={`flex items-center gap-1 px-2 py-0.5 rounded-full border ${effectiveValues.source === "ADJ MMR" ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-400" : "border-muted/30 bg-muted/10"}`}>
+                      {effectiveValues.source === "ADJ MMR" ? <Activity className="w-3 h-3" /> : <Info className="w-3 h-3" />}
+                      <span className="font-medium">{effectiveValues.source === "ADJ MMR" ? "Anchored to ADJ MMR" : "AI Estimate"}</span>
+                      {effectiveValues.source === "ADJ MMR" && <span className="text-muted-foreground">(WS×1.18=PP, WS×1.38=RT)</span>}
+                    </span>
                     <span data-testid="text-condition-grade-display" className="flex items-center gap-1">
                       Grade: <span className="font-medium text-foreground">{decoded!.conditionGrade}/5</span>
                     </span>
@@ -3477,19 +3488,19 @@ export default function AppraisalTool() {
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Wholesale</label>
                         <div data-testid="text-history-deduct-wholesale" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
-                          -${historyDeductions.wholesaleDeduction.toLocaleString()}
+                          -${(effectiveValues.wholesale ? Math.round(effectiveValues.wholesale * historyDeductions.totalPct / 100) : 0).toLocaleString()}
                         </div>
                       </div>
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Private Party</label>
                         <div data-testid="text-history-deduct-private" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
-                          -${historyDeductions.privateDeduction.toLocaleString()}
+                          -${(effectiveValues.privateParty ? Math.round(effectiveValues.privateParty * historyDeductions.totalPct / 100) : 0).toLocaleString()}
                         </div>
                       </div>
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Retail</label>
                         <div data-testid="text-history-deduct-retail" className="rounded-md border bg-red-500/5 px-3 py-2 text-base font-semibold text-red-500 font-mono">
-                          -${historyDeductions.retailDeduction.toLocaleString()}
+                          -${(effectiveValues.retail ? Math.round(effectiveValues.retail * historyDeductions.totalPct / 100) : 0).toLocaleString()}
                         </div>
                       </div>
                     </div>
@@ -3590,10 +3601,10 @@ export default function AppraisalTool() {
                       {totalRepairDeductions > 0 ? `-$${totalRepairDeductions.toLocaleString()}` : "$0"}
                     </span>
                   </div>
-                  {historyDeductions.wholesaleDeduction > 0 && (
+                  {historyDeductions.totalPct > 0 && effectiveValues.wholesale > 0 && (
                     <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-                      <span>+ History deduction (wholesale)</span>
-                      <span className="font-mono text-red-500">-${historyDeductions.wholesaleDeduction.toLocaleString()}</span>
+                      <span>+ History deduction (wholesale, -{historyDeductions.totalPct}%)</span>
+                      <span className="font-mono text-red-500">-${Math.round(effectiveValues.wholesale * historyDeductions.totalPct / 100).toLocaleString()}</span>
                     </div>
                   )}
                   {reliabilityReconTotal > 0 && (
@@ -3652,7 +3663,7 @@ export default function AppraisalTool() {
             </Card>
 
             {(() => {
-              const wsVal = decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
+              const wsVal = effectiveValues.wholesale || decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
               const tp = parseInt(bidTargetProfit) || 2000;
               const bidResult = calculateMaxBid(wsVal, auctionSource, tp);
               const hp = parseFloat(hammerPriceInput.replace(/,/g, "")) || 0;
@@ -3784,7 +3795,7 @@ export default function AppraisalTool() {
               const reconCost = parseFloat(profitReconCost.replace(/,/g, "")) || 0;
               const additionalCost = parseFloat(profitAdditionalCost.replace(/,/g, "")) || 0;
               const totalInvestment = buyPrice + reconCost + additionalCost;
-              const projectedSalePrice = adjustedRetail ?? (decoded?.retailValue || (decoded?.estimatedValueHigh ? Math.round(decoded.estimatedValueHigh * 1.22) : 0));
+              const projectedSalePrice = adjustedRetail ?? (effectiveValues.retail || 0);
               const estimatedProfit = projectedSalePrice - totalInvestment;
               const profitMargin = projectedSalePrice > 0 ? (estimatedProfit / projectedSalePrice) * 100 : 0;
               const hasBuyPrice = buyPrice > 0;

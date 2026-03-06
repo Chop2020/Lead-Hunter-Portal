@@ -28,7 +28,8 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
 -   **Arbitrage Dashboard**: Provides a dedicated view of leads with retail offers, color-coded by flip margin, with options to get CarMax quotes. Features a global "Buying Mode: Private / Dealer Rep" toggle for instant recalculation of landed costs and profit.
 -   **Sentinel (Command Center)**: A split-pane interface for real-time lead feed, detailed lead intelligence (Vision AI, Landed Cost, Exit Prices, Market Intel, ADJ MMR Override), and an interactive map.
 -   **Financial & Paperwork**:
-    -   **ADJ MMR Override**: Allows manual adjustment of MMR and condition grade within Sentinel.
+    -   **ADJ MMR Override**: Allows manual adjustment of MMR and condition grade within Sentinel and the Appraisal Tool.
+    -   **ADJ MMR → Valuation Anchoring**: When ADJ MMR is entered in the Valuation Toolbox, it becomes the wholesale anchor for the entire MMR-Style Valuation section. Private Party = ADJ MMR × 1.18, Dealer Retail = ADJ MMR × 1.38. The `effectiveValues` computed property in `appraisal-tool.tsx` flows through: MMR display boxes, adjusted values (history + repair deductions), lead price comparison, save appraisal, auction bid calculator, and profit calculator. Falls back to AI estimates when ADJ MMR is 0. Source indicator badge shows "Anchored to ADJ MMR" (cyan) or "AI Estimate".
     -   **Finance Engine**: Calculates Florida-specific acquisition costs based on private party or dealer representation modes.
     -   **Dealer Profiles**: Manages multiple dealer profiles for auto-filling paperwork.
     -   **Paperwork Generation**: Generates FL Bill of Sale and Resale Affidavit PDFs.
