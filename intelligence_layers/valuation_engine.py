@@ -203,6 +203,71 @@ def depreciation_velocity(current_mmr, mmr_forecast_12mo=None, landed_cost=0,
     }
 
 
+LOT_INSURANCE_DAILY = 15
+
+def advanced_strategy_map(current_mmr, mmr_forecast_12mo=None, landed_cost=0,
+                          current_offer=0, retail_ceiling=0, vehicle_age_years=0,
+                          title=None, total_local_listings=0):
+    dep = depreciation_velocity(
+        current_mmr, mmr_forecast_12mo, landed_cost,
+        current_offer, vehicle_age_years, title
+    )
+
+    daily_holding_cost = round(dep["daily_burn"] + LOT_INSURANCE_DAILY, 2)
+
+    mmr_30day = round(current_mmr - dep["monthly_burn"])
+    mmr_1year = dep["mmr_forecast_12mo"]
+
+    saturation_penalty = 0
+    saturated = total_local_listings > 15
+    if saturated:
+        saturation_penalty = 0.10
+        mmr_30day = round(mmr_30day * (1 - saturation_penalty))
+
+    death_date = None
+    death_days = None
+    if daily_holding_cost > 0 and landed_cost > 0 and current_mmr > landed_cost:
+        margin = current_mmr - landed_cost
+        death_days = int(margin / daily_holding_cost)
+        from datetime import timedelta
+        death_date = (date.today() + timedelta(days=death_days)).isoformat()
+
+    arbitrage_spread = None
+    if retail_ceiling and retail_ceiling > 0 and current_mmr > 0:
+        arbitrage_spread = round(retail_ceiling - current_mmr)
+
+    if dep["velocity_score"] >= 8 or (arbitrage_spread is not None and arbitrage_spread < 0):
+        strategy = "RED"
+        strategy_label = "High Velocity. Execute Carvana/CarMax Exit IMMEDIATELY."
+    elif arbitrage_spread is not None and arbitrage_spread >= 3000:
+        strategy = "GREEN"
+        strategy_label = "High Arbitrage. Hold for Retail."
+    elif arbitrage_spread is not None and arbitrage_spread >= 1000:
+        strategy = "YELLOW"
+        strategy_label = "Low Spread. Recommend Quick-Flip/Wholesale Exit."
+    elif dep["velocity_score"] <= 3:
+        strategy = "GREEN"
+        strategy_label = "High Arbitrage. Hold for Retail."
+    else:
+        strategy = "YELLOW"
+        strategy_label = "Low Spread. Recommend Quick-Flip/Wholesale Exit."
+
+    return {
+        "daily_holding_cost": daily_holding_cost,
+        "mmr_30day": mmr_30day,
+        "mmr_1year": mmr_1year,
+        "death_date": death_date,
+        "death_days": death_days,
+        "arbitrage_spread": arbitrage_spread,
+        "saturation_penalty": saturation_penalty if saturated else 0,
+        "saturated": saturated,
+        "total_local_listings": total_local_listings,
+        "strategy": strategy,
+        "strategy_label": strategy_label,
+        "velocity": dep,
+    }
+
+
 def full_valuation(base_value, source, predicted_autograde=None,
                    critical_flag=False, target_profit=2000, title=None):
     mmr = adjusted_mmr(base_value, predicted_autograde, critical_flag)

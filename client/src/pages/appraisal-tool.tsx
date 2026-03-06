@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Area, AreaChart } from "recharts";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart } from "recharts";
 
 const TRANSPORT_BUFFER = 1200;
 const PSI_FEE = 150;
@@ -625,6 +625,8 @@ export default function AppraisalTool() {
   const [checkedIssues, setCheckedIssues] = useState<Record<string, boolean>>(s?.checkedIssues ?? {});
   const [expandedRecalls, setExpandedRecalls] = useState<Record<number, boolean>>({});
   const [retailCeiling, setRetailCeiling] = useState<number | null>(s?.retailCeiling ?? null);
+  const [marketIntelListings, setMarketIntelListings] = useState<number | null>(s?.marketIntelListings ?? null);
+  const [showMmrOverlay, setShowMmrOverlay] = useState(false);
   const [msrpOverride, setMsrpOverride] = useState(s?.msrpOverride ?? "");
   const [msrpSource, setMsrpSource] = useState<string>(s?.msrpSource ?? "");
   const [msrpLoading, setMsrpLoading] = useState(false);
@@ -642,7 +644,7 @@ export default function AppraisalTool() {
         auctionSource, bidTargetProfit, hammerPriceInput,
         spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
         spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
-        reliabilityData, checkedIssues, retailCeiling, msrpOverride, msrpSource,
+        reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
       }));
     } catch {}
   }, [searchTab, vinInput, mmyYear, mmyMake, mmyModel, mmyTrim, mileageInput, conditionGrade,
@@ -653,7 +655,7 @@ export default function AppraisalTool() {
     auctionSource, bidTargetProfit, hammerPriceInput,
     spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
     spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
-    reliabilityData, checkedIssues, retailCeiling, msrpOverride, msrpSource]);
+    reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource]);
 
   const handleClearAppraisal = useCallback(() => {
     sessionStorage.removeItem("appraisal_state");
@@ -697,6 +699,8 @@ export default function AppraisalTool() {
     setCheckedIssues({});
     setExpandedRecalls({});
     setRetailCeiling(null);
+    setMarketIntelListings(null);
+    setShowMmrOverlay(false);
     setExpandedCategories(new Set(CATEGORIES));
     setMsrpOverride("");
     setMsrpSource("");
@@ -894,8 +898,10 @@ export default function AppraisalTool() {
     onSuccess: (data: any) => {
       if (data.retail_ceiling) {
         setRetailCeiling(data.retail_ceiling);
+        setMarketIntelListings(data.listings_found ?? data.listings_analyzed ?? 0);
         toast({ title: "Cars.com Data", description: `Retail ceiling: $${data.retail_ceiling.toLocaleString()} (${data.listings_analyzed || 0} listings)` });
       } else {
+        setMarketIntelListings(data.listings_found ?? 0);
         toast({ title: "No Cars.com Data", description: "No matching listings found.", variant: "destructive" });
       }
     },
@@ -1192,6 +1198,107 @@ export default function AppraisalTool() {
       segment: isEv ? "EV" : (isLux || isAnalog) ? "Luxury/Analog" : "Standard",
     };
   }, [spreadCalcs.adjMmr, spreadCalcs.bestExit, spreadCalcs.landedCost, decoded?.year, decoded?.make, decoded?.model, decoded?.trim, decoded?.engineType]);
+
+  const LOT_INSURANCE_DAILY = 15;
+
+  const strategyMapData = useMemo(() => {
+    if (!velocityData || !spreadCalcs.adjMmr || spreadCalcs.adjMmr <= 0) return null;
+
+    const { dailyBurn, monthlyBurn, mmrForecast, velocityScore, annualDepRate } = velocityData;
+    const { adjMmr, landedCost } = spreadCalcs;
+
+    const dailyHoldingCost = Math.round((dailyBurn + LOT_INSURANCE_DAILY) * 100) / 100;
+
+    let mmr30day = Math.round(adjMmr - monthlyBurn);
+    const mmr1year = mmrForecast;
+
+    const isSaturated = (marketIntelListings ?? 0) > 15;
+    const saturationPenalty = isSaturated ? 0.10 : 0;
+    if (isSaturated) {
+      mmr30day = Math.round(mmr30day * (1 - saturationPenalty));
+    }
+
+    let deathDate: string | null = null;
+    let deathDays: number | null = null;
+    if (dailyHoldingCost > 0 && landedCost > 0 && adjMmr > landedCost) {
+      const margin = adjMmr - landedCost;
+      deathDays = Math.floor(margin / dailyHoldingCost);
+      const d = new Date();
+      d.setDate(d.getDate() + deathDays);
+      deathDate = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    }
+
+    const retailAvg = retailCeiling ?? 0;
+    const arbitrageSpread = retailAvg > 0 && adjMmr > 0 ? retailAvg - adjMmr : null;
+
+    let strategy: "GREEN" | "YELLOW" | "RED";
+    let strategyLabel: string;
+    if (velocityScore >= 8 || (arbitrageSpread !== null && arbitrageSpread < 0)) {
+      strategy = "RED";
+      strategyLabel = "High Velocity. Execute Carvana/CarMax Exit IMMEDIATELY.";
+    } else if (arbitrageSpread !== null && arbitrageSpread >= 3000) {
+      strategy = "GREEN";
+      strategyLabel = "High Arbitrage. Hold for Retail.";
+    } else if (arbitrageSpread !== null && arbitrageSpread >= 1000) {
+      strategy = "YELLOW";
+      strategyLabel = "Low Spread. Recommend Quick-Flip/Wholesale Exit.";
+    } else if (velocityScore <= 3) {
+      strategy = "GREEN";
+      strategyLabel = "High Arbitrage. Hold for Retail.";
+    } else {
+      strategy = "YELLOW";
+      strategyLabel = "Low Spread. Recommend Quick-Flip/Wholesale Exit.";
+    }
+
+    const chartData: Array<{ month: number; label: string; value: number; mmrLine?: number; retailLine?: number; landedLine?: number }> = [];
+    for (let m = 0; m <= 12; m++) {
+      const monthlyDepRate = annualDepRate / 12;
+      const projectedValue = Math.round(adjMmr * Math.pow(1 - monthlyDepRate, m));
+      const point: any = {
+        month: m,
+        label: m === 0 ? "Now" : m === 1 ? "1mo" : `${m}mo`,
+        value: projectedValue,
+        landedLine: landedCost > 0 ? landedCost : undefined,
+      };
+      if (showMmrOverlay) {
+        if (m <= 1) {
+          point.mmrLine = m === 0 ? adjMmr : mmr30day;
+        } else if (m === 12) {
+          point.mmrLine = mmr1year;
+        } else {
+          const t = m / 12;
+          point.mmrLine = Math.round(adjMmr + (mmr1year - adjMmr) * t);
+        }
+      }
+      if (retailAvg > 0) {
+        point.retailLine = retailAvg;
+      }
+      chartData.push(point);
+    }
+
+    let deathMonthIndex: number | null = null;
+    if (deathDays !== null && landedCost > 0) {
+      const deathMonth = deathDays / 30;
+      if (deathMonth >= 0 && deathMonth <= 12) {
+        deathMonthIndex = Math.round(deathMonth * 10) / 10;
+      }
+    }
+
+    return {
+      dailyHoldingCost,
+      mmr30day,
+      mmr1year,
+      deathDate,
+      deathDays,
+      deathMonthIndex,
+      arbitrageSpread,
+      isSaturated,
+      saturationPenalty,
+      strategy,
+      strategyLabel,
+      chartData,
+    };
+  }, [velocityData, spreadCalcs.adjMmr, spreadCalcs.landedCost, retailCeiling, marketIntelListings, showMmrOverlay]);
 
   const pushPipelineMutation = useMutation({
     mutationFn: async (manualModelMatch: boolean) => {
@@ -2730,6 +2837,241 @@ export default function AppraisalTool() {
                 </div>
               </div>
             </Card>
+
+            {strategyMapData && (
+              <Card className="overflow-visible" data-testid="card-strategy-map">
+                <div className="p-4 sm:p-6 space-y-5">
+                  <div className="flex items-center gap-2 pb-1 border-b">
+                    <Flag className="w-4 h-4 text-cyan-400" />
+                    <span className="text-sm font-medium">Advanced Strategy Map</span>
+                  </div>
+
+                  <div
+                    data-testid="strategy-recommendation"
+                    className={`rounded-lg border-2 p-4 flex items-center gap-3 ${
+                      strategyMapData.strategy === "GREEN"
+                        ? "border-green-500/40 bg-green-500/10"
+                        : strategyMapData.strategy === "YELLOW"
+                        ? "border-amber-500/40 bg-amber-500/10"
+                        : "border-red-500/40 bg-red-500/10"
+                    }`}
+                  >
+                    <div className={`w-4 h-4 rounded-full shrink-0 ${
+                      strategyMapData.strategy === "GREEN" ? "bg-green-500" : strategyMapData.strategy === "YELLOW" ? "bg-amber-500" : "bg-red-500"
+                    }`} />
+                    <div>
+                      <div className={`text-sm font-bold ${
+                        strategyMapData.strategy === "GREEN" ? "text-green-400" : strategyMapData.strategy === "YELLOW" ? "text-amber-400" : "text-red-400"
+                      }`}>
+                        Strategy Recommendation
+                      </div>
+                      <div className="text-sm font-semibold mt-0.5" data-testid="text-strategy-label">
+                        {strategyMapData.strategyLabel}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Daily Holding Cost</div>
+                      <div className="text-base font-bold text-orange-400" data-testid="text-daily-holding-cost">
+                        ${strategyMapData.dailyHoldingCost.toLocaleString()}/day
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">Depreciation + $15 lot/ins</div>
+                    </div>
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Death Date</div>
+                      <div className={`text-base font-bold ${strategyMapData.deathDays !== null && strategyMapData.deathDays < 30 ? "text-red-400" : "text-cyan-400"}`} data-testid="text-death-date">
+                        {strategyMapData.deathDate ?? "N/A"}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">
+                        {strategyMapData.deathDays !== null ? `${strategyMapData.deathDays} days to zero profit` : "Need landed cost"}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Arbitrage Spread</div>
+                      <div className={`text-base font-bold ${strategyMapData.arbitrageSpread !== null && strategyMapData.arbitrageSpread >= 0 ? "text-green-400" : "text-red-400"}`} data-testid="text-arbitrage-spread">
+                        {strategyMapData.arbitrageSpread !== null
+                          ? `${strategyMapData.arbitrageSpread >= 0 ? "+" : "-"}$${Math.abs(strategyMapData.arbitrageSpread).toLocaleString()}`
+                          : "N/A"}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">Retail − Wholesale</div>
+                    </div>
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Local Saturation</div>
+                      <div className={`text-base font-bold ${strategyMapData.isSaturated ? "text-red-400" : "text-green-400"}`} data-testid="text-saturation">
+                        {marketIntelListings !== null ? `${marketIntelListings} listings` : "No data"}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">
+                        {strategyMapData.isSaturated ? "10% saturation penalty applied" : marketIntelListings !== null ? "Market not saturated" : "Run Cars.com scan"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">12-Month Strategy Projection</span>
+                      <div className="flex items-center gap-4 flex-wrap">
+                        <label className="flex items-center gap-1.5 cursor-pointer" data-testid="toggle-mmr-overlay">
+                          <input
+                            type="checkbox"
+                            checked={showMmrOverlay}
+                            onChange={(e) => setShowMmrOverlay(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded border-muted-foreground accent-cyan-500"
+                          />
+                          <span className="text-[10px] text-cyan-400">ADJ MMR Forecast</span>
+                        </label>
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-emerald-500" /><span className="text-[10px] text-muted-foreground">Value</span></div>
+                          {showMmrOverlay && <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-cyan-400 border-dashed" /><span className="text-[10px] text-muted-foreground">MMR</span></div>}
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-orange-500" style={{ borderTop: "2px dashed" }} /><span className="text-[10px] text-muted-foreground">Landed</span></div>
+                          {retailCeiling && <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-blue-400" /><span className="text-[10px] text-muted-foreground">Retail</span></div>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="h-72 w-full" data-testid="strategy-chart">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={strategyMapData.chartData} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
+                          <defs>
+                            <linearGradient id="stratValueGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#22c55e" stopOpacity={0.25} />
+                              <stop offset="95%" stopColor="#22c55e" stopOpacity={0.02} />
+                            </linearGradient>
+                            <linearGradient id="arbitrageGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#22c55e" stopOpacity={0.15} />
+                              <stop offset="95%" stopColor="#22c55e" stopOpacity={0.05} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                          <XAxis
+                            dataKey="label"
+                            tick={{ fill: '#888', fontSize: 11 }}
+                            tickLine={false}
+                            axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
+                          />
+                          <YAxis
+                            tick={{ fill: '#22c55e', fontSize: 10 }}
+                            tickFormatter={(v: number) => `$${(v / 1000).toFixed(0)}k`}
+                            tickLine={false}
+                            axisLine={{ stroke: 'rgba(34,197,94,0.2)' }}
+                            width={55}
+                          />
+                          <Tooltip
+                            content={({ active, payload, label }: any) => {
+                              if (!active || !payload?.length) return null;
+                              const val = payload.find((p: any) => p.dataKey === "value")?.value;
+                              const mmrVal = payload.find((p: any) => p.dataKey === "mmrLine")?.value;
+                              const retailVal = retailCeiling ?? payload.find((p: any) => p.dataKey === "retailLine")?.value;
+                              const landedVal = payload.find((p: any) => p.dataKey === "landedLine")?.value;
+                              return (
+                                <div className="bg-[#1a1a2e] border border-white/10 rounded-lg px-3 py-2.5 text-xs space-y-1.5">
+                                  <div className="font-semibold text-white">{label}</div>
+                                  {val != null && <div className="flex justify-between gap-6"><span className="text-muted-foreground">Projected Value</span><span className="text-emerald-400 font-bold">${val.toLocaleString()}</span></div>}
+                                  {mmrVal != null && <div className="flex justify-between gap-6"><span className="text-muted-foreground">ADJ MMR Forecast</span><span className="text-cyan-400 font-bold">${mmrVal.toLocaleString()}</span></div>}
+                                  {retailVal != null && <div className="flex justify-between gap-6"><span className="text-muted-foreground">Retail Ceiling</span><span className="text-blue-400 font-bold">${retailVal.toLocaleString()}</span></div>}
+                                  {landedVal != null && <div className="flex justify-between gap-6"><span className="text-muted-foreground">Landed Cost</span><span className="text-orange-400 font-bold">${landedVal.toLocaleString()}</span></div>}
+                                  {val != null && landedVal != null && <div className="flex justify-between gap-6 border-t border-white/10 pt-1"><span className="text-muted-foreground">Margin</span><span className={`font-bold ${val - landedVal >= 0 ? "text-green-400" : "text-red-400"}`}>{val - landedVal >= 0 ? "+" : "-"}${Math.abs(val - landedVal).toLocaleString()}</span></div>}
+                                </div>
+                              );
+                            }}
+                          />
+                          {retailCeiling && retailCeiling > 0 && spreadCalcs.adjMmr > 0 && (
+                            <ReferenceArea
+                              y1={spreadCalcs.adjMmr}
+                              y2={retailCeiling}
+                              fill="#22c55e"
+                              fillOpacity={0.08}
+                              stroke="#22c55e"
+                              strokeOpacity={0.15}
+                              strokeDasharray="4 2"
+                              label={{ value: "Arbitrage Zone", position: "insideTop", fill: "#22c55e", fontSize: 9, opacity: 0.7 }}
+                            />
+                          )}
+                          {retailCeiling && retailCeiling > 0 && (
+                            <ReferenceLine
+                              y={retailCeiling}
+                              stroke="#60a5fa"
+                              strokeDasharray="6 3"
+                              strokeWidth={1.5}
+                              label={{ value: `Retail $${(retailCeiling / 1000).toFixed(1)}k`, position: "left", fill: "#60a5fa", fontSize: 10 }}
+                            />
+                          )}
+                          <Area
+                            type="monotone"
+                            dataKey="value"
+                            stroke="#22c55e"
+                            fill="url(#stratValueGrad)"
+                            strokeWidth={2.5}
+                            dot={(props: any) => {
+                              const { cx, cy, payload } = props;
+                              if (payload.label === "Now") return <circle key={`sv-${payload.month}`} cx={cx} cy={cy} r={4} fill="#22c55e" stroke="none" />;
+                              return <circle key={`sv-${payload.month}`} cx={cx} cy={cy} r={2} fill="#22c55e" stroke="none" />;
+                            }}
+                            name="Projected Value"
+                          />
+                          {showMmrOverlay && (
+                            <Line
+                              type="monotone"
+                              dataKey="mmrLine"
+                              stroke="#22d3ee"
+                              strokeWidth={2}
+                              strokeDasharray="6 3"
+                              dot={(props: any) => {
+                                const { cx, cy, payload } = props;
+                                if (payload?.label === "Now" || payload?.label === "1mo" || payload?.label === "12mo") {
+                                  return <circle key={`mmr-${payload.month}`} cx={cx} cy={cy} r={5} fill="#22d3ee" stroke="#0e1530" strokeWidth={2} />;
+                                }
+                                return <circle key={`mmr-${payload.month}`} cx={cx} cy={cy} r={0} fill="none" stroke="none" />;
+                              }}
+                              name="ADJ MMR Forecast"
+                            />
+                          )}
+                          {spreadCalcs.landedCost > 0 && (
+                            <ReferenceLine
+                              y={spreadCalcs.landedCost}
+                              stroke="#f97316"
+                              strokeDasharray="8 4"
+                              strokeWidth={2}
+                              label={{ value: `Landed $${(spreadCalcs.landedCost / 1000).toFixed(1)}k`, position: "right", fill: "#f97316", fontSize: 10 }}
+                            />
+                          )}
+                          {strategyMapData.deathMonthIndex !== null && (() => {
+                            const mo = Math.round(strategyMapData.deathMonthIndex);
+                            const xLabel = mo === 0 ? "Now" : mo === 1 ? "1mo" : `${mo}mo`;
+                            return (
+                              <ReferenceLine
+                                x={xLabel}
+                                stroke="#ef4444"
+                                strokeWidth={2}
+                                strokeDasharray="3 3"
+                                label={{ value: `☠ DEATH DATE`, position: "top", fill: "#ef4444", fontSize: 10, fontWeight: "bold" }}
+                              />
+                            );
+                          })()}
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">30-Day Wholesale</div>
+                      <div className="text-sm font-bold text-cyan-400" data-testid="text-mmr-30day">
+                        ${strategyMapData.mmr30day.toLocaleString()}
+                        {strategyMapData.isSaturated && <span className="text-red-400 text-[10px] ml-1">(-10% sat.)</span>}
+                      </div>
+                    </div>
+                    <div className="rounded-md border px-3 py-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">1-Year Wholesale</div>
+                      <div className="text-sm font-bold text-cyan-400" data-testid="text-mmr-1year">
+                        ${strategyMapData.mmr1year.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            )}
 
             {decoded?.nhtsaHistory && (
               <Card className="overflow-visible">
