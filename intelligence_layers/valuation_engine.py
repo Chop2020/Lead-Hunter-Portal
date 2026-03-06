@@ -153,15 +153,31 @@ def _get_segment_rates(segment, vehicle_age_years=0):
             return 0.05, 0.05
 
 
-def depreciation_curve(msrp, anchor_value, vehicle_year, title=None, projection_years=5):
+def depreciation_curve(msrp, anchor_value, vehicle_year, title=None,
+                       projection_years=5, mileage=0,
+                       is_one_owner=False, has_accident=False):
     current_year = date.today().year
     vehicle_age = current_year - vehicle_year
     segment = _detect_segment(title)
     backward_rate, forward_rate = _get_segment_rates(segment, vehicle_age)
 
+    is_analog_era = segment == "luxury_analog" and vehicle_age >= 12
+    analog_floor = round(msrp * 0.15) if is_analog_era else round(msrp * 0.05)
+
     effective_anchor = anchor_value if anchor_value > 0 else round(msrp * 0.5)
     monthly_burn = (effective_anchor * forward_rate) / 12
-    floor = round(msrp * 0.05)
+
+    if mileage >= 150000:
+        mileage_mult = 0.72
+    elif mileage >= 100000:
+        mileage_mult = 0.85
+    else:
+        mileage_mult = 1.0
+    accident_mult = 0.85 if has_accident else 1.0
+    owner_mult = 1.05 if is_one_owner else 1.0
+
+    def apply_mods(val):
+        return round(val * mileage_mult * accident_mult * owner_mult)
 
     year_values = {}
     year_values[current_year] = effective_anchor
@@ -184,12 +200,16 @@ def depreciation_curve(msrp, anchor_value, vehicle_year, title=None, projection_
     end_year = current_year + projection_years
     for y in range(current_year + 1, end_year + 1):
         months_out = (y - current_year) * 12
-        year_values[y] = max(round(year_values[current_year] - monthly_burn * months_out), floor)
+        year_values[y] = max(round(year_values[current_year] - monthly_burn * months_out), analog_floor)
 
     curve_data = []
     prev_value = msrp
     for y in range(vehicle_year, end_year + 1):
-        value = year_values.get(y, floor)
+        raw_val = year_values.get(y, analog_floor)
+        value = apply_mods(raw_val) if y >= current_year else raw_val
+        value = max(value, analog_floor)
+        ws = max(round(value * 0.85), round(analog_floor * 0.85))
+        rt = max(round(value * 1.12), round(analog_floor * 1.12))
         annual_loss = max(prev_value - value, 0)
         if y == vehicle_year:
             label = "MSRP"
@@ -202,25 +222,36 @@ def depreciation_curve(msrp, anchor_value, vehicle_year, title=None, projection_
         curve_data.append({
             "year": y,
             "value": value,
+            "wholesale_floor": ws,
+            "retail_reality": rt,
+            "intrinsic_ai": value,
             "depreciation": annual_loss,
             "label": label,
             "is_projected": y > current_year,
         })
         prev_value = value
 
+    now_val = apply_mods(year_values.get(current_year, effective_anchor))
+    now_val = max(now_val, analog_floor)
+
     table_data = []
     for i in range(projection_years + 1):
         target_year = current_year + i
-        value = year_values.get(target_year, floor)
+        raw_val = year_values.get(target_year, analog_floor)
+        value = max(apply_mods(raw_val), analog_floor)
+        ws = max(round(value * 0.85), round(analog_floor * 0.85))
+        rt = max(round(value * 1.12), round(analog_floor * 1.12))
         table_data.append({
             "year_label": "Now" if i == 0 else f"+{i}yr ({target_year})",
             "year": target_year,
-            "value": value,
+            "wholesale_floor": ws,
+            "retail_reality": rt,
+            "intrinsic_ai": value,
             "dep_from_new": value - msrp,
             "retained_pct": round((value / msrp) * 100, 1) if msrp > 0 else 0,
         })
 
-    retained_pct = round((anchor_value / msrp) * 100, 1) if msrp > 0 and anchor_value > 0 else 0
+    retained_pct = round((now_val / msrp) * 100, 1) if msrp > 0 and now_val > 0 else 0
 
     return {
         "segment": segment,
@@ -229,6 +260,14 @@ def depreciation_curve(msrp, anchor_value, vehicle_year, title=None, projection_
         "monthly_burn": round(monthly_burn, 2),
         "anchor_value": anchor_value,
         "retained_pct": retained_pct,
+        "now_wholesale": round(now_val * 0.85),
+        "now_retail": round(now_val * 1.12),
+        "now_intrinsic": now_val,
+        "analog_floor": analog_floor,
+        "is_analog_era": is_analog_era,
+        "mileage_multiplier": mileage_mult,
+        "accident_multiplier": accident_mult,
+        "owner_multiplier": owner_mult,
         "curve_data": curve_data,
         "table_data": table_data,
     }

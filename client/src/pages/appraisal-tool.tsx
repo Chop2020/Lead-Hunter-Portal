@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart } from "recharts";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter } from "recharts";
 
 const TRANSPORT_BUFFER = 1200;
 const PSI_FEE = 150;
@@ -627,6 +627,8 @@ export default function AppraisalTool() {
   const [retailCeiling, setRetailCeiling] = useState<number | null>(s?.retailCeiling ?? null);
   const [marketIntelListings, setMarketIntelListings] = useState<number | null>(s?.marketIntelListings ?? null);
   const [showMmrOverlay, setShowMmrOverlay] = useState(false);
+  const [depIsOneOwner, setDepIsOneOwner] = useState(s?.depIsOneOwner ?? false);
+  const [depHasAccident, setDepHasAccident] = useState(s?.depHasAccident ?? false);
   const [msrpOverride, setMsrpOverride] = useState(s?.msrpOverride ?? "");
   const [msrpSource, setMsrpSource] = useState<string>(s?.msrpSource ?? "");
   const [msrpLoading, setMsrpLoading] = useState(false);
@@ -645,6 +647,7 @@ export default function AppraisalTool() {
         spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
         spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
         reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
+        depIsOneOwner, depHasAccident,
       }));
     } catch {}
   }, [searchTab, vinInput, mmyYear, mmyMake, mmyModel, mmyTrim, mileageInput, conditionGrade,
@@ -655,7 +658,8 @@ export default function AppraisalTool() {
     auctionSource, bidTargetProfit, hammerPriceInput,
     spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
     spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
-    reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource]);
+    reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
+    depIsOneOwner, depHasAccident]);
 
   const handleClearAppraisal = useCallback(() => {
     sessionStorage.removeItem("appraisal_state");
@@ -701,6 +705,8 @@ export default function AppraisalTool() {
     setRetailCeiling(null);
     setMarketIntelListings(null);
     setShowMmrOverlay(false);
+    setDepIsOneOwner(false);
+    setDepHasAccident(false);
     setExpandedCategories(new Set(CATEGORIES));
     setMsrpOverride("");
     setMsrpSource("");
@@ -1032,12 +1038,6 @@ export default function AppraisalTool() {
       : (decoded.wholesaleValue || decoded.estimatedValueLow || 0);
     const currentMarketValue = anchorValue;
 
-    const retainedPct = currentMarketValue > 0 && parsedMsrp > 0
-      ? (currentMarketValue / parsedMsrp) * 100
-      : 0;
-
-    const depFromNew = currentMarketValue > 0 ? currentMarketValue - parsedMsrp : null;
-
     const titleStr = `${decoded?.make || ""} ${decoded?.model || ""} ${decoded?.trim || ""} ${decoded?.bodyStyle || ""} ${decoded?.engineType || ""}`.toLowerCase();
     const TRUCK_SUV_KW = ["truck", "pickup", "f-150", "f-250", "f-350", "silverado", "sierra", "ram", "tundra", "tacoma", "ranger", "colorado", "canyon", "frontier", "gladiator", "titan", "ridgeline", "maverick", "santa cruz", "suv", "4runner", "wrangler", "bronco", "tahoe", "suburban", "expedition", "sequoia", "land cruiser", "defender", "g-wagon", "g wagon", "gx", "lx"];
     const EV_KW = ["electric", " ev ", "bev", "tesla", "rivian", "lucid", "polestar", "ioniq", "mach-e", "bolt", "leaf", "id.4", "i4", "ix", "lightning"];
@@ -1048,6 +1048,7 @@ export default function AppraisalTool() {
     const isEv = EV_KW.some(kw => titleStr.includes(kw));
     const isLux = LUX_KW.some(kw => titleStr.includes(kw));
     const isAnalog = ANALOG_KW.some(kw => titleStr.includes(kw));
+    const isAnalogEra = (isLux || isAnalog) && vehicleAge >= 12;
 
     let backwardAppreciation: number;
     let forwardAnnualDep: number;
@@ -1077,9 +1078,21 @@ export default function AppraisalTool() {
     const effectiveAnchor = currentMarketValue > 0 ? currentMarketValue : Math.round(parsedMsrp * 0.5);
     const monthlyBurnRate = (effectiveAnchor * forwardAnnualDep) / 12;
 
+    const mileage = parseInt(mileageInput) || 0;
+    let mileageMultiplier = 1.0;
+    if (mileage >= 150000) {
+      mileageMultiplier = 0.72;
+    } else if (mileage >= 100000) {
+      mileageMultiplier = 0.85;
+    }
+
+    const accidentMultiplier = depHasAccident ? 0.85 : 1.0;
+    const oneOwnerMultiplier = depIsOneOwner ? 1.05 : 1.0;
+
+    const analogFloor = isAnalogEra ? Math.round(parsedMsrp * 0.15) : Math.round(parsedMsrp * 0.05);
+
     const projectionYears = 5;
     const endYear = currentYear + projectionYears;
-    const curveData: Array<{ year: number; value: number; depreciation: number; label: string; isProjected: boolean }> = [];
 
     const yearValues: Record<number, number> = {};
     yearValues[currentYear] = effectiveAnchor;
@@ -1110,49 +1123,96 @@ export default function AppraisalTool() {
       const monthsOut = yearsOut * 12;
       yearValues[y] = Math.max(
         Math.round(yearValues[currentYear] - (monthlyBurnRate * monthsOut)),
-        Math.round(parsedMsrp * 0.05)
+        analogFloor
       );
     }
 
+    const applyModifiers = (val: number) => Math.round(val * mileageMultiplier * accidentMultiplier * oneOwnerMultiplier);
+
+    const curveData: Array<{ year: number; value: number; wholesaleFloor: number; retailReality: number; intrinsicAI: number; depreciation: number; label: string; isProjected: boolean }> = [];
     let prevValue = parsedMsrp;
     for (let y = vehicleYear; y <= endYear; y++) {
-      const age = y - vehicleYear;
-      const value = yearValues[y] ?? Math.round(parsedMsrp * 0.05);
+      const rawVal = yearValues[y] ?? analogFloor;
+      const value = y >= currentYear ? applyModifiers(rawVal) : rawVal;
+      const wholesaleFloor = Math.round(value * 0.85);
+      const retailReality = Math.round(value * 1.12);
+      const intrinsicAI = value;
       const annualLoss = prevValue - value;
       curveData.push({
         year: y,
-        value,
+        value: Math.max(value, analogFloor),
+        wholesaleFloor: Math.max(wholesaleFloor, Math.round(analogFloor * 0.85)),
+        retailReality: Math.max(retailReality, Math.round(analogFloor * 1.12)),
+        intrinsicAI: Math.max(intrinsicAI, analogFloor),
         depreciation: Math.max(annualLoss, 0),
         label: y === vehicleYear ? "MSRP" : y === currentYear ? "NOW" : y > currentYear ? `+${y - currentYear}yr` : `${y}`,
         isProjected: y > currentYear,
       });
-      prevValue = value;
+      prevValue = Math.max(value, analogFloor);
     }
 
-    const tableData: Array<{ yearLabel: string; year: number; value: number; depFromNew: number; retainedPct: number }> = [];
+    const nowVal = applyModifiers(yearValues[currentYear] ?? effectiveAnchor);
+    const nowWholesale = Math.round(nowVal * 0.85);
+    const nowRetail = Math.round(nowVal * 1.12);
+    const nowIntrinsic = nowVal;
+
+    const tableData: Array<{ yearLabel: string; year: number; wholesaleFloor: number; retailReality: number; intrinsicAI: number; depFromNew: number; retainedPct: number }> = [];
     for (let i = 0; i <= projectionYears; i++) {
       const targetYear = currentYear + i;
-      const value = yearValues[targetYear] ?? Math.round(parsedMsrp * 0.05);
+      const rawVal = yearValues[targetYear] ?? analogFloor;
+      const value = applyModifiers(rawVal);
+      const ws = Math.round(value * 0.85);
+      const rt = Math.round(value * 1.12);
       tableData.push({
         yearLabel: i === 0 ? "Now" : `+${i}yr (${targetYear})`,
         year: targetYear,
-        value,
+        wholesaleFloor: Math.max(ws, Math.round(analogFloor * 0.85)),
+        retailReality: Math.max(rt, Math.round(analogFloor * 1.12)),
+        intrinsicAI: Math.max(value, analogFloor),
         depFromNew: value - parsedMsrp,
         retainedPct: (value / parsedMsrp) * 100,
       });
     }
 
+    const retainedPct = nowIntrinsic > 0 && parsedMsrp > 0
+      ? (nowIntrinsic / parsedMsrp) * 100
+      : 0;
+    const depFromNew = nowIntrinsic > 0 ? nowIntrinsic - parsedMsrp : null;
+
+    const retailScatter: Array<{ year: number; compPrice: number }> = [];
+    if (comparables.length > 0) {
+      for (const c of comparables) {
+        const priceNum = parseInt(c.price.replace(/[^0-9]/g, ""));
+        if (priceNum > 500 && priceNum < 500000) {
+          retailScatter.push({ year: currentYear, compPrice: priceNum });
+        }
+      }
+    }
+
     let visualFlag: { label: string; color: string } | null = null;
-    if (currentMarketValue > 0) {
-      if (retainedPct < 20 && vehicleAge >= 5) {
+    if (nowIntrinsic > 0) {
+      if (isAnalogEra) {
+        visualFlag = { label: `Analog Flatline — Floor $${analogFloor.toLocaleString()}`, color: "text-blue-400" };
+      } else if (retainedPct < 20 && vehicleAge >= 5) {
         visualFlag = { label: "Stabilized Value — Analog Era Classic", color: "text-blue-400" };
       } else if (retainedPct > 70 && vehicleAge >= 3) {
         visualFlag = { label: "High Premium / Short Supply", color: "text-amber-400" };
       }
     }
 
-    return { retainedPct, depFromNew, curveData, tableData, vehicleAge, currentMarketValue, visualFlag, hasMarketValue: currentMarketValue > 0 };
-  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.make, decoded?.model, decoded?.trim, decoded?.bodyStyle, decoded?.engineType, spreadCalcs.adjMmr]);
+    const activeModifiers: string[] = [];
+    if (mileage >= 100000) activeModifiers.push(mileage >= 150000 ? "150k+ Cliff (-28%)" : "100k Cliff (-15%)");
+    if (depHasAccident) activeModifiers.push("Accident (-15%)");
+    if (depIsOneOwner) activeModifiers.push("1-Owner (+5%)");
+    if (isAnalogEra) activeModifiers.push(`Analog Floor ($${analogFloor.toLocaleString()})`);
+
+    return {
+      retainedPct, depFromNew, curveData, tableData, vehicleAge,
+      currentMarketValue: nowIntrinsic, visualFlag, hasMarketValue: nowIntrinsic > 0,
+      nowWholesale, nowRetail, nowIntrinsic, retailScatter, activeModifiers, analogFloor,
+      mileageMultiplier, accidentMultiplier, oneOwnerMultiplier,
+    };
+  }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.make, decoded?.model, decoded?.trim, decoded?.bodyStyle, decoded?.engineType, spreadCalcs.adjMmr, mileageInput, depHasAccident, depIsOneOwner, comparables]);
 
   const velocityData = useMemo(() => {
     const currentMmr = spreadCalcs.adjMmr;
@@ -2223,12 +2283,31 @@ export default function AppraisalTool() {
                     )}
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs text-muted-foreground font-medium">Current Market Value</label>
-                    <div data-testid="text-current-market-value" className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">
-                      {depreciationData?.currentMarketValue ? `$${depreciationData.currentMarketValue.toLocaleString()}` : "—"}
+                    <label className="text-xs text-muted-foreground font-medium">Value Breakdown</label>
+                    <div data-testid="text-current-market-value" className="rounded-md border bg-muted/50 px-3 py-2 text-xs space-y-1">
+                      <div className="flex justify-between"><span className="text-red-400">Wholesale Floor</span><span className="font-bold text-red-400">{depreciationData?.nowWholesale ? `$${depreciationData.nowWholesale.toLocaleString()}` : "—"}</span></div>
+                      <div className="flex justify-between"><span className="text-amber-400">Retail Reality</span><span className="font-bold text-amber-400">{depreciationData?.nowRetail ? `$${depreciationData.nowRetail.toLocaleString()}` : "—"}</span></div>
+                      <div className="flex justify-between"><span className="text-emerald-400">Intrinsic AI Value</span><span className="font-bold text-emerald-400">{depreciationData?.nowIntrinsic ? `$${depreciationData.nowIntrinsic.toLocaleString()}` : "—"}</span></div>
                     </div>
-                    <p className="text-[10px] text-muted-foreground">Wholesale estimate from valuation</p>
                   </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 py-2">
+                  <label className="flex items-center gap-2 cursor-pointer" data-testid="toggle-one-owner">
+                    <input type="checkbox" checked={depIsOneOwner} onChange={(e) => setDepIsOneOwner(e.target.checked)} className="rounded border-gray-600 bg-gray-800 text-emerald-500 focus:ring-emerald-500/30 w-4 h-4" />
+                    <span className={`text-xs font-medium ${depIsOneOwner ? "text-emerald-400" : "text-muted-foreground"}`}>1-Owner (+5%)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer" data-testid="toggle-accident">
+                    <input type="checkbox" checked={depHasAccident} onChange={(e) => setDepHasAccident(e.target.checked)} className="rounded border-gray-600 bg-gray-800 text-red-500 focus:ring-red-500/30 w-4 h-4" />
+                    <span className={`text-xs font-medium ${depHasAccident ? "text-red-400" : "text-muted-foreground"}`}>Accident History (-15%)</span>
+                  </label>
+                  {depreciationData?.activeModifiers && depreciationData.activeModifiers.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 ml-auto">
+                      {depreciationData.activeModifiers.map((mod: string) => (
+                        <span key={mod} className="text-[10px] px-2 py-0.5 rounded-full bg-muted/50 border border-white/10 text-muted-foreground">{mod}</span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {depreciationData && parsedMsrp > 0 && (
@@ -2282,21 +2361,29 @@ export default function AppraisalTool() {
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Depreciation Timeline</span>
                         <div className="flex items-center gap-4">
-                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-emerald-500" /><span className="text-[10px] text-muted-foreground">Value</span></div>
-                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-red-500" /><span className="text-[10px] text-muted-foreground">Annual Loss</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-emerald-500" /><span className="text-[10px] text-muted-foreground">Intrinsic AI</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-red-400 opacity-50" /><span className="text-[10px] text-muted-foreground">Wholesale</span></div>
+                          <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-amber-400 opacity-50" /><span className="text-[10px] text-muted-foreground">Retail</span></div>
+                          {depreciationData.retailScatter.length > 0 && (
+                            <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-cyan-400" /><span className="text-[10px] text-muted-foreground">Comps</span></div>
+                          )}
                         </div>
                       </div>
-                      <div className="h-72 w-full" data-testid="depreciation-chart">
+                      <div className="h-80 w-full" data-testid="depreciation-chart">
                         <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={depreciationData.curveData} margin={{ top: 10, right: 50, left: 10, bottom: 5 }}>
+                          <ComposedChart data={depreciationData.curveData} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
                             <defs>
                               <linearGradient id="valueGradient" x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="5%" stopColor="#22c55e" stopOpacity={0.25} />
                                 <stop offset="95%" stopColor="#22c55e" stopOpacity={0.02} />
                               </linearGradient>
-                              <linearGradient id="depLossGradient" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
-                                <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+                              <linearGradient id="wsFloorGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.1} />
+                                <stop offset="95%" stopColor="#ef4444" stopOpacity={0.01} />
+                              </linearGradient>
+                              <linearGradient id="rtRealGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.08} />
+                                <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.01} />
                               </linearGradient>
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
@@ -2307,58 +2394,55 @@ export default function AppraisalTool() {
                               axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
                             />
                             <YAxis
-                              yAxisId="value"
-                              orientation="left"
                               tick={{ fill: '#22c55e', fontSize: 10 }}
                               tickFormatter={(v: number) => `$${(v / 1000).toFixed(0)}k`}
                               tickLine={false}
                               axisLine={{ stroke: 'rgba(34,197,94,0.2)' }}
                               width={50}
                             />
-                            <YAxis
-                              yAxisId="loss"
-                              orientation="right"
-                              tick={{ fill: '#ef4444', fontSize: 10 }}
-                              tickFormatter={(v: number) => `$${(v / 1000).toFixed(0)}k`}
-                              tickLine={false}
-                              axisLine={{ stroke: 'rgba(239,68,68,0.2)' }}
-                              width={50}
-                            />
                             <Tooltip
                               content={({ active, payload, label }: any) => {
                                 if (!active || !payload?.length) return null;
-                                const val = payload.find((p: any) => p.dataKey === "value")?.value as number | undefined;
-                                const dep = payload.find((p: any) => p.dataKey === "depreciation")?.value as number | undefined;
+                                const ws = payload.find((p: any) => p.dataKey === "wholesaleFloor")?.value as number | undefined;
+                                const rt = payload.find((p: any) => p.dataKey === "retailReality")?.value as number | undefined;
+                                const ai = payload.find((p: any) => p.dataKey === "intrinsicAI")?.value as number | undefined;
                                 return (
                                   <div className="bg-[#1a1a2e] border border-white/10 rounded-lg px-3 py-2.5 text-xs space-y-1.5" data-testid="chart-tooltip">
                                     <div className="font-semibold text-white">Year {label}</div>
-                                    {val != null && (
-                                      <>
-                                        <div className="flex justify-between gap-6"><span className="text-muted-foreground">Vehicle Value</span><span className="text-emerald-400 font-bold">${val.toLocaleString()}</span></div>
-                                        <div className="flex justify-between gap-6"><span className="text-muted-foreground">Total Loss from New</span><span className="text-red-400 font-semibold">-${(parsedMsrp - val).toLocaleString()}</span></div>
-                                        <div className="flex justify-between gap-6"><span className="text-muted-foreground">% of MSRP</span><span className="font-semibold">{((val / parsedMsrp) * 100).toFixed(1)}%</span></div>
-                                      </>
-                                    )}
-                                    {dep != null && dep > 0 && (
-                                      <div className="flex justify-between gap-6 border-t border-white/10 pt-1"><span className="text-muted-foreground">Annual Depreciation</span><span className="text-red-400 font-bold">-${dep.toLocaleString()}</span></div>
-                                    )}
+                                    {ws != null && <div className="flex justify-between gap-6"><span className="text-red-400">Wholesale Floor</span><span className="text-red-400 font-bold">${ws.toLocaleString()}</span></div>}
+                                    {ai != null && <div className="flex justify-between gap-6"><span className="text-emerald-400">Intrinsic AI Value</span><span className="text-emerald-400 font-bold">${ai.toLocaleString()}</span></div>}
+                                    {rt != null && <div className="flex justify-between gap-6"><span className="text-amber-400">Retail Reality</span><span className="text-amber-400 font-bold">${rt.toLocaleString()}</span></div>}
+                                    {ai != null && <div className="flex justify-between gap-6 border-t border-white/10 pt-1"><span className="text-muted-foreground">% of MSRP</span><span className="font-semibold">{((ai / parsedMsrp) * 100).toFixed(1)}%</span></div>}
                                   </div>
                                 );
                               }}
                             />
-                            <ReferenceLine x={new Date().getFullYear()} stroke="#22d3ee" strokeDasharray="4 4" yAxisId="value" label={{ value: "NOW", position: "top", fill: "#22d3ee", fontSize: 10 }} />
-                            <Area yAxisId="value" type="monotone" dataKey="value" stroke="#22c55e" fill="url(#valueGradient)" strokeWidth={2.5} dot={(props: any) => {
+                            <ReferenceLine x={new Date().getFullYear()} stroke="#22d3ee" strokeDasharray="4 4" label={{ value: "NOW", position: "top", fill: "#22d3ee", fontSize: 10 }} />
+                            {depreciationData.analogFloor > Math.round(parsedMsrp * 0.05) && (
+                              <ReferenceLine y={depreciationData.analogFloor} stroke="#60a5fa" strokeDasharray="8 4" strokeWidth={1} label={{ value: `Analog Floor $${(depreciationData.analogFloor / 1000).toFixed(1)}k`, position: "right", fill: "#60a5fa", fontSize: 9 }} />
+                            )}
+                            <Area type="monotone" dataKey="retailReality" stroke="#f59e0b" fill="url(#rtRealGrad)" strokeWidth={1} strokeDasharray="4 2" strokeOpacity={0.5} dot={false} name="Retail Reality" />
+                            <Area type="monotone" dataKey="wholesaleFloor" stroke="#ef4444" fill="url(#wsFloorGrad)" strokeWidth={1} strokeDasharray="4 2" strokeOpacity={0.5} dot={false} name="Wholesale Floor" />
+                            <Area type="monotone" dataKey="intrinsicAI" stroke="#22c55e" fill="url(#valueGradient)" strokeWidth={2.5} dot={(props: any) => {
                               const { cx, cy, payload } = props;
                               if (payload.label === "MSRP" || payload.label === "NOW") {
                                 return <circle key={`val-${payload.year}`} cx={cx} cy={cy} r={4} fill={payload.label === "MSRP" ? "#22d3ee" : "#22c55e"} stroke="none" />;
                               }
                               return <circle key={`val-${payload.year}`} cx={cx} cy={cy} r={2} fill="#22c55e" stroke="none" />;
-                            }} name="Value" />
-                            <Area yAxisId="loss" type="monotone" dataKey="depreciation" stroke="#ef4444" fill="url(#depLossGradient)" strokeWidth={2} strokeDasharray="6 3" dot={(props: any) => {
-                              const { cx, cy, payload } = props;
-                              return <circle key={`dep-${payload.year}`} cx={cx} cy={cy} r={2} fill="#ef4444" stroke="none" />;
-                            }} name="Annual Loss" />
-                          </AreaChart>
+                            }} name="Intrinsic AI Value" />
+                            {depreciationData.retailScatter.length > 0 && (
+                              <Scatter
+                                data={depreciationData.retailScatter}
+                                dataKey="compPrice"
+                                fill="#22d3ee"
+                                stroke="#22d3ee"
+                                strokeWidth={1}
+                                opacity={0.7}
+                                name="Retail Comps"
+                                shape={(props: any) => <circle cx={props.cx} cy={props.cy} r={3.5} fill="#22d3ee" fillOpacity={0.6} stroke="#22d3ee" strokeWidth={1} />}
+                              />
+                            )}
+                          </ComposedChart>
                         </ResponsiveContainer>
                       </div>
                     </div>
@@ -2370,30 +2454,26 @@ export default function AppraisalTool() {
                           <thead>
                             <tr className="border-b border-muted/30">
                               <th className="text-left py-2 px-2 text-xs font-medium text-muted-foreground">Period</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Market Value</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">% MSRP Retained</th>
-                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">Annual Loss ($)</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-red-400/70">Wholesale Floor</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-amber-400/70">Retail Reality</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-emerald-400/70">Intrinsic AI</th>
+                              <th className="text-right py-2 px-2 text-xs font-medium text-muted-foreground">% MSRP</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {depreciationData.tableData.map((row, i, arr) => {
-                              const prevValue = i > 0 ? arr[i - 1].value : parsedMsrp;
-                              const annualLoss = prevValue - row.value;
-                              return (
+                            {depreciationData.tableData.map((row, i) => (
                               <tr key={row.year} className={`border-b border-muted/10 ${i === 0 ? "bg-muted/10" : ""}`}>
                                 <td className="py-2 px-2 text-xs font-medium">{row.yearLabel}</td>
-                                <td className="py-2 px-2 text-right text-xs font-semibold">${row.value.toLocaleString()}</td>
+                                <td className="py-2 px-2 text-right text-xs font-semibold text-red-400">${row.wholesaleFloor.toLocaleString()}</td>
+                                <td className="py-2 px-2 text-right text-xs font-semibold text-amber-400">${row.retailReality.toLocaleString()}</td>
+                                <td className="py-2 px-2 text-right text-xs font-semibold text-emerald-400">${row.intrinsicAI.toLocaleString()}</td>
                                 <td className="py-2 px-2 text-right text-xs font-semibold">
                                   <span className={row.retainedPct >= 50 ? "text-green-400" : row.retainedPct >= 25 ? "text-amber-400" : "text-red-400"}>
                                     {row.retainedPct.toFixed(1)}%
                                   </span>
                                 </td>
-                                <td className={`py-2 px-2 text-right text-xs font-semibold ${annualLoss > 0 ? "text-red-400" : annualLoss === 0 ? "text-muted-foreground" : "text-green-400"}`}>
-                                  {annualLoss > 0 ? `-$${annualLoss.toLocaleString()}` : annualLoss === 0 ? "$0" : `+$${Math.abs(annualLoss).toLocaleString()}`}
-                                </td>
                               </tr>
-                              );
-                            })}
+                            ))}
                           </tbody>
                         </table>
                       </div>
