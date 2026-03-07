@@ -1217,6 +1217,43 @@ export default function AppraisalTool() {
     };
   }, [parsedMsrp, decoded?.year, decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.make, decoded?.model, decoded?.trim, decoded?.bodyStyle, decoded?.engineType, spreadCalcs.adjMmr, mileageInput, depHasAccident, depIsOneOwner, comparables]);
 
+  const dataConfidence = useMemo(() => {
+    const sources: string[] = [];
+    if (decoded?.trim) sources.push("NHTSA Trim");
+    if (decoded?.bodyStyle) sources.push("NHTSA Body");
+    if (decoded?.driveType) sources.push("NHTSA Drive");
+    if (decoded?.isAnalogEra !== undefined) sources.push("NHTSA Analog");
+    if (msrpSource && msrpSource.startsWith("Google")) sources.push("SerpApi MSRP");
+    else if (msrpSource === "Local Database" || msrpSource?.includes("Local")) sources.push("Local MSRP");
+    if (regionalSaturation?.cities?.length) sources.push("Regional Saturation");
+
+    const hasNhtsa = !!(decoded?.make && decoded?.model && decoded?.year);
+    const hasSerp = !!(msrpSource && (msrpSource.startsWith("Google") || msrpSource.includes("Local")) && parsedMsrp > 0);
+
+    let level: "HIGH" | "MEDIUM" | "LOW" = "LOW";
+    if (hasNhtsa && hasSerp) level = "HIGH";
+    else if (hasNhtsa || hasSerp) level = "MEDIUM";
+
+    return { level, sources };
+  }, [decoded?.trim, decoded?.bodyStyle, decoded?.driveType, decoded?.isAnalogEra, decoded?.make, decoded?.model, decoded?.year, msrpSource, parsedMsrp, regionalSaturation]);
+
+  const velocityMultiplier = useMemo(() => {
+    if (!regionalSaturation?.cities?.length) return { multiplier: 1.0, reason: null as string | null };
+    const cities = regionalSaturation.cities;
+    const avgCount = regionalSaturation.avgCount || 0;
+    let centralFlCount = 0;
+    for (const c of cities) {
+      const name = (c.city || "").toLowerCase();
+      if (name === "orlando" || name === "dundee") {
+        centralFlCount += c.count;
+      }
+    }
+    if (centralFlCount > 0 && avgCount > 0 && centralFlCount > avgCount * 1.2) {
+      return { multiplier: 1.5, reason: "Central FL inventory rising - 1.5x velocity" };
+    }
+    return { multiplier: 1.0, reason: null };
+  }, [regionalSaturation]);
+
   const velocityData = useMemo(() => {
     const currentMmr = spreadCalcs.adjMmr;
     if (!currentMmr || currentMmr <= 0 || !decoded?.year) return null;
@@ -1249,7 +1286,8 @@ export default function AppraisalTool() {
     }
 
     const mmrForecast = Math.round(currentMmr * (1 - annualDepRate));
-    const monthlyBurn = Math.round(((currentMmr - mmrForecast) / 12) * 100) / 100;
+    const baseMonthlyBurn = Math.round(((currentMmr - mmrForecast) / 12) * 100) / 100;
+    const monthlyBurn = Math.round(baseMonthlyBurn * velocityMultiplier.multiplier * 100) / 100;
     const dailyBurn = Math.round((monthlyBurn / 30) * 100) / 100;
 
     let velocityScore: number;
@@ -1307,8 +1345,10 @@ export default function AppraisalTool() {
       profitExpiryDate,
       annualDepRate,
       segment: isEv ? "EV" : (isLux || isAnalog) ? "Luxury/Analog" : "Standard",
+      velocityMultiplierApplied: velocityMultiplier.multiplier > 1,
+      velocityMultiplierReason: velocityMultiplier.reason,
     };
-  }, [spreadCalcs.adjMmr, spreadCalcs.bestExit, spreadCalcs.landedCost, decoded?.year, decoded?.make, decoded?.model, decoded?.trim, decoded?.engineType]);
+  }, [spreadCalcs.adjMmr, spreadCalcs.bestExit, spreadCalcs.landedCost, decoded?.year, decoded?.make, decoded?.model, decoded?.trim, decoded?.engineType, velocityMultiplier]);
 
   const LOT_INSURANCE_DAILY = 15;
 
@@ -2547,6 +2587,22 @@ export default function AppraisalTool() {
                 <div className="flex items-center gap-2 pb-1 border-b border-cyan-500/30">
                   <TrendingUp className="w-4 h-4 text-cyan-400" />
                   <span className="text-sm font-semibold text-cyan-400">Single-View Valuation Toolbox</span>
+                  <div className="ml-auto flex items-center gap-2">
+                    <div
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider border ${
+                        dataConfidence.level === "HIGH"
+                          ? "bg-green-500/15 border-green-500/40 text-green-400"
+                          : dataConfidence.level === "MEDIUM"
+                          ? "bg-amber-500/15 border-amber-500/40 text-amber-400"
+                          : "bg-zinc-500/15 border-zinc-500/40 text-zinc-400"
+                      }`}
+                      data-testid="badge-data-confidence"
+                      title={`Sources: ${dataConfidence.sources.join(", ") || "None"}`}
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      {dataConfidence.level} Confidence
+                    </div>
+                  </div>
                 </div>
 
                 <div className="space-y-4" data-testid="section-acquisition">
@@ -2914,7 +2970,18 @@ export default function AppraisalTool() {
                       <Activity className="w-3.5 h-3.5 text-purple-400" />
                       <span className="text-xs font-semibold uppercase tracking-wider text-purple-400">Depreciation Velocity</span>
                       <span className="ml-auto text-[10px] text-muted-foreground">{velocityData.segment} segment</span>
+                      {velocityData.velocityMultiplierApplied && (
+                        <span className="text-[10px] font-semibold text-red-400 ml-2 px-1.5 py-0.5 rounded bg-red-500/10 border border-red-500/30" data-testid="badge-velocity-multiplier">
+                          1.5x VELOCITY
+                        </span>
+                      )}
                     </div>
+                    {velocityData.velocityMultiplierReason && (
+                      <div className="flex items-center gap-1.5 text-[10px] text-red-300 bg-red-500/10 rounded px-2 py-1 border border-red-500/20">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        {velocityData.velocityMultiplierReason}
+                      </div>
+                    )}
 
                     <div className="flex items-center gap-6 flex-wrap">
                       <div className="flex flex-col items-center gap-1">

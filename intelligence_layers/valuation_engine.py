@@ -402,6 +402,69 @@ def advanced_strategy_map(current_mmr, mmr_forecast_12mo=None, landed_cost=0,
     }
 
 
+def reconcile_nhtsa_serp(nhtsa_data=None, serp_data=None, regional_data=None):
+    confidence = "LOW"
+    confidence_sources = []
+    trim_for_mmr = None
+    msrp_anchor = None
+    msrp_source = None
+    velocity_multiplier = 1.0
+    velocity_reason = None
+
+    if nhtsa_data:
+        trim_for_mmr = nhtsa_data.get("trim") or nhtsa_data.get("Trim")
+        if trim_for_mmr:
+            confidence_sources.append("NHTSA Trim")
+
+        body_class = nhtsa_data.get("bodyClass") or nhtsa_data.get("BodyClass")
+        if body_class:
+            confidence_sources.append("NHTSA Body Class")
+
+        drive_type = nhtsa_data.get("driveType") or nhtsa_data.get("DriveType")
+        if drive_type:
+            confidence_sources.append("NHTSA Drive Type")
+
+    if serp_data:
+        serp_msrp = serp_data.get("msrp")
+        serp_source = serp_data.get("source", "")
+        if serp_msrp and isinstance(serp_msrp, (int, float)) and serp_msrp > 0:
+            msrp_anchor = int(serp_msrp)
+            msrp_source = serp_source
+            confidence_sources.append("SerpApi MSRP")
+
+    has_nhtsa = bool(nhtsa_data and (trim_for_mmr or nhtsa_data.get("make") or nhtsa_data.get("Make")))
+    has_serp = bool(msrp_anchor and msrp_anchor > 0)
+    if has_nhtsa and has_serp:
+        confidence = "HIGH"
+    elif has_nhtsa or has_serp:
+        confidence = "MEDIUM"
+
+    if regional_data and isinstance(regional_data, dict):
+        cities = regional_data.get("cities", [])
+        if cities and len(cities) >= 1:
+            orlando_count = 0
+            for c in cities:
+                city_name = (c.get("city") or "").lower()
+                if city_name in ("orlando", "dundee"):
+                    orlando_count += c.get("count", 0)
+            avg_count = regional_data.get("avgCount", 0)
+            if avg_count <= 0 and len(cities) > 0:
+                avg_count = sum(c.get("count", 0) for c in cities) / len(cities)
+            if orlando_count > 0 and avg_count > 0 and orlando_count > avg_count * 1.2:
+                velocity_multiplier = 1.5
+                velocity_reason = "Central FL inventory rising - 1.5x velocity applied"
+
+    return {
+        "confidence": confidence,
+        "confidence_sources": confidence_sources,
+        "trim_for_mmr": trim_for_mmr,
+        "msrp_anchor": msrp_anchor,
+        "msrp_source": msrp_source,
+        "velocity_multiplier": velocity_multiplier,
+        "velocity_reason": velocity_reason,
+    }
+
+
 def full_valuation(base_value, source, predicted_autograde=None,
                    critical_flag=False, target_profit=2000, title=None):
     mmr = adjusted_mmr(base_value, predicted_autograde, critical_flag)
