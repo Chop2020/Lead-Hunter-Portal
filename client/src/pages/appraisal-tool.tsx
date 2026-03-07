@@ -2141,6 +2141,28 @@ export default function AppraisalTool() {
 
               {hasValuation ? (
                 <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground font-medium">ADJ MMR ($)</label>
+                    <div className="relative max-w-sm">
+                      <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
+                      <Input
+                        data-testid="input-spread-adj-mmr"
+                        placeholder="Enter Adjusted MMR"
+                        value={spreadAdjMmr}
+                        onChange={(e) => setSpreadAdjMmr(e.target.value.replace(/[^0-9.]/g, ""))}
+                        className="pl-9 text-lg h-11 font-semibold border-cyan-500/30 focus:border-cyan-500"
+                      />
+                    </div>
+                    {spreadCalcs.adjMmr > 0 && spreadCalcs.landedCost > 0 && (
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="text-[10px] text-muted-foreground">Market Buffer:</span>
+                        <span data-testid="text-spread-market-buffer" className={`text-xs font-bold ${(spreadCalcs.marketBuffer ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {(spreadCalcs.marketBuffer ?? 0) >= 0 ? "+" : "-"}${Math.abs(spreadCalcs.marketBuffer ?? 0).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -2176,18 +2198,22 @@ export default function AppraisalTool() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
                     <span data-testid="text-valuation-source" className={`flex items-center gap-1 px-2 py-0.5 rounded-full border ${effectiveValues.source === "ADJ MMR" ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-400" : "border-muted/30 bg-muted/10"}`}>
                       {effectiveValues.source === "ADJ MMR" ? <Activity className="w-3 h-3" /> : <Info className="w-3 h-3" />}
                       <span className="font-medium">{effectiveValues.source === "ADJ MMR" ? "Anchored to ADJ MMR" : "AI Estimate"}</span>
                       {effectiveValues.source === "ADJ MMR" && <span className="text-muted-foreground">(WS×1.18=PP, WS×1.38=RT)</span>}
                     </span>
-                    <span data-testid="text-condition-grade-display" className="flex items-center gap-1">
-                      Grade: <span className="font-medium text-foreground">{decoded!.conditionGrade}/5</span>
-                    </span>
-                    <span className="flex items-center gap-1">
-                      Miles: <span className="font-medium text-foreground">{decoded!.mileageIsActual ? "" : "~"}{(decoded!.mileageUsed || 0).toLocaleString()} {decoded!.mileageIsActual ? "(actual)" : "(est.)"}</span>
-                    </span>
+                    {decoded && (
+                      <>
+                        <span data-testid="text-condition-grade-display" className="flex items-center gap-1">
+                          Grade: <span className="font-medium text-foreground">{decoded.conditionGrade}/5</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          Miles: <span className="font-medium text-foreground">{decoded.mileageIsActual ? "" : "~"}{(decoded.mileageUsed || 0).toLocaleString()} {decoded.mileageIsActual ? "(actual)" : "(est.)"}</span>
+                        </span>
+                      </>
+                    )}
                   </div>
                   {decoded!.valuationNote && (
                     <p data-testid="text-valuation-note" className="text-xs text-muted-foreground italic">
@@ -2199,39 +2225,54 @@ export default function AppraisalTool() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Wholesale (Auction)
-                    </label>
-                    <Input
-                      value=""
-                      readOnly
-                      className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
-                    />
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-muted-foreground font-medium">ADJ MMR ($)</label>
+                    <div className="relative max-w-sm">
+                      <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
+                      <Input
+                        data-testid="input-spread-adj-mmr-empty"
+                        placeholder="Enter Adjusted MMR"
+                        value={spreadAdjMmr}
+                        onChange={(e) => setSpreadAdjMmr(e.target.value.replace(/[^0-9.]/g, ""))}
+                        className="pl-9 text-lg h-11 font-semibold border-cyan-500/30 focus:border-cyan-500"
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Private Party
-                    </label>
-                    <Input
-                      value=""
-                      readOnly
-                      className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Dealer Retail
-                    </label>
-                    <Input
-                      value=""
-                      readOnly
-                      className="bg-muted/50 cursor-default"
-                      placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Wholesale (Auction)
+                      </label>
+                      <Input
+                        value=""
+                        readOnly
+                        className="bg-muted/50 cursor-default"
+                        placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Private Party
+                      </label>
+                      <Input
+                        value=""
+                        readOnly
+                        className="bg-muted/50 cursor-default"
+                        placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                        Dealer Retail
+                      </label>
+                      <Input
+                        value=""
+                        readOnly
+                        className="bg-muted/50 cursor-default"
+                        placeholder={decoded ? (decodeMutation.isPending ? "Estimating..." : "N/A") : "Awaiting decode"}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -2582,28 +2623,6 @@ export default function AppraisalTool() {
                   <div className="flex items-center gap-2 pb-1 border-b">
                     <Zap className="w-3.5 h-3.5 text-purple-400" />
                     <span className="text-xs font-semibold uppercase tracking-wider text-purple-400">Section B — Market Intelligence (The Toolbox)</span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs text-muted-foreground font-medium">ADJ MMR ($)</label>
-                    <div className="relative max-w-sm">
-                      <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-400" />
-                      <Input
-                        data-testid="input-spread-adj-mmr"
-                        placeholder="Enter Adjusted MMR"
-                        value={spreadAdjMmr}
-                        onChange={(e) => setSpreadAdjMmr(e.target.value.replace(/[^0-9.]/g, ""))}
-                        className="pl-9 text-lg h-11 font-semibold border-purple-500/30 focus:border-purple-500"
-                      />
-                    </div>
-                    {spreadCalcs.adjMmr > 0 && spreadCalcs.landedCost > 0 && (
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] text-muted-foreground">Market Buffer:</span>
-                        <span data-testid="text-spread-market-buffer" className={`text-xs font-bold ${(spreadCalcs.marketBuffer ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                          {(spreadCalcs.marketBuffer ?? 0) >= 0 ? "+" : "-"}${Math.abs(spreadCalcs.marketBuffer ?? 0).toLocaleString()}
-                        </span>
-                      </div>
-                    )}
                   </div>
 
                   <div className="space-y-2">
