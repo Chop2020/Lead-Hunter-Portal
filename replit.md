@@ -45,7 +45,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
 -   **OpenAI GPT-4o-mini**: For AI-powered lead motivation and valuation analysis.
 -   **Twilio**: For SMS communication.
 -   **SerpAPI (Google Search)**: For Google-based MSRP lookups via `scrapers/google_msrp_scraper.py`.
--   **NHTSA API**: For VIN decoding.
+-   **NHTSA vPIC API**: For VIN decoding via `DecodeVinValuesExtended` endpoint. Backend route and standalone Python module (`scrapers/vin_decoder.py`). Extracts Make, Model, Model Year, Trim, Body Class, Drive Type, Engine Cylinders. Adds `isAnalogEra` flag (true for 1995-2012 vehicles) and `msrpSearchString` (clean string for MSRP lookup, e.g. "2016 Lexus LX570 Luxury SUV").
 -   **Google Sheets API**: For exporting leads.
 -   **Drizzle ORM + Drizzle Kit**: For database management.
 -   **`ws` library**: For WebSocket communication.

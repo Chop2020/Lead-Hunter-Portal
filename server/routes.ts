@@ -1319,9 +1319,9 @@ Return ONLY valid JSON.`;
       }
 
       if (!data) {
-        log(`Decoding VIN: ${cleaned} via NHTSA API directly`, "vin");
+        log(`Decoding VIN: ${cleaned} via NHTSA vPIC DecodeVinValuesExtended API`, "vin");
         try {
-          const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleaned}?format=json`;
+          const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${cleaned}?format=json`;
           const nhtsaResponse = await fetch(nhtsaUrl, {
             headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
           });
@@ -1390,7 +1390,30 @@ Return ONLY valid JSON.`;
       const vehicleType = pick(data.VehicleType, data.vehicle_type);
       const msrp = pick(data.BasePrice, data.base_price, data.MSRP, data.msrp);
 
-      log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}`, "vin");
+      const yearInt = year ? parseInt(year) : null;
+      const isAnalogEra = yearInt !== null && yearInt >= 1995 && yearInt <= 2012;
+
+      const msrpSearchParts: string[] = [];
+      if (year) msrpSearchParts.push(year);
+      if (make) msrpSearchParts.push(make);
+      if (model) msrpSearchParts.push(model);
+      if (trim) msrpSearchParts.push(trim);
+      if (bodyStyle) {
+        const bl = bodyStyle.toLowerCase();
+        const simplified = bl.includes("sport utility") || bl.includes("suv") ? "SUV"
+          : bl.includes("pickup") ? "Truck"
+          : bl.includes("sedan") ? "Sedan"
+          : bl.includes("coupe") ? "Coupe"
+          : bl.includes("convertible") ? "Convertible"
+          : bl.includes("wagon") ? "Wagon"
+          : bl.includes("van") || bl.includes("minivan") ? "Van"
+          : bl.includes("hatchback") ? "Hatchback"
+          : bodyStyle;
+        msrpSearchParts.push(simplified);
+      }
+      const msrpSearchString = msrpSearchParts.length > 0 ? msrpSearchParts.join(" ") : null;
+
+      log(`VIN decode parsed for ${cleaned}: year=${year}, make=${make}, model=${model}, trim=${trim}, body=${bodyStyle}, engine=${engineType}, analogEra=${isAnalogEra}, msrpSearch="${msrpSearchString}"`, "vin");
 
       let nhtsaHistory: any = null;
       if (year && make && model) {
@@ -1599,6 +1622,8 @@ Respond ONLY with valid JSON (no markdown):
         mileageUsed: actualMileage || (year ? (new Date().getFullYear() - parseInt(year)) * 12000 : null),
         mileageIsActual: !!actualMileage,
         nhtsaHistory,
+        isAnalogEra,
+        msrpSearchString,
       });
     } catch (error: any) {
       log(`VIN decode error: ${error.message}`, "vin");
