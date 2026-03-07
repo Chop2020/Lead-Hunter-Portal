@@ -4471,6 +4471,39 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/regional-saturation", async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        modelString: z.string().min(1),
+      });
+      const body = schema.parse(req.body);
+
+      const serpKey = process.env.SERPAPI_KEY;
+      if (!serpKey) {
+        res.json({ cities: [], warnings: [], error: "SERPAPI_KEY not configured" });
+        return;
+      }
+
+      const { execFile } = await import("child_process");
+      const { promisify } = await import("util");
+      const execFileAsync = promisify(execFile);
+      const { resolve: resolvePath } = await import("path");
+      const scraperPath = resolvePath(process.cwd(), "scrapers", "serp_market_scout.py");
+
+      const { stdout } = await execFileAsync("python3", [scraperPath, "saturation", body.modelString], {
+        timeout: 60000,
+        env: { ...process.env },
+      });
+
+      const result = JSON.parse(stdout.trim());
+      log(`Regional saturation for "${body.modelString}": ${JSON.stringify(result.cities?.map((c: any) => `${c.city}:${c.count}`))}`, "saturation");
+      res.json(result);
+    } catch (error: any) {
+      log(`Regional saturation error: ${error.message}`, "saturation");
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/market-intel", async (req: Request, res: Response) => {
     try {
       const marketSchema = z.object({

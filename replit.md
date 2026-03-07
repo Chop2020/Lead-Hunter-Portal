@@ -44,7 +44,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
 -   **Apify Client**: Used for scraping various online marketplaces.
 -   **OpenAI GPT-4o-mini**: For AI-powered lead motivation and valuation analysis.
 -   **Twilio**: For SMS communication.
--   **SerpAPI (Google Search)**: For Google-based MSRP lookups via `scrapers/google_msrp_scraper.py`.
+-   **SerpAPI (Google Search)**: For Google-based MSRP lookups via `scrapers/google_msrp_scraper.py`. Also powers `scrapers/serp_market_scout.py` which provides `get_msrp_serp(query)` (answer box / knowledge graph MSRP extraction) and `get_regional_saturation(model_string)` (concurrent Google searches across Miami, Orlando, Tampa, Jacksonville for Cars.com/AutoTrader inventory counts). API: `POST /api/regional-saturation`. UI: 4-bar chart on Appraisal Tool with color-coded inventory levels and saturation warnings when any city has 5x more results than the lowest.
 -   **NHTSA vPIC API**: For VIN decoding via `DecodeVinValuesExtended` endpoint. Backend route and standalone Python module (`scrapers/vin_decoder.py`). Extracts Make, Model, Model Year, Trim, Body Class, Drive Type, Engine Cylinders. Adds `isAnalogEra` flag (true for 1995-2012 vehicles) and `msrpSearchString` (clean string for MSRP lookup, e.g. "2016 Lexus LX570 Luxury SUV").
 -   **Google Sheets API**: For exporting leads.
 -   **Drizzle ORM + Drizzle Kit**: For database management.

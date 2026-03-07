@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2 } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter } from "recharts";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter, BarChart, Bar, Cell } from "recharts";
 
 const TRANSPORT_BUFFER = 1200;
 const PSI_FEE = 150;
@@ -627,6 +627,8 @@ export default function AppraisalTool() {
   const [retailCeiling, setRetailCeiling] = useState<number | null>(s?.retailCeiling ?? null);
   const [marketIntelListings, setMarketIntelListings] = useState<number | null>(s?.marketIntelListings ?? null);
   const [showMmrOverlay, setShowMmrOverlay] = useState(false);
+  const [regionalSaturation, setRegionalSaturation] = useState<{ cities: Array<{ city: string; count: number }>; warnings: string[]; maxCount: number; avgCount: number } | null>(s?.regionalSaturation ?? null);
+  const [saturationLoading, setSaturationLoading] = useState(false);
   const [depIsOneOwner, setDepIsOneOwner] = useState(s?.depIsOneOwner ?? false);
   const [depHasAccident, setDepHasAccident] = useState(s?.depHasAccident ?? false);
   const [msrpOverride, setMsrpOverride] = useState(s?.msrpOverride ?? "");
@@ -647,7 +649,7 @@ export default function AppraisalTool() {
         spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
         spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
         reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
-        depIsOneOwner, depHasAccident,
+        depIsOneOwner, depHasAccident, regionalSaturation,
       }));
     } catch {}
   }, [searchTab, vinInput, mmyYear, mmyMake, mmyModel, mmyTrim, mileageInput, conditionGrade,
@@ -659,7 +661,7 @@ export default function AppraisalTool() {
     spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
     spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
     reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
-    depIsOneOwner, depHasAccident]);
+    depIsOneOwner, depHasAccident, regionalSaturation]);
 
   const handleClearAppraisal = useCallback(() => {
     sessionStorage.removeItem("appraisal_state");
@@ -704,6 +706,7 @@ export default function AppraisalTool() {
     setExpandedRecalls({});
     setRetailCeiling(null);
     setMarketIntelListings(null);
+    setRegionalSaturation(null);
     setShowMmrOverlay(false);
     setDepIsOneOwner(false);
     setDepHasAccident(false);
@@ -3227,6 +3230,118 @@ export default function AppraisalTool() {
                       </div>
                     </div>
                   </div>
+                </div>
+              </Card>
+            )}
+
+            {decoded && (decoded.make || decoded.model) && (
+              <Card className="overflow-visible">
+                <div className="p-4 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between pb-1 border-b">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-amber-500" />
+                      <span className="text-sm font-medium">Regional Inventory Heatmap</span>
+                      <span className="text-xs text-muted-foreground">FL Market Saturation</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      disabled={saturationLoading}
+                      data-testid="button-scan-saturation"
+                      onClick={async () => {
+                        const modelStr = [decoded.year, decoded.make, decoded.model].filter(Boolean).join(" ");
+                        if (!modelStr) return;
+                        setSaturationLoading(true);
+                        try {
+                          const res = await apiRequest("POST", "/api/regional-saturation", { modelString: modelStr });
+                          const data = await res.json();
+                          setRegionalSaturation(data);
+                        } catch (err: any) {
+                          toast({ title: "Saturation scan failed", description: err.message, variant: "destructive" });
+                        } finally {
+                          setSaturationLoading(false);
+                        }
+                      }}
+                    >
+                      {saturationLoading ? <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Scanning...</> : "Scan FL Markets"}
+                    </Button>
+                  </div>
+
+                  {!regionalSaturation && !saturationLoading && (
+                    <div className="text-center py-6 text-muted-foreground text-xs">
+                      Click "Scan FL Markets" to check inventory levels across Miami, Orlando, Tampa & Jacksonville
+                    </div>
+                  )}
+
+                  {saturationLoading && (
+                    <div className="flex items-center justify-center py-8 gap-2 text-muted-foreground text-xs">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Querying Cars.com & AutoTrader inventory across 4 FL markets...
+                    </div>
+                  )}
+
+                  {regionalSaturation && regionalSaturation.cities?.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="h-48 w-full" data-testid="chart-regional-saturation">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={regionalSaturation.cities} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                            <XAxis dataKey="city" tick={{ fontSize: 11, fill: "#94a3b8" }} />
+                            <YAxis tick={{ fontSize: 10, fill: "#64748b" }} />
+                            <Tooltip
+                              contentStyle={{ backgroundColor: "#1e293b", border: "1px solid #334155", borderRadius: "8px", fontSize: "12px" }}
+                              labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
+                              formatter={(value: number) => [`${value.toLocaleString()} results`, "Inventory"]}
+                            />
+                            <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={60}>
+                              {regionalSaturation.cities.map((entry: { city: string; count: number }, index: number) => {
+                                const maxCount = regionalSaturation.maxCount || 1;
+                                const ratio = entry.count / maxCount;
+                                const color = ratio >= 0.8 ? "#ef4444" : ratio >= 0.5 ? "#f59e0b" : "#22c55e";
+                                return <Cell key={`cell-${index}`} fill={color} />;
+                              })}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-2 text-center">
+                        {regionalSaturation.cities.map((c: { city: string; count: number }) => {
+                          const maxCount = regionalSaturation.maxCount || 1;
+                          const ratio = c.count / maxCount;
+                          const color = ratio >= 0.8 ? "text-red-400" : ratio >= 0.5 ? "text-amber-400" : "text-green-400";
+                          return (
+                            <div key={c.city} className="rounded-md border px-2 py-2 space-y-0.5">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{c.city}</div>
+                              <div className={`text-sm font-bold ${color}`} data-testid={`text-saturation-${c.city.toLowerCase()}`}>
+                                {c.count.toLocaleString()}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">results</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {regionalSaturation.warnings && regionalSaturation.warnings.length > 0 && (
+                        <div className="space-y-1.5">
+                          {regionalSaturation.warnings.map((w: string, i: number) => (
+                            <div key={i} className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2" data-testid={`warning-saturation-${i}`}>
+                              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                              <span className="text-xs text-red-300">{w}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {regionalSaturation.warnings?.length === 0 && (
+                        <div className="flex items-center gap-2 rounded-md border border-green-500/30 bg-green-500/10 px-3 py-2">
+                          <ShieldCheck className="w-4 h-4 text-green-400" />
+                          <span className="text-xs text-green-300">Balanced inventory across FL markets — no saturation warnings</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </Card>
             )}
