@@ -4518,54 +4518,6 @@ print(json.dumps(r, default=str))
     }
   });
 
-  app.post("/api/regional-heatmap", async (req: Request, res: Response) => {
-    try {
-      const heatmapSchema = z.object({
-        make: z.string().min(1),
-        model: z.string().min(1),
-        year: z.number().int().min(1900).max(2030),
-      });
-      const body = heatmapSchema.parse(req.body);
-
-      const { execFile } = await import("child_process");
-      const { promisify } = await import("util");
-      const execFileAsync = promisify(execFile);
-
-      const script = `
-import json, sys
-from scrapers.market_velocity import get_regional_heatmap
-r = get_regional_heatmap(
-    make=sys.argv[1],
-    model=sys.argv[2],
-    year=int(sys.argv[3])
-)
-print(json.dumps(r, default=str))
-`;
-      const { stdout, stderr } = await execFileAsync("python3", [
-        "-c", script,
-        body.make,
-        body.model,
-        String(body.year),
-      ], { encoding: "utf-8", timeout: 600000 });
-
-      const lines = stdout.trim().split("\n");
-      const jsonLine = lines[lines.length - 1];
-      let parsed: any;
-      try {
-        parsed = JSON.parse(jsonLine);
-      } catch (_e) {
-        return res.status(500).json({ message: "Invalid response from regional heatmap", detail: stderr || stdout });
-      }
-
-      res.json(parsed);
-    } catch (error: any) {
-      if (error.name === "ZodError") {
-        return res.status(400).json({ message: "Invalid request", errors: error.errors });
-      }
-      res.status(500).json({ message: error.message });
-    }
-  });
-
   app.post("/api/appraisal/push-to-pipeline", async (req: Request, res: Response) => {
     try {
       const pushSchema = z.object({
