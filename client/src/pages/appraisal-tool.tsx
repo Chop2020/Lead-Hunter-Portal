@@ -606,9 +606,6 @@ export default function AppraisalTool() {
   const [leadListingUrl, setLeadListingUrl] = useState<string | null>(s?.leadListingUrl ?? null);
   const [leadTitle, setLeadTitle] = useState<string | null>(s?.leadTitle ?? null);
   const [prefillApplied, setPrefillApplied] = useState(s?.prefillApplied ?? false);
-  const [profitBuyPrice, setProfitBuyPrice] = useState(s?.profitBuyPrice ?? "");
-  const [profitReconCost, setProfitReconCost] = useState(s?.profitReconCost ?? "0");
-  const [profitAdditionalCost, setProfitAdditionalCost] = useState(s?.profitAdditionalCost ?? "0");
   const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
   const [bidTargetProfit, setBidTargetProfit] = useState(s?.bidTargetProfit ?? "2000");
   const [hammerPriceInput, setHammerPriceInput] = useState(s?.hammerPriceInput ?? "");
@@ -648,7 +645,6 @@ export default function AppraisalTool() {
         decoded, checkedItems: Array.from(checkedItems), compArea, comparables,
         numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage,
         leadAskingPrice, leadListingUrl, leadTitle, prefillApplied,
-        profitBuyPrice, profitReconCost, profitAdditionalCost,
         auctionSource, bidTargetProfit, hammerPriceInput,
         spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
         spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
@@ -660,7 +656,6 @@ export default function AppraisalTool() {
     decoded, checkedItems, compArea, comparables,
     numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage,
     leadAskingPrice, leadListingUrl, leadTitle, prefillApplied,
-    profitBuyPrice, profitReconCost, profitAdditionalCost,
     auctionSource, bidTargetProfit, hammerPriceInput,
     spreadBidPrice, spreadTransport, spreadDealerFee, isDealerRep,
     spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
@@ -691,9 +686,6 @@ export default function AppraisalTool() {
     setLeadListingUrl(null);
     setLeadTitle(null);
     setPrefillApplied(false);
-    setProfitBuyPrice("");
-    setProfitReconCost("0");
-    setProfitAdditionalCost("0");
     setAuctionSource("hibid");
     setBidTargetProfit("2000");
     setHammerPriceInput("");
@@ -4099,125 +4091,6 @@ export default function AppraisalTool() {
               );
             })()}
 
-            {(() => {
-              const buyPrice = parseFloat(profitBuyPrice.replace(/,/g, "")) || 0;
-              const reconCost = parseFloat(profitReconCost.replace(/,/g, "")) || 0;
-              const additionalCost = parseFloat(profitAdditionalCost.replace(/,/g, "")) || 0;
-              const totalInvestment = buyPrice + reconCost + additionalCost;
-              const projectedSalePrice = adjustedRetail ?? (effectiveValues.retail || 0);
-              const estimatedProfit = projectedSalePrice - totalInvestment;
-              const profitMargin = projectedSalePrice > 0 ? (estimatedProfit / projectedSalePrice) * 100 : 0;
-              const hasBuyPrice = buyPrice > 0;
-
-              return (
-                <Card className="overflow-visible" data-testid="card-profit-calculator">
-                  <div className="p-4 sm:p-6 space-y-5">
-                    <div className="flex items-center gap-2 pb-1 border-b">
-                      <Calculator className="w-4 h-4 text-green-500" />
-                      <span className="text-sm font-medium">Profit Calculator</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Enter your target buy price and estimated costs to calculate projected profit based on the valuation results.
-                    </p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                          Target Buy Price ($)
-                        </label>
-                        <div className="relative">
-                          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                          <Input
-                            data-testid="input-profit-buy-price"
-                            placeholder="e.g. 5000"
-                            value={profitBuyPrice}
-                            onChange={(e) => setProfitBuyPrice(e.target.value.replace(/[^0-9.]/g, ""))}
-                            className="pl-9 text-sm"
-                          />
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                          Est. Reconditioning ($)
-                        </label>
-                        <div className="relative">
-                          <Wrench className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                          <Input
-                            data-testid="input-profit-recon-cost"
-                            placeholder="0"
-                            value={profitReconCost}
-                            onChange={(e) => setProfitReconCost(e.target.value.replace(/[^0-9.]/g, ""))}
-                            className="pl-9 text-sm"
-                          />
-                        </div>
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                          Additional Costs ($)
-                        </label>
-                        <div className="relative">
-                          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                          <Input
-                            data-testid="input-profit-additional-cost"
-                            placeholder="0"
-                            value={profitAdditionalCost}
-                            onChange={(e) => setProfitAdditionalCost(e.target.value.replace(/[^0-9.]/g, ""))}
-                            className="pl-9 text-sm"
-                          />
-                        </div>
-                        <p className="text-xs text-muted-foreground">Transport, auction fees, etc.</p>
-                      </div>
-                    </div>
-
-                    {hasBuyPrice && (
-                      <div className="border-t pt-4 space-y-3">
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Investment</label>
-                            <div
-                              data-testid="text-profit-total-investment"
-                              className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold"
-                            >
-                              ${totalInvestment.toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Projected Sale</label>
-                            <div
-                              data-testid="text-profit-projected-sale"
-                              className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-blue-500"
-                            >
-                              ${projectedSalePrice.toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Est. Profit</label>
-                            <div
-                              data-testid="text-profit-estimated"
-                              className={`rounded-md border px-3 py-2 text-base font-semibold ${estimatedProfit >= 0 ? "text-green-500 bg-green-500/5" : "text-red-500 bg-red-500/5"}`}
-                            >
-                              {estimatedProfit >= 0 ? "" : "-"}${Math.abs(estimatedProfit).toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Profit Margin</label>
-                            <div
-                              data-testid="text-profit-margin"
-                              className={`rounded-md border px-3 py-2 text-base font-semibold ${estimatedProfit >= 0 ? "text-green-500 bg-green-500/5" : "text-red-500 bg-red-500/5"}`}
-                            >
-                              {profitMargin >= 0 ? "" : "-"}{Math.abs(profitMargin).toFixed(1)}%
-                            </div>
-                          </div>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          Projected sale price is based on the {adjustedRetail !== null && totalRetailDeductions > 0 ? "adjusted " : ""}dealer retail valuation. Actual results may vary based on market conditions and time to sell.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              );
-            })()}
           </>
         )}
 
