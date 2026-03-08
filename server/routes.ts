@@ -4545,9 +4545,10 @@ print(json.dumps(r, default=str))
       const scraperPath = resolvePath(process.cwd(), "scrapers", "report_generator.py");
       const inputData = JSON.stringify(validatedData);
 
+      const { spawn } = await import("child_process");
       let result = "";
       await new Promise<void>((resolve, reject) => {
-        const proc = require("child_process").spawn("python3", [scraperPath, "pdf"], {
+        const proc = spawn("python3", [scraperPath, "pdf"], {
           env: { ...process.env },
         });
         proc.stdin.write(inputData);
@@ -4599,16 +4600,15 @@ print(json.dumps(r, default=str))
       });
       const body = schema.parse(req.body);
 
-      const { execFile } = await import("child_process");
       const { resolve: resolvePath } = await import("path");
       const scraperPath = resolvePath(process.cwd(), "scrapers", "report_generator.py");
 
       const inputData = JSON.stringify(body.reportData);
+      const { spawn: spawnSms } = await import("child_process");
       let result = "";
       await new Promise<void>((resolve, reject) => {
-        const proc = require("child_process").spawn("python3", [scraperPath, "sms"], {
+        const proc = spawnSms("python3", [scraperPath, "sms"], {
           env: { ...process.env },
-          timeout: 10000,
         });
         proc.stdin.write(inputData);
         proc.stdin.end();
@@ -4618,6 +4618,7 @@ print(json.dumps(r, default=str))
           else reject(new Error(`SMS gen exited with code ${code}`));
         });
         proc.on("error", reject);
+        setTimeout(() => reject(new Error("SMS generation timed out")), 10000);
       });
 
       const parsed = JSON.parse(result.trim());
