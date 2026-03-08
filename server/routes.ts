@@ -4504,6 +4504,136 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/appraisal-report/pdf", async (req: Request, res: Response) => {
+    try {
+      const reportSchema = z.object({
+        vin: z.string().default(""),
+        year: z.union([z.string(), z.number()]).default(""),
+        make: z.string().default(""),
+        model: z.string().default(""),
+        trim: z.string().default(""),
+        bodyStyle: z.string().default(""),
+        driveType: z.string().default(""),
+        mileage: z.number().default(0),
+        conditionGrade: z.number().default(3),
+        msrp: z.number().default(0),
+        wholesale: z.number().default(0),
+        privateParty: z.number().default(0),
+        dealerRetail: z.number().default(0),
+        adjMmr: z.number().default(0),
+        landedCost: z.number().default(0),
+        netProfit: z.number().nullable().default(null),
+        marketBuffer: z.number().nullable().default(null),
+        maxBid: z.number().nullable().default(null),
+        dataConfidence: z.string().default("LOW"),
+        velocityScore: z.number().nullable().default(null),
+        exitStrategy: z.string().nullable().default(null),
+        strategyColor: z.string().nullable().default(null),
+        strategyLabel: z.string().nullable().default(null),
+        daysToBreakeven: z.number().nullable().default(null),
+        depreciationTable: z.array(z.object({
+          yearLabel: z.string(),
+          wholesaleFloor: z.number(),
+          retailReality: z.number(),
+          intrinsicAI: z.number(),
+          retainedPct: z.number(),
+        })).default([]),
+      });
+      const validatedData = reportSchema.parse(req.body);
+
+      const { resolve: resolvePath } = await import("path");
+      const scraperPath = resolvePath(process.cwd(), "scrapers", "report_generator.py");
+      const inputData = JSON.stringify(validatedData);
+
+      let result = "";
+      await new Promise<void>((resolve, reject) => {
+        const proc = require("child_process").spawn("python3", [scraperPath, "pdf"], {
+          env: { ...process.env },
+        });
+        proc.stdin.write(inputData);
+        proc.stdin.end();
+        proc.stdout.on("data", (d: Buffer) => { result += d.toString(); });
+        proc.stderr.on("data", (d: Buffer) => { log(`PDF gen stderr: ${d.toString()}`, "report"); });
+        proc.on("close", (code: number) => {
+          if (code === 0) resolve();
+          else reject(new Error(`PDF generation exited with code ${code}`));
+        });
+        proc.on("error", reject);
+        setTimeout(() => reject(new Error("PDF generation timed out")), 30000);
+      });
+
+      const parsed = JSON.parse(result.trim());
+      if (parsed.error) {
+        res.status(500).json({ error: parsed.error });
+        return;
+      }
+
+      const pdfBuffer = Buffer.from(parsed.pdf_base64, "base64");
+      const vehicle = [req.body.year, req.body.make, req.body.model].filter(Boolean).join("_");
+      const filename = `Sentinel_Appraisal_${vehicle || "Report"}.pdf`;
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Content-Length", pdfBuffer.length);
+      res.send(pdfBuffer);
+    } catch (error: any) {
+      log(`PDF report error: ${error.message}`, "report");
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/appraisal-report/sms", async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        phoneNumber: z.string().min(10),
+        reportData: z.object({
+          year: z.union([z.string(), z.number()]).default(""),
+          make: z.string().default(""),
+          model: z.string().default(""),
+          trim: z.string().default(""),
+          msrp: z.number().default(0),
+          adjMmr: z.number().default(0),
+          strategyLabel: z.string().nullable().default(null),
+          exitStrategy: z.string().nullable().default(null),
+        }).passthrough(),
+      });
+      const body = schema.parse(req.body);
+
+      const { execFile } = await import("child_process");
+      const { resolve: resolvePath } = await import("path");
+      const scraperPath = resolvePath(process.cwd(), "scrapers", "report_generator.py");
+
+      const inputData = JSON.stringify(body.reportData);
+      let result = "";
+      await new Promise<void>((resolve, reject) => {
+        const proc = require("child_process").spawn("python3", [scraperPath, "sms"], {
+          env: { ...process.env },
+          timeout: 10000,
+        });
+        proc.stdin.write(inputData);
+        proc.stdin.end();
+        proc.stdout.on("data", (d: Buffer) => { result += d.toString(); });
+        proc.on("close", (code: number) => {
+          if (code === 0) resolve();
+          else reject(new Error(`SMS gen exited with code ${code}`));
+        });
+        proc.on("error", reject);
+      });
+
+      const parsed = JSON.parse(result.trim());
+      const message = parsed.message;
+
+      const { sendSms } = await import("./sms");
+      await sendSms(body.phoneNumber, message);
+
+      log(`Appraisal SMS sent to ${body.phoneNumber}: ${message.substring(0, 60)}...`, "report");
+      res.json({ success: true, message });
+    } catch (error: any) {
+      log(`Appraisal SMS error: ${error.message}`, "report");
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/market-intel", async (req: Request, res: Response) => {
     try {
       const marketSchema = z.object({

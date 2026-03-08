@@ -198,7 +198,7 @@ export default function LeadHunter() {
   });
 
   const handleLaunch = () => {
-    if (!sources.craigslist && !sources.facebook && !sources.reddit && !sources.offerup && !sources.hibid) {
+    if (!sources.craigslist && !sources.facebook && !sources.reddit && !sources.offerup && !sources.hibid && !sources.carsandbids) {
       toast({
         title: "Source Required",
         description: "Select at least one marketplace source to search.",

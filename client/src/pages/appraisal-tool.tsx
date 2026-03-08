@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2 } from "lucide-react";
+import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2, Share2, FileText, MessageSquare, Send } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter, BarChart, Bar, Cell } from "recharts";
 
@@ -635,6 +635,10 @@ export default function AppraisalTool() {
   const [msrpSource, setMsrpSource] = useState<string>(s?.msrpSource ?? "");
   const [msrpLoading, setMsrpLoading] = useState(false);
   const [showVinWarning, setShowVinWarning] = useState(false);
+  const [showShareDialog, setShowShareDialog] = useState(false);
+  const [shareMode, setShareMode] = useState<"menu" | "sms">("menu");
+  const [sharePhoneNumber, setSharePhoneNumber] = useState("");
+  const [shareSending, setShareSending] = useState(false);
   const [, navigate] = useLocation();
 
   useEffect(() => {
@@ -1537,6 +1541,98 @@ export default function AppraisalTool() {
       psiCost: PSI_FEE,
       targetProfit: parseInt(bidTargetProfit) || 2000,
     });
+  };
+
+  const getReportData = () => {
+    if (!decoded) return null;
+    return {
+      vin: vinInput || "",
+      year: decoded.year || "",
+      make: decoded.make || "",
+      model: decoded.model || "",
+      trim: decoded.trim || "",
+      bodyStyle: decoded.bodyStyle || "",
+      driveType: decoded.driveType || "",
+      mileage: decoded.mileageUsed || parseInt(mileageInput.replace(/,/g, "")) || 0,
+      conditionGrade: parseFloat(conditionGrade) || 3,
+      msrp: parsedMsrp || 0,
+      wholesale: effectiveValues.wholesale || 0,
+      privateParty: effectiveValues.privateParty || 0,
+      dealerRetail: effectiveValues.retail || 0,
+      adjMmr: spreadCalcs.adjMmr || 0,
+      landedCost: spreadCalcs.landedCost || 0,
+      netProfit: spreadCalcs.netProfit || null,
+      marketBuffer: spreadCalcs.bestExit && spreadCalcs.landedCost ? spreadCalcs.bestExit - spreadCalcs.landedCost : null,
+      maxBid: spreadCalcs.adjMmr ? spreadCalcs.adjMmr - 1500 - (parseInt(reconBuffer) || 0) : null,
+      dataConfidence: dataConfidence || "LOW",
+      velocityScore: velocityData?.velocityScore ?? null,
+      exitStrategy: velocityData?.exitLabel ?? null,
+      strategyColor: strategyMapData?.strategy ?? null,
+      strategyLabel: strategyMapData?.strategyLabel ?? null,
+      daysToBreakeven: strategyMapData?.deathDays ?? null,
+      depreciationTable: depreciationData?.curveData?.filter((d: any) => d.isProjected || d.year === new Date().getFullYear()).slice(0, 6).map((d: any) => ({
+        yearLabel: d.label || `${d.year}`,
+        wholesaleFloor: d.wholesaleFloor || 0,
+        retailReality: d.retailReality || 0,
+        intrinsicAI: d.intrinsicAI || d.value || 0,
+        retainedPct: parsedMsrp ? ((d.value || 0) / parsedMsrp) * 100 : 0,
+      })) || [],
+    };
+  };
+
+  const handleSharePdf = async () => {
+    const reportData = getReportData();
+    if (!reportData) return;
+    setShareSending(true);
+    try {
+      const response = await fetch("/api/appraisal-report/pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reportData),
+      });
+      if (!response.ok) throw new Error("PDF generation failed");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Sentinel_Appraisal_${reportData.year}_${reportData.make}_${reportData.model}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast({ title: "Report Downloaded", description: "PDF appraisal report saved." });
+      setShowShareDialog(false);
+    } catch (error: any) {
+      toast({ title: "PDF Error", description: error.message, variant: "destructive" });
+    } finally {
+      setShareSending(false);
+    }
+  };
+
+  const handleShareSms = async () => {
+    if (!sharePhoneNumber.trim() || sharePhoneNumber.replace(/\D/g, "").length < 10) {
+      toast({ title: "Invalid Number", description: "Enter a valid phone number.", variant: "destructive" });
+      return;
+    }
+    const reportData = getReportData();
+    if (!reportData) return;
+    setShareSending(true);
+    try {
+      const response = await fetch("/api/appraisal-report/sms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber: sharePhoneNumber.replace(/\D/g, ""), reportData }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "SMS send failed");
+      toast({ title: "SMS Sent", description: `Summary sent to ${sharePhoneNumber}` });
+      setShowShareDialog(false);
+      setShareMode("menu");
+    } catch (error: any) {
+      toast({ title: "SMS Error", description: error.message, variant: "destructive" });
+    } finally {
+      setShareSending(false);
+    }
   };
 
   const handleDecode = () => {
@@ -3049,19 +3145,31 @@ export default function AppraisalTool() {
                   <div className="text-xs text-muted-foreground">
                     Commit this valuation snapshot (including Recon/CR tweaks) to the Sentinel Pipeline.
                   </div>
-                  <Button
-                    data-testid="button-commit-pipeline"
-                    onClick={handlePushToPipeline}
-                    disabled={pushPipelineMutation.isPending || !decoded}
-                    className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-sm px-6"
-                  >
-                    {pushPipelineMutation.isPending ? (
-                      <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
-                    ) : (
-                      <Rocket className="w-4 h-4 mr-1.5" />
-                    )}
-                    {pushPipelineMutation.isPending ? "COMMITTING..." : "\uD83D\uDE80 COMMIT TO PIPELINE"}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      data-testid="button-share-report"
+                      onClick={() => { setShareMode("menu"); setShowShareDialog(true); }}
+                      disabled={!decoded}
+                      variant="outline"
+                      className="border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/10 text-sm px-4"
+                    >
+                      <Share2 className="w-4 h-4 mr-1.5" />
+                      Share Report
+                    </Button>
+                    <Button
+                      data-testid="button-commit-pipeline"
+                      onClick={handlePushToPipeline}
+                      disabled={pushPipelineMutation.isPending || !decoded}
+                      className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-sm px-6"
+                    >
+                      {pushPipelineMutation.isPending ? (
+                        <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                      ) : (
+                        <Rocket className="w-4 h-4 mr-1.5" />
+                      )}
+                      {pushPipelineMutation.isPending ? "COMMITTING..." : "\uD83D\uDE80 COMMIT TO PIPELINE"}
+                    </Button>
+                  </div>
                 </div>
               </div>
             </Card>
@@ -4302,6 +4410,81 @@ export default function AppraisalTool() {
               Proceed with Manual Model-Match
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showShareDialog} onOpenChange={setShowShareDialog}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Share2 className="w-5 h-5 text-cyan-400" />
+              Share Appraisal Report
+            </DialogTitle>
+            <DialogDescription>
+              {decoded ? `${decoded.year} ${decoded.make} ${decoded.model} ${decoded.trim || ""}`.trim() : "Vehicle Report"}
+            </DialogDescription>
+          </DialogHeader>
+
+          {shareMode === "menu" ? (
+            <div className="space-y-3 py-2">
+              <Button
+                data-testid="button-share-pdf-download"
+                onClick={handleSharePdf}
+                disabled={shareSending}
+                variant="outline"
+                className="w-full flex items-center justify-start gap-3 h-auto p-3 border-cyan-500/20"
+              >
+                {shareSending ? <Loader2 className="w-5 h-5 text-cyan-400 animate-spin shrink-0" /> : <FileText className="w-5 h-5 text-cyan-400 shrink-0" />}
+                <div className="text-left">
+                  <div className="text-sm font-semibold">Download PDF Report</div>
+                  <div className="text-xs text-muted-foreground font-normal">Full appraisal with valuations, depreciation, and strategy</div>
+                </div>
+              </Button>
+              <Button
+                data-testid="button-share-sms-option"
+                onClick={() => setShareMode("sms")}
+                variant="outline"
+                className="w-full flex items-center justify-start gap-3 h-auto p-3 border-cyan-500/20"
+              >
+                <MessageSquare className="w-5 h-5 text-cyan-400 shrink-0" />
+                <div className="text-left">
+                  <div className="text-sm font-semibold">Send via SMS</div>
+                  <div className="text-xs text-muted-foreground font-normal">Quick summary text with key values and strategy</div>
+                </div>
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4 py-2">
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">Phone Number</label>
+                <Input
+                  data-testid="input-share-phone"
+                  type="tel"
+                  placeholder="(555) 123-4567"
+                  value={sharePhoneNumber}
+                  onChange={(e) => setSharePhoneNumber(e.target.value)}
+                />
+              </div>
+              <div data-testid="text-sms-preview" className="rounded-md bg-muted/30 p-3 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">Preview:</span>{" "}
+                {getReportData() ? `Sentinel Report: ${decoded?.year} ${decoded?.make} ${decoded?.model}. MSRP: $${parsedMsrp ? Math.round(parsedMsrp / 1000) + "k" : "N/A"}. Current MMR: $${spreadCalcs.adjMmr ? Math.round(spreadCalcs.adjMmr / 1000) + "k" : "N/A"}. Strategy: ${strategyMapData?.strategyLabel?.split(".")[0] || velocityData?.exitStrategy?.split(" — ")[0] || "EVALUATE"}.` : ""}
+              </div>
+              <DialogFooter className="flex gap-2 sm:justify-between">
+                <Button variant="ghost" onClick={() => setShareMode("menu")} data-testid="button-share-back">
+                  Back
+                </Button>
+                <Button
+                  data-testid="button-share-send-sms"
+                  onClick={handleShareSms}
+                  disabled={shareSending}
+                  className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white"
+                >
+                  {shareSending ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <Send className="w-4 h-4 mr-1.5" />}
+                  {shareSending ? "Sending..." : "Send SMS"}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
