@@ -4908,5 +4908,254 @@ print(json.dumps(r, default=str))
     }
   });
 
+  // ========== SELL PAGE (Consumer-facing street lead submission) ==========
+  const multerImport = await import("multer");
+  const multerLib = multerImport.default;
+  const path = await import("path");
+  const fs = await import("fs");
+
+  const uploadsDir = path.join(process.cwd(), "public", "uploads");
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+
+  const uploadStorage = multerLib.diskStorage({
+    destination: (_req: any, _file: any, cb: any) => cb(null, uploadsDir),
+    filename: (_req: any, file: any, cb: any) => {
+      const ext = path.extname(file.originalname) || ".jpg";
+      cb(null, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
+    },
+  });
+
+  const allowedMimeTypes = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+  const fileFilter = (_req: any, file: any, cb: any) => {
+    if (allowedMimeTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only image files (JPEG, PNG, WebP, HEIC) are allowed"), false);
+    }
+  };
+  const upload = multerLib({ storage: uploadStorage, fileFilter, limits: { fileSize: 10 * 1024 * 1024, files: 4 } });
+
+  app.use("/uploads", (await import("express")).default.static(uploadsDir));
+
+  const sellRateLimit = new Map<string, { count: number; resetAt: number }>();
+  const SELL_RATE_LIMIT = 5;
+  const SELL_RATE_WINDOW = 60 * 60 * 1000;
+
+  app.post("/api/sell/submit", (req: Request, res: Response, next: any) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    const entry = sellRateLimit.get(ip);
+    if (entry && now < entry.resetAt) {
+      if (entry.count >= SELL_RATE_LIMIT) {
+        return res.status(429).json({ message: "Too many submissions. Please try again later." });
+      }
+      entry.count++;
+    } else {
+      sellRateLimit.set(ip, { count: 1, resetAt: now + SELL_RATE_WINDOW });
+    }
+    next();
+  }, upload.array("photos", 4), async (req: Request, res: Response) => {
+    try {
+      const { vin, mileage, sellerName, sellerPhone, sellerEmail } = req.body;
+      if (!vin || !mileage) {
+        return res.status(400).json({ message: "VIN and mileage are required" });
+      }
+
+      const cleanVin = (vin as string).replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+      if (cleanVin.length !== 17) {
+        return res.status(400).json({ message: "VIN must be 17 characters" });
+      }
+
+      const mileageNum = parseInt(mileage as string);
+      if (isNaN(mileageNum) || mileageNum < 0) {
+        return res.status(400).json({ message: "Invalid mileage" });
+      }
+
+      log(`Street Lead submission: VIN=${cleanVin}, Mileage=${mileageNum}`, "sell");
+
+      let year = 0, make = "", model = "", trim = "";
+      try {
+        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
+        const nhtsaRes = await fetch(nhtsaUrl, {
+          headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+        });
+        if (nhtsaRes.ok) {
+          const nhtsaText = await nhtsaRes.text();
+          if (nhtsaText.startsWith("{")) {
+            const nhtsaData = JSON.parse(nhtsaText);
+            const result = nhtsaData?.Results?.[0];
+            if (result && result.Make) {
+              year = parseInt(result.ModelYear) || 0;
+              make = result.Make || "";
+              model = result.Model || "";
+              trim = result.Trim || "";
+            }
+          }
+        }
+      } catch (e: any) {
+        log(`NHTSA decode error for street lead: ${e.message}`, "sell");
+      }
+
+      if (!make || !year) {
+        return res.status(400).json({ message: "Could not decode VIN. Please check and try again." });
+      }
+
+      const title = `${year} ${make} ${model}${trim ? ` ${trim}` : ""}`;
+      log(`Street Lead decoded: ${title}`, "sell");
+
+      let bestExit = 0;
+      let estimateHigh = 0;
+      let estimateLow = 0;
+
+      try {
+        const { execFile } = await import("child_process");
+        const { promisify } = await import("util");
+        const execFileAsync = promisify(execFile);
+
+        const retailScript = `
+import json, sys
+from scrapers.retail_checker import get_retail_value
+r = get_retail_value(vin=sys.argv[1], mileage=int(sys.argv[2]) if sys.argv[2] != 'None' else None, title=sys.argv[3] if sys.argv[3] != 'None' else None, quiet=True)
+print(json.dumps(r, default=str))
+`;
+        try {
+          const { stdout: retailOut } = await execFileAsync("python3", [
+            "-c", retailScript, cleanVin, String(mileageNum), title,
+          ], { encoding: "utf-8", timeout: 180000 });
+          const retailData = JSON.parse(retailOut.trim());
+          if (retailData.retail_price) {
+            bestExit = retailData.retail_price;
+          }
+        } catch (e: any) {
+          log(`Retail check failed for street lead: ${e.message}`, "sell");
+        }
+
+        if (!bestExit) {
+          const valuationScript = `
+import json, sys
+from intelligence_layers.valuation_engine import full_valuation
+r = full_valuation(base_value=float(sys.argv[1]), source="private_party", title=sys.argv[2])
+print(json.dumps(r, default=str))
+`;
+          try {
+            const estimatedBase = year > 0 ? Math.max(5000, (2026 - year) * -800 + 40000) : 15000;
+            const { stdout: valOut } = await execFileAsync("python3", [
+              "-c", valuationScript, String(estimatedBase), title,
+            ], { encoding: "utf-8", timeout: 30000 });
+            const valData = JSON.parse(valOut.trim());
+            if (valData.mmr?.adjusted_value) {
+              bestExit = Math.round(valData.mmr.adjusted_value * 1.12);
+            }
+          } catch (e: any) {
+            log(`Valuation engine failed for street lead: ${e.message}`, "sell");
+          }
+        }
+
+        if (bestExit > 0) {
+          estimateHigh = bestExit - 1500;
+          estimateLow = bestExit - 4000;
+          if (estimateLow < 500) estimateLow = 500;
+          if (estimateHigh < estimateLow) estimateHigh = estimateLow + 500;
+        } else {
+          const roughEstimate = year > 0 ? Math.max(3000, (2026 - year) * -600 + 35000) : 10000;
+          estimateHigh = roughEstimate;
+          estimateLow = Math.round(roughEstimate * 0.75);
+        }
+      } catch (e: any) {
+        log(`Consumer valuation error: ${e.message}`, "sell");
+        const roughEstimate = year > 0 ? Math.max(3000, (2026 - year) * -600 + 35000) : 10000;
+        estimateHigh = roughEstimate;
+        estimateLow = Math.round(roughEstimate * 0.75);
+      }
+
+      const uploadedFiles = (req.files as any[]) || [];
+      const photoUrls = uploadedFiles.map((f: any) => `/uploads/${f.filename}`);
+
+      let scrape;
+      const existingScrapes = await storage.getScrapes();
+      const streetScrape = existingScrapes.find((s) => s.targetArea === "Street Leads");
+      if (streetScrape) {
+        scrape = streetScrape;
+      } else {
+        scrape = await storage.createScrape({
+          targetArea: "Street Leads",
+          searchRadius: 0,
+          performedBy: "consumer",
+          sources: "street",
+        });
+      }
+
+      const lead = await storage.createLead({
+        scrapeId: scrape.id,
+        title,
+        price: null,
+        mileage: mileageNum,
+        year,
+        make,
+        model,
+        trim,
+        vin: cleanVin,
+        source: "street",
+        isHot: 1,
+        pipelineStatus: "Street Lead",
+        agentStatus: "Completed",
+        photos: photoUrls.length > 0 ? photoUrls : null,
+        sellerName: (sellerName as string) || null,
+        sellerPhone: (sellerPhone as string) || null,
+        sellerEmail: (sellerEmail as string) || null,
+        estimateHigh,
+        estimateLow,
+      });
+
+      const spread = bestExit > 0 ? estimateLow : 0;
+      const profitEstimate = spread > 0 ? bestExit - estimateHigh : 0;
+
+      log(`Street Lead created: ID=${lead.id}, ${title}, Estimate: $${estimateLow.toLocaleString()}-$${estimateHigh.toLocaleString()}, Est. Profit: $${profitEstimate.toLocaleString()}`, "sell");
+
+      broadcastToClients({
+        type: "street_lead",
+        data: {
+          leadId: lead.id,
+          title,
+          estimateLow,
+          estimateHigh,
+          sellerName: sellerName || "Unknown",
+          sellerPhone: sellerPhone || null,
+        },
+      });
+
+      await storage.createAuditLog({
+        message: `New Street Lead: ${title} — VIN: ${cleanVin}, Mileage: ${mileageNum.toLocaleString()}, Est: $${estimateLow.toLocaleString()}-$${estimateHigh.toLocaleString()}`,
+        level: "Success",
+      });
+
+      try {
+        const { sendSms } = await import("./sms");
+        const adminPhone = await storage.getSetting("admin_phone") || process.env.ADMIN_PHONE;
+        if (adminPhone) {
+          const smsBody = `🚗 New Street Lead!\n${title}\nVIN: ${cleanVin}\nMileage: ${mileageNum.toLocaleString()}\nEstimate: $${estimateLow.toLocaleString()} - $${estimateHigh.toLocaleString()}\nEst. Profit: $${profitEstimate.toLocaleString()}\nSeller: ${sellerName || "Not provided"}\nPhone: ${sellerPhone || "Not provided"}`;
+          await sendSms(adminPhone, smsBody);
+          log(`SMS alert sent to ${adminPhone} for street lead`, "sell");
+        }
+      } catch (e: any) {
+        log(`SMS notification failed for street lead: ${e.message}`, "sell");
+      }
+
+      res.json({
+        year,
+        make,
+        model,
+        estimateLow,
+        estimateHigh,
+        leadId: lead.id,
+      });
+    } catch (error: any) {
+      log(`Street lead submission error: ${error.message}`, "sell");
+      res.status(500).json({ message: "Unable to process your request. Please try again." });
+    }
+  });
+
   return httpServer;
 }

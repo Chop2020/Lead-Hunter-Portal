@@ -40,6 +40,7 @@ import { Link } from "wouter";
 import type { Lead, ClassicLead } from "@shared/schema";
 
 const PIPELINE_COLUMNS = [
+  { key: "Street Lead", label: "Street Leads", color: "bg-orange-500" },
   { key: "New", label: "New", color: "bg-blue-500" },
   { key: "Contacted", label: "Contacted", color: "bg-amber-500" },
   { key: "Negotiating", label: "Negotiating", color: "bg-purple-500" },

@@ -14,6 +14,7 @@ import QuickScan from "@/pages/quick-scan";
 import SavedAppraisals from "@/pages/saved-appraisals";
 import Dashboard from "@/pages/dashboard";
 import CommandCenter from "@/pages/command-center";
+import SellPage from "@/pages/sell";
 import { useEffect } from "react";
 
 function Router() {
@@ -29,6 +30,7 @@ function Router() {
       <Route path="/saved-appraisals" component={SavedAppraisals} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/sentinel" component={CommandCenter} />
+      <Route path="/sell" component={SellPage} />
       <Route component={NotFound} />
     </Switch>
   );
