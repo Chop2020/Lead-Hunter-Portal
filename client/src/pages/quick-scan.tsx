@@ -133,52 +133,87 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   }, [cleanup]);
 
   return (
-    <div className="w-full space-y-3" data-testid="quick-vin-scanner">
+    <div className="fixed inset-0 z-50 bg-black" data-testid="quick-vin-scanner">
       <canvas ref={canvasRef} className="hidden" />
+
       {error ? (
-        <div className="text-sm text-destructive text-center py-8 bg-muted/30 rounded-md p-4" data-testid="text-scanner-error">
-          <p>{error}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => setError(null)} data-testid="button-retry-scanner">
-            Try Again
-          </Button>
+        <div className="absolute inset-0 flex items-center justify-center p-4">
+          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-6 max-w-sm" data-testid="text-scanner-error">
+            <p>{error}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => setError(null)} data-testid="button-retry-scanner">
+              Try Again
+            </Button>
+          </div>
         </div>
       ) : (
         <>
-          <div className="relative rounded-lg overflow-hidden bg-black" style={{ aspectRatio: "16/9" }}>
-            <video
-              ref={videoRef}
-              className="w-full h-full object-cover"
-              playsInline
-              muted
-              autoPlay
-              data-testid="video-scanner"
-            />
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="relative" style={{ width: "85%", maxWidth: "400px" }}>
-                <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full h-0.5 bg-red-500 animate-pulse" />
-                  </div>
+          <video
+            ref={videoRef}
+            className="absolute inset-0 w-full h-full object-cover"
+            playsInline
+            muted
+            autoPlay
+            data-testid="video-scanner"
+          />
+
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="relative" style={{ width: "80%", maxWidth: "500px" }}>
+              <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full h-0.5 bg-red-500 animate-pulse" />
                 </div>
               </div>
+              <div className="absolute -top-1.5 -left-1.5 w-5 h-5 border-t-3 border-l-3 border-green-400 rounded-tl" />
+              <div className="absolute -top-1.5 -right-1.5 w-5 h-5 border-t-3 border-r-3 border-green-400 rounded-tr" />
+              <div className="absolute -bottom-1.5 -left-1.5 w-5 h-5 border-b-3 border-l-3 border-green-400 rounded-bl" />
+              <div className="absolute -bottom-1.5 -right-1.5 w-5 h-5 border-b-3 border-r-3 border-green-400 rounded-br" />
             </div>
           </div>
-          <p className="text-xs text-muted-foreground text-center" data-testid="text-scan-status">{scanStatus}</p>
-          <Button
-            className="w-full"
-            onClick={handleSnap}
-            disabled={ocrLoading}
-            data-testid="button-snap-photo"
-          >
-            {ocrLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Camera className="w-4 h-4 mr-2" />}
-            {ocrLoading ? "Reading VIN..." : "📸 Snap & Read VIN"}
-          </Button>
         </>
       )}
-      <Button variant="outline" size="sm" className="w-full" onClick={() => { cleanup(); onClose(); }} data-testid="button-close-quick-scanner">
-        <X className="w-4 h-4 mr-1" />
-        Cancel
-      </Button>
+
+      <button
+        onClick={() => { cleanup(); onClose(); }}
+        className="absolute z-20 w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center text-white border border-white/20 active:bg-black/80"
+        style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", left: "max(1rem, env(safe-area-inset-left, 0px))" }}
+        data-testid="button-close-quick-scanner"
+      >
+        <X className="w-6 h-6" />
+      </button>
+
+      {!error && (
+        <button
+          onClick={handleSnap}
+          disabled={ocrLoading}
+          className="absolute z-20 w-20 h-20 rounded-full flex flex-col items-center justify-center gap-1 border-[3px] active:scale-95 transition-transform disabled:opacity-70"
+          style={{
+            top: "max(1rem, env(safe-area-inset-top, 0px))",
+            right: "max(1rem, env(safe-area-inset-right, 0px))",
+            background: ocrLoading
+              ? "rgba(0,0,0,0.7)"
+              : "linear-gradient(135deg, rgba(34,211,238,0.9), rgba(59,130,246,0.9))",
+            borderColor: ocrLoading ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.8)",
+            boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
+          }}
+          data-testid="button-snap-photo"
+        >
+          {ocrLoading ? (
+            <Loader2 className="w-8 h-8 text-white animate-spin" />
+          ) : (
+            <>
+              <Camera className="w-7 h-7 text-white" />
+              <span className="text-[9px] font-bold text-white uppercase tracking-wide">SNAP</span>
+            </>
+          )}
+        </button>
+      )}
+
+      <div className="absolute bottom-0 left-0 right-0 z-10 px-4 bg-gradient-to-t from-black/80 to-transparent" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="text-center space-y-1 py-2">
+          <p className="text-sm text-white font-medium" data-testid="text-scan-status">{scanStatus}</p>
+          <p className="text-[10px] text-white/50">Point at VIN plate or sticker, then tap SNAP in the top-right</p>
+        </div>
+      </div>
     </div>
   );
 }

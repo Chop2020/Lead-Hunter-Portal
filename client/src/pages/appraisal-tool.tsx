@@ -376,7 +376,7 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
 
         if (mounted) {
           setMethod("Fallback");
-          setScanStatus("Live scan unavailable. Use Snap Photo button below.");
+          setScanStatus("Live scan unavailable. Tap SNAP in the top-right to read VIN.");
         }
       } catch (err: any) {
         if (!mounted) return;
@@ -396,22 +396,12 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
   }, [cleanup]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col" data-testid="vin-scanner-modal">
-      <div className="flex items-center justify-between gap-2 px-4 py-3 bg-black/80 z-10">
-        <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
-        <div className="flex items-center gap-2">
-          {method && <span className="text-[10px] text-green-400/70 px-1.5 py-0.5 rounded border border-green-400/30">{method}</span>}
-          <Button size="icon" variant="ghost" onClick={() => { cleanup(); onClose(); }} className="text-white" data-testid="button-close-scanner">
-            <X className="w-5 h-5" />
-          </Button>
-        </div>
-      </div>
-
+    <div className="fixed inset-0 z-50 bg-black" data-testid="vin-scanner-modal">
       <div id="vin-scanner-hidden" className="hidden" />
       <canvas ref={canvasRef} className="hidden" />
 
       {error ? (
-        <div className="flex-1 flex items-center justify-center p-4">
+        <div className="absolute inset-0 flex items-center justify-center p-4">
           <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-6 max-w-sm" data-testid="text-scanner-error">
             <p>{error}</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={() => { setError(null); hasScannedRef.current = false; }} data-testid="button-retry-scanner">
@@ -420,7 +410,7 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
           </div>
         </div>
       ) : (
-        <div className="flex-1 relative overflow-hidden">
+        <>
           <video
             ref={videoRef}
             className="absolute inset-0 w-full h-full object-cover"
@@ -429,8 +419,9 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
             autoPlay
             data-testid="video-scanner"
           />
+
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative" style={{ width: "92%", maxWidth: "600px" }}>
+            <div className="relative" style={{ width: "80%", maxWidth: "500px" }}>
               <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
                 <div className="absolute inset-0 flex items-center">
                   <div className="w-full h-0.5 bg-red-500 animate-pulse" />
@@ -442,26 +433,51 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
               <div className="absolute -bottom-1.5 -right-1.5 w-5 h-5 border-b-3 border-r-3 border-green-400 rounded-br" />
             </div>
           </div>
-        </div>
+        </>
       )}
 
-      <div className="px-4 py-3 bg-black/80 space-y-2">
-        <div className="text-center space-y-1">
-          <p className="text-xs text-white/80 font-medium" data-testid="text-scan-status">{scanStatus}</p>
-          {lastDetected && <p className="text-[10px] text-amber-400/80 truncate" data-testid="text-last-detected">{lastDetected}</p>}
-          <p className="text-[10px] text-white/50">Align VIN barcode in the box. Hold steady, 6-10 inches away.</p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full text-white border-white/30"
+      <button
+        onClick={() => { cleanup(); onClose(); }}
+        className="absolute z-20 w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center text-white border border-white/20 active:bg-black/80"
+        style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", left: "max(1rem, env(safe-area-inset-left, 0px))" }}
+        data-testid="button-close-scanner"
+      >
+        <X className="w-6 h-6" />
+      </button>
+
+      {!error && (
+        <button
           onClick={handleSnap}
           disabled={ocrLoading}
+          className="absolute z-20 w-20 h-20 rounded-full flex flex-col items-center justify-center gap-1 border-[3px] active:scale-95 transition-transform disabled:opacity-70"
+          style={{
+            top: "max(1rem, env(safe-area-inset-top, 0px))",
+            right: "max(1rem, env(safe-area-inset-right, 0px))",
+            background: ocrLoading
+              ? "rgba(0,0,0,0.7)"
+              : "linear-gradient(135deg, rgba(34,211,238,0.9), rgba(59,130,246,0.9))",
+            borderColor: ocrLoading ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.8)",
+            boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
+          }}
           data-testid="button-snap-photo"
         >
-          {ocrLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Camera className="w-4 h-4 mr-2" />}
-          {ocrLoading ? "Reading VIN..." : "📸 Snap & Read VIN"}
-        </Button>
+          {ocrLoading ? (
+            <Loader2 className="w-8 h-8 text-white animate-spin" />
+          ) : (
+            <>
+              <Camera className="w-7 h-7 text-white" />
+              <span className="text-[9px] font-bold text-white uppercase tracking-wide">SNAP</span>
+            </>
+          )}
+        </button>
+      )}
+
+      <div className="absolute bottom-0 left-0 right-0 z-10 px-4 bg-gradient-to-t from-black/80 to-transparent" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="text-center space-y-1 py-2">
+          <p className="text-sm text-white font-medium" data-testid="text-scan-status">{scanStatus}</p>
+          {lastDetected && <p className="text-[10px] text-amber-400/80 truncate" data-testid="text-last-detected">{lastDetected}</p>}
+          <p className="text-[10px] text-white/50">Point at VIN plate or sticker, then tap SNAP in the top-right</p>
+        </div>
       </div>
     </div>
   );
