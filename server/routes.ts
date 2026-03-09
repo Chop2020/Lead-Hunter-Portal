@@ -4504,6 +4504,78 @@ print(json.dumps(r, default=str))
     }
   });
 
+  app.post("/api/vin-ocr", async (req: Request, res: Response) => {
+    try {
+      const schema = z.object({
+        image: z.string().min(100),
+      });
+      const body = schema.parse(req.body);
+
+      const openaiKey = process.env.OPENAI_API_KEY;
+      if (!openaiKey) {
+        res.status(500).json({ error: "OpenAI API key not configured" });
+        return;
+      }
+
+      const OpenAI = (await import("openai")).default;
+      const openai = new OpenAI({ apiKey: openaiKey });
+
+      let imageUrl = body.image;
+      if (!imageUrl.startsWith("data:")) {
+        imageUrl = `data:image/jpeg;base64,${imageUrl}`;
+      }
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: "You are a VIN (Vehicle Identification Number) reader. Extract the VIN from the image. A VIN is exactly 17 characters, using digits 0-9 and uppercase letters A-H, J-N, P, R-Z (letters I, O, Q are never used). Look for the VIN printed as text, stamped on metal, on a barcode label, on a dashboard plate, or on a door jamb sticker. Return ONLY the 17-character VIN with no other text. If you cannot find a valid VIN, respond with exactly: NO_VIN_FOUND",
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: "Read the VIN from this image. Return only the 17-character VIN, nothing else.",
+              },
+              {
+                type: "image_url",
+                image_url: { url: imageUrl, detail: "high" },
+              },
+            ],
+          },
+        ],
+        max_tokens: 50,
+        temperature: 0,
+      });
+
+      const rawResult = response.choices[0]?.message?.content?.trim() || "";
+      log(`VIN OCR raw result: "${rawResult}"`, "ocr");
+
+      const cleaned = rawResult.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+
+      if (cleaned.length === 17 && /^[A-HJ-NPR-Z0-9]{17}$/.test(cleaned)) {
+        log(`VIN OCR success: ${cleaned}`, "ocr");
+        res.json({ vin: cleaned, raw: rawResult });
+      } else {
+        for (let i = 0; i <= cleaned.length - 17; i++) {
+          const sub = cleaned.substring(i, i + 17);
+          if (/^[A-HJ-NPR-Z0-9]{17}$/.test(sub)) {
+            log(`VIN OCR extracted from longer string: ${sub}`, "ocr");
+            res.json({ vin: sub, raw: rawResult });
+            return;
+          }
+        }
+        log(`VIN OCR could not find valid VIN. Raw: "${rawResult}"`, "ocr");
+        res.json({ vin: null, raw: rawResult, error: "Could not identify a valid VIN in the image. Try getting closer or adjusting the angle." });
+      }
+    } catch (error: any) {
+      log(`VIN OCR error: ${error.message}`, "ocr");
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/appraisal-report/pdf", async (req: Request, res: Response) => {
     try {
       const reportSchema = z.object({

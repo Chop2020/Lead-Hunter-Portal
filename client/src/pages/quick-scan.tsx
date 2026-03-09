@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,7 +17,6 @@ import {
   Zap,
   Hash,
   Gauge,
-  Settings,
   ScanLine,
 } from "lucide-react";
 
@@ -41,89 +40,144 @@ interface QuickScanResult {
 }
 
 function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
-  const scannerRef = useRef<HTMLDivElement>(null);
-  const html5QrCodeRef = useRef<any>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const hasScannedRef = useRef(false);
-  const stoppedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [scanStatus, setScanStatus] = useState("Starting camera...");
+  const [ocrLoading, setOcrLoading] = useState(false);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
+
+  const cleanup = useCallback(() => {
+    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+  }, []);
+
+  const handleSnap = useCallback(async () => {
+    if (ocrLoading) return;
+    try {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.readyState < 2) return;
+
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0);
+
+      setOcrLoading(true);
+      setScanStatus("Reading VIN with AI...");
+
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+
+      const response = await fetch("/api/vin-ocr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: dataUrl }),
+      });
+      const result = await response.json();
+
+      if (result.vin) {
+        hasScannedRef.current = true;
+        cleanup();
+        onScanRef.current(result.vin);
+      } else {
+        setScanStatus(result.error || "Could not read VIN. Try a different angle or get closer.");
+      }
+    } catch {
+      setScanStatus("AI read failed. Check connection and try again.");
+    } finally {
+      setOcrLoading(false);
+    }
+  }, [cleanup, ocrLoading]);
 
   useEffect(() => {
     let mounted = true;
 
-    const stopScanner = async (inst: any) => {
-      if (stoppedRef.current) return;
-      stoppedRef.current = true;
+    const startCamera = async () => {
       try {
-        const state = inst.getState();
-        if (state === 2) {
-          await inst.stop();
-        }
-      } catch {}
-    };
-
-    const startScanner = async () => {
-      try {
-        const { Html5Qrcode } = await import("html5-qrcode");
-        if (!mounted || !scannerRef.current) return;
-
-        const scanner = new Html5Qrcode("quick-scan-region");
-        html5QrCodeRef.current = scanner;
-
-        await scanner.start(
-          { facingMode: "environment" },
-          {
-            fps: 15,
-            qrbox: { width: 320, height: 80 },
-            aspectRatio: 16 / 9,
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
           },
-          (decodedText: string) => {
-            if (!mounted || hasScannedRef.current) return;
-            const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-            if (cleaned.length === 17) {
-              hasScannedRef.current = true;
-              stopScanner(scanner).then(() => {
-                onScanRef.current(cleaned);
-              });
-            }
-          },
-          () => {}
-        );
+          audio: false,
+        });
+        if (!mounted) { stream.getTracks().forEach(t => t.stop()); return; }
+        streamRef.current = stream;
 
-        if (!mounted) {
-          await stopScanner(scanner);
-        }
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        video.setAttribute("playsinline", "true");
+        await video.play();
+        if (mounted) setScanStatus("Point camera at VIN, then tap Snap & Read");
       } catch (err: any) {
-        if (mounted) {
-          setError(err?.message || "Unable to access camera. Please check permissions.");
+        if (!mounted) return;
+        const msg = err?.message || err?.name || "";
+        if (msg.includes("NotAllowedError") || msg.includes("Permission")) {
+          setError("Camera access denied. Please allow camera permissions in your browser settings and try again.");
+        } else if (msg.includes("NotFoundError") || msg.includes("Requested device not found")) {
+          setError("No camera found on this device.");
+        } else {
+          setError(msg || "Unable to access camera. Please check permissions.");
         }
       }
     };
 
-    startScanner();
-
-    return () => {
-      mounted = false;
-      if (html5QrCodeRef.current) {
-        stopScanner(html5QrCodeRef.current);
-      }
-    };
-  }, []);
+    startCamera();
+    return () => { mounted = false; cleanup(); };
+  }, [cleanup]);
 
   return (
     <div className="w-full space-y-3" data-testid="quick-vin-scanner">
+      <canvas ref={canvasRef} className="hidden" />
       {error ? (
-        <div className="text-sm text-destructive text-center py-8 bg-muted/30 rounded-md p-4">{error}</div>
+        <div className="text-sm text-destructive text-center py-8 bg-muted/30 rounded-md p-4" data-testid="text-scanner-error">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => setError(null)} data-testid="button-retry-scanner">
+            Try Again
+          </Button>
+        </div>
       ) : (
-        <div id="quick-scan-region" ref={scannerRef} className="rounded-lg overflow-hidden w-full" />
+        <>
+          <div className="relative rounded-lg overflow-hidden bg-black" style={{ aspectRatio: "16/9" }}>
+            <video
+              ref={videoRef}
+              className="w-full h-full object-cover"
+              playsInline
+              muted
+              autoPlay
+              data-testid="video-scanner"
+            />
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="relative" style={{ width: "85%", maxWidth: "400px" }}>
+                <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full h-0.5 bg-red-500 animate-pulse" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground text-center" data-testid="text-scan-status">{scanStatus}</p>
+          <Button
+            className="w-full"
+            onClick={handleSnap}
+            disabled={ocrLoading}
+            data-testid="button-snap-photo"
+          >
+            {ocrLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Camera className="w-4 h-4 mr-2" />}
+            {ocrLoading ? "Reading VIN..." : "📸 Snap & Read VIN"}
+          </Button>
+        </>
       )}
-      <p className="text-xs text-muted-foreground text-center">
-        Point camera at the VIN barcode on the dashboard or door frame
-      </p>
-      <Button variant="outline" size="sm" className="w-full" onClick={onClose} data-testid="button-close-quick-scanner">
+      <Button variant="outline" size="sm" className="w-full" onClick={() => { cleanup(); onClose(); }} data-testid="button-close-quick-scanner">
         <X className="w-4 h-4 mr-1" />
-        Cancel Scan
+        Cancel
       </Button>
     </div>
   );

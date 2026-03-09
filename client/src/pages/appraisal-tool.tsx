@@ -263,7 +263,10 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
   }, []);
 
+  const [ocrLoading, setOcrLoading] = useState(false);
+
   const handleSnap = useCallback(async () => {
+    if (ocrLoading) return;
     try {
       const video = videoRef.current;
       const canvas = canvasRef.current;
@@ -275,59 +278,32 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
       if (!ctx) return;
       ctx.drawImage(video, 0, 0);
 
-      setScanStatus("Analyzing photo...");
+      setOcrLoading(true);
+      setScanStatus("Reading VIN with AI...");
 
-      const tryNativeDetect = async (imgCanvas: HTMLCanvasElement) => {
-        try {
-          const hasBD = typeof (window as any).BarcodeDetector !== "undefined";
-          if (!hasBD) return [];
-          const formats = await (window as any).BarcodeDetector.getSupportedFormats();
-          const safeFormats = formats.filter((f: string) =>
-            ["code_39", "code_128", "code_93", "codabar", "itf", "qr_code", "data_matrix", "pdf417", "ean_13", "ean_8", "upc_a", "upc_e"].includes(f)
-          );
-          if (safeFormats.length === 0) return [];
-          const detector = new (window as any).BarcodeDetector({ formats: safeFormats });
-          const bitmap = await createImageBitmap(imgCanvas);
-          const barcodes = await detector.detect(bitmap);
-          bitmap.close();
-          return barcodes.map((b: any) => b.rawValue);
-        } catch { return []; }
-      };
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
 
-      let results = await tryNativeDetect(canvas);
+      const response = await fetch("/api/vin-ocr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: dataUrl }),
+      });
+      const result = await response.json();
 
-      if (results.length === 0) {
-        const cropY = Math.floor(canvas.height * 0.25);
-        const cropH = Math.floor(canvas.height * 0.5);
-        const cropCanvas = document.createElement("canvas");
-        cropCanvas.width = canvas.width;
-        cropCanvas.height = cropH;
-        const cropCtx = cropCanvas.getContext("2d");
-        if (cropCtx) {
-          cropCtx.drawImage(canvas, 0, cropY, canvas.width, cropH, 0, 0, canvas.width, cropH);
-          results = await tryNativeDetect(cropCanvas);
-        }
-      }
-
-      if (results.length > 0) {
-        for (const raw of results) {
-          const vin = extractVin(raw);
-          if (vin) {
-            hasScannedRef.current = true;
-            cleanup();
-            onScanRef.current(vin);
-            return;
-          }
-        }
-        setLastDetected(`Found: ${results[0]} (not a valid VIN)`);
-        setScanStatus("Barcode found but not a VIN. Try again.");
+      if (result.vin) {
+        hasScannedRef.current = true;
+        cleanup();
+        onScanRef.current(result.vin);
       } else {
-        setScanStatus("No barcode detected. Move closer and try again.");
+        setScanStatus(result.error || "Could not read VIN. Try a different angle or get closer.");
+        setLastDetected(result.raw ? `AI saw: "${result.raw}"` : "");
       }
     } catch (err: any) {
-      setScanStatus("Snap failed. Try again.");
+      setScanStatus("AI read failed. Check connection and try again.");
+    } finally {
+      setOcrLoading(false);
     }
-  }, [cleanup]);
+  }, [cleanup, ocrLoading]);
 
   useEffect(() => {
     let mounted = true;
@@ -480,10 +456,11 @@ function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClos
           size="sm"
           className="w-full text-white border-white/30"
           onClick={handleSnap}
+          disabled={ocrLoading}
           data-testid="button-snap-photo"
         >
-          <Camera className="w-4 h-4 mr-2" />
-          Snap Photo to Scan
+          {ocrLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Camera className="w-4 h-4 mr-2" />}
+          {ocrLoading ? "Reading VIN..." : "📸 Snap & Read VIN"}
         </Button>
       </div>
     </div>
