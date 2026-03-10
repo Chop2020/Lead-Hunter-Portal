@@ -3911,6 +3911,67 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  app.get("/api/dashboard/data", async (_req: Request, res: Response) => {
+    try {
+      const allScrapes = await storage.getScrapes();
+
+      const streetLeads: any[] = [];
+      const auctionLeads: any[] = [];
+      const valuationLeads: any[] = [];
+
+      for (const scrape of allScrapes) {
+        const leads = await storage.getLeadsByScrapeId(scrape.id);
+        for (const lead of leads) {
+          const entry = {
+            id: lead.id,
+            scrapeId: lead.scrapeId,
+            title: lead.title,
+            year: lead.year,
+            make: lead.make,
+            model: lead.model,
+            trim: lead.trim,
+            vin: lead.vin,
+            mileage: lead.mileage,
+            price: lead.price,
+            source: lead.source,
+            pipelineStatus: lead.pipelineStatus,
+            estimateHigh: lead.estimateHigh,
+            estimateLow: lead.estimateLow,
+            marketValue: lead.marketValue,
+            retailCeiling: lead.retailCeiling,
+            adjMmrManual: lead.adjMmrManual,
+            sellerName: lead.sellerName,
+            sellerPhone: lead.sellerPhone,
+            isHot: lead.isHot,
+            createdAt: lead.createdAt,
+          };
+          if (lead.source === "street") {
+            streetLeads.push(entry);
+          } else if (lead.source === "hibid" || lead.source === "auction") {
+            auctionLeads.push(entry);
+          } else if (lead.source === "appraisal") {
+            valuationLeads.push(entry);
+          } else {
+            streetLeads.push(entry);
+          }
+        }
+      }
+
+      const auctionComps = await storage.getRecentAuctionComps?.() || [];
+
+      res.json({
+        streetLeads,
+        auctionLeads,
+        valuationLeads,
+        auctionComps,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      log(`Dashboard data error: ${error.message}`, "dashboard");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/search/initiate", async (req: Request, res: Response) => {
     try {
       const { location, radius, keyword } = req.body;
