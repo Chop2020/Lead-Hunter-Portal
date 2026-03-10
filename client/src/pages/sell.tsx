@@ -764,19 +764,22 @@ export default function SellPage() {
 
               {entryMode === "ymm" && (
                 <div className="space-y-3" data-testid="entry-ymm">
-                  <StyledSelect
+                  <input
+                    type="number"
                     value={ymmYear}
-                    onChange={setYmmYear}
-                    placeholder="Select Year"
-                    options={yearOptions}
-                    testId="select-ymm-year"
+                    onChange={(e) => setYmmYear(e.target.value.slice(0, 4))}
+                    placeholder="Year (e.g. 2021)"
+                    className="w-full h-14 rounded-2xl px-5 text-base font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: ymmYear.length === 4 ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-ymm-year"
                   />
-                  <StyledSelect
+                  <input
                     value={ymmMake}
-                    onChange={(v) => { setYmmMake(v); setYmmModel(""); setYmmTrim(""); }}
-                    placeholder="Select Make"
-                    options={COMMON_MAKES.map(m => ({ value: m, label: m }))}
-                    testId="select-ymm-make"
+                    onChange={(e) => setYmmMake(e.target.value)}
+                    placeholder="Make (e.g. Ford, Toyota, Honda)"
+                    className="w-full h-14 rounded-2xl px-5 text-base font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: ymmMake ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-ymm-make"
                   />
                   <input
                     value={ymmModel}
