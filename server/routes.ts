@@ -5102,78 +5102,99 @@ print(json.dumps(r, default=str))
       let estimateHigh = 0;
       let estimateLow = 0;
 
-      try {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
+      const msrpLookup: Record<string, number> = {
+        "FORD F-150": 35000, "FORD F-250": 45000, "FORD F-350": 55000, "FORD RANGER": 30000,
+        "FORD EXPLORER": 38000, "FORD ESCAPE": 30000, "FORD BRONCO": 38000, "FORD EDGE": 35000,
+        "FORD MUSTANG": 35000, "FORD EXPEDITION": 55000, "FORD MAVERICK": 25000,
+        "CHEVROLET SILVERADO": 38000, "CHEVROLET TAHOE": 55000, "CHEVROLET SUBURBAN": 58000,
+        "CHEVROLET TRAVERSE": 36000, "CHEVROLET EQUINOX": 28000, "CHEVROLET CAMARO": 30000,
+        "CHEVROLET COLORADO": 30000, "CHEVROLET CORVETTE": 65000, "CHEVROLET BLAZER": 36000,
+        "GMC SIERRA": 40000, "GMC YUKON": 58000, "GMC CANYON": 32000, "GMC ACADIA": 38000,
+        "RAM 1500": 38000, "RAM 2500": 45000, "RAM 3500": 50000,
+        "DODGE CHARGER": 33000, "DODGE CHALLENGER": 33000, "DODGE DURANGO": 40000,
+        "TOYOTA CAMRY": 28000, "TOYOTA COROLLA": 22000, "TOYOTA RAV4": 30000,
+        "TOYOTA TACOMA": 30000, "TOYOTA TUNDRA": 40000, "TOYOTA HIGHLANDER": 40000,
+        "TOYOTA 4RUNNER": 42000, "TOYOTA SEQUOIA": 60000, "TOYOTA PRIUS": 28000,
+        "HONDA CIVIC": 24000, "HONDA ACCORD": 28000, "HONDA CR-V": 30000,
+        "HONDA PILOT": 38000, "HONDA RIDGELINE": 40000, "HONDA HR-V": 24000,
+        "HYUNDAI TUCSON": 28000, "HYUNDAI SANTA FE": 32000, "HYUNDAI ELANTRA": 22000,
+        "HYUNDAI SONATA": 27000, "HYUNDAI PALISADE": 38000, "HYUNDAI KONA": 24000,
+        "KIA TELLURIDE": 38000, "KIA SORENTO": 32000, "KIA SPORTAGE": 30000,
+        "KIA FORTE": 20000, "KIA K5": 25000, "KIA CARNIVAL": 35000,
+        "NISSAN ALTIMA": 26000, "NISSAN ROGUE": 30000, "NISSAN PATHFINDER": 36000,
+        "NISSAN FRONTIER": 32000, "NISSAN TITAN": 42000, "NISSAN SENTRA": 21000,
+        "SUBARU OUTBACK": 30000, "SUBARU FORESTER": 30000, "SUBARU CROSSTREK": 26000,
+        "JEEP WRANGLER": 35000, "JEEP GRAND CHEROKEE": 42000, "JEEP GLADIATOR": 40000,
+        "JEEP CHEROKEE": 35000, "JEEP COMPASS": 28000,
+        "BMW 3 SERIES": 45000, "BMW 5 SERIES": 58000, "BMW X3": 48000, "BMW X5": 65000,
+        "MERCEDES-BENZ C-CLASS": 45000, "MERCEDES-BENZ E-CLASS": 60000, "MERCEDES-BENZ GLC": 48000,
+        "AUDI A4": 42000, "AUDI Q5": 48000, "AUDI A6": 58000, "AUDI Q7": 60000,
+        "LEXUS RX": 50000, "LEXUS ES": 42000, "LEXUS NX": 42000, "LEXUS GX": 60000,
+        "TESLA MODEL 3": 42000, "TESLA MODEL Y": 48000, "TESLA MODEL S": 85000, "TESLA MODEL X": 90000,
+        "VOLKSWAGEN JETTA": 21000, "VOLKSWAGEN TIGUAN": 28000, "VOLKSWAGEN ATLAS": 36000,
+        "MAZDA CX-5": 28000, "MAZDA CX-9": 38000, "MAZDA MAZDA3": 24000,
+        "BUICK ENCLAVE": 45000, "CADILLAC ESCALADE": 82000, "LINCOLN NAVIGATOR": 80000,
+        "VOLVO XC90": 55000, "VOLVO XC60": 45000, "LAND ROVER RANGE ROVER": 100000,
+        "PORSCHE CAYENNE": 75000, "PORSCHE MACAN": 60000,
+      };
 
-        const retailScript = `
-import json, sys
-from scrapers.retail_checker import get_retail_value
-r = get_retail_value(vin=sys.argv[1], mileage=int(sys.argv[2]) if sys.argv[2] != 'None' else None, title=sys.argv[3] if sys.argv[3] != 'None' else None, quiet=True)
-print(json.dumps(r, default=str))
-`;
-        try {
-          const { stdout: retailOut } = await execFileAsync("python3", [
-            "-c", retailScript, cleanVin, String(mileageNum), title,
-          ], { encoding: "utf-8", timeout: 180000 });
-          const retailData = JSON.parse(retailOut.trim());
-          if (retailData.retail_price) {
-            bestExit = retailData.retail_price;
-          }
-        } catch (e: any) {
-          log(`Retail check failed for street lead: ${e.message}`, "sell");
-        }
+      function estimateMSRP(mk: string, mdl: string): number {
+        const key = `${mk.toUpperCase()} ${mdl.toUpperCase()}`;
+        if (msrpLookup[key]) return msrpLookup[key];
+        const partialMatch = Object.keys(msrpLookup).find(k => key.startsWith(k) || k.startsWith(key));
+        if (partialMatch) return msrpLookup[partialMatch];
+        const makeAvg: Record<string, number> = {
+          "FORD": 38000, "CHEVROLET": 36000, "GMC": 42000, "RAM": 42000, "DODGE": 35000,
+          "TOYOTA": 32000, "HONDA": 30000, "HYUNDAI": 28000, "KIA": 28000, "NISSAN": 30000,
+          "SUBARU": 28000, "JEEP": 36000, "BMW": 52000, "MERCEDES-BENZ": 52000, "AUDI": 50000,
+          "LEXUS": 48000, "TESLA": 55000, "VOLKSWAGEN": 28000, "MAZDA": 28000, "BUICK": 38000,
+          "CADILLAC": 55000, "LINCOLN": 55000, "VOLVO": 48000, "LAND ROVER": 70000, "PORSCHE": 70000,
+          "ACURA": 42000, "INFINITI": 48000, "GENESIS": 48000, "JAGUAR": 55000,
+        };
+        return makeAvg[mk.toUpperCase()] || 30000;
+      }
 
-        if (!bestExit) {
-          const valuationScript = `
-import json, sys
-from intelligence_layers.valuation_engine import full_valuation
-r = full_valuation(base_value=float(sys.argv[1]), source="private_party", title=sys.argv[2])
-print(json.dumps(r, default=str))
-`;
-          try {
-            const estimatedBase = year > 0 ? Math.max(5000, (2026 - year) * -800 + 40000) : 15000;
-            const { stdout: valOut } = await execFileAsync("python3", [
-              "-c", valuationScript, String(estimatedBase), title,
-            ], { encoding: "utf-8", timeout: 30000 });
-            const valData = JSON.parse(valOut.trim());
-            if (valData.mmr?.adjusted_value) {
-              bestExit = Math.round(valData.mmr.adjusted_value * 1.12);
-            }
-          } catch (e: any) {
-            log(`Valuation engine failed for street lead: ${e.message}`, "sell");
-          }
+      function computeStreetEstimate(yr: number, mk: string, mdl: string, miles: number): { high: number; low: number; bestExit: number } {
+        const msrp = estimateMSRP(mk, mdl);
+        const age = Math.max(0, 2026 - yr);
+        const depRateYear1 = 0.15;
+        const depRateYears2to5 = 0.10;
+        const depRateAfter5 = 0.07;
+        let depreciation = 0;
+        if (age >= 1) depreciation += depRateYear1;
+        if (age >= 2) depreciation += Math.min(age - 1, 4) * depRateYears2to5;
+        if (age > 5) depreciation += (age - 5) * depRateAfter5;
+        depreciation = Math.min(depreciation, 0.80);
+        let currentValue = Math.round(msrp * (1 - depreciation));
+        const avgAnnualMiles = 12000;
+        const expectedMiles = age * avgAnnualMiles;
+        const mileageDiff = miles - expectedMiles;
+        if (mileageDiff > 0) {
+          const excessFactor = Math.min(0.15, (mileageDiff / 100000) * 0.15);
+          currentValue = Math.round(currentValue * (1 - excessFactor));
+        } else if (mileageDiff < -10000) {
+          const lowMileBonus = Math.min(0.08, (Math.abs(mileageDiff) / 50000) * 0.08);
+          currentValue = Math.round(currentValue * (1 + lowMileBonus));
         }
+        currentValue = Math.max(currentValue, 2000);
+        const be = currentValue;
+        const high = Math.round(be * 0.92);
+        const low = Math.round(be * 0.78);
+        return { high: Math.max(high, low + 500), low: Math.max(low, 1500), bestExit: be };
+      }
 
-        if (bestExit > 0) {
-          estimateHigh = bestExit - 1500;
-          estimateLow = bestExit - 4000;
-          if (estimateLow < 500) estimateLow = 500;
-          if (estimateHigh < estimateLow) estimateHigh = estimateLow + 500;
-        } else {
-          const roughEstimate = year > 0 ? Math.max(3000, (2026 - year) * -600 + 35000) : 10000;
-          estimateHigh = roughEstimate;
-          estimateLow = Math.round(roughEstimate * 0.75);
-        }
+      const streetEst = computeStreetEstimate(year, make, model, mileageNum);
+      bestExit = streetEst.bestExit;
+      estimateHigh = streetEst.high;
+      estimateLow = streetEst.low;
 
-        if (isPartial) {
-          const midpoint = Math.round((estimateHigh + estimateLow) / 2);
-          estimateHigh = Math.round(midpoint * 1.15);
-          estimateLow = Math.round(midpoint * 0.85);
-          if (estimateLow < 500) estimateLow = 500;
-        }
-      } catch (e: any) {
-        log(`Consumer valuation error: ${e.message}`, "sell");
-        const roughEstimate = year > 0 ? Math.max(3000, (2026 - year) * -600 + 35000) : 10000;
-        estimateHigh = roughEstimate;
-        estimateLow = Math.round(roughEstimate * 0.75);
-        if (isPartial) {
-          const midpoint = Math.round((estimateHigh + estimateLow) / 2);
-          estimateHigh = Math.round(midpoint * 1.15);
-          estimateLow = Math.round(midpoint * 0.85);
-          if (estimateLow < 500) estimateLow = 500;
-        }
+      log(`Street estimate: MSRP=${estimateMSRP(make, model)}, bestExit=${bestExit}, range=$${estimateLow}-$${estimateHigh}`, "sell");
+
+      if (isPartial) {
+        const midpoint = Math.round((estimateHigh + estimateLow) / 2);
+        estimateHigh = Math.round(midpoint * 1.15);
+        estimateLow = Math.round(midpoint * 0.85);
+        if (estimateLow < 1500) estimateLow = 1500;
       }
 
       const uploadedFiles = (req.files as any[]) || [];
