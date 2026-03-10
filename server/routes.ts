@@ -3325,6 +3325,124 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== SINGLE LEAD DETAIL =====
+
+  app.get("/api/leads/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const msrpLookup: Record<string, number> = {
+        "FORD F-150": 35000, "FORD F-250": 45000, "FORD F-350": 55000, "FORD EXPLORER": 38000,
+        "FORD ESCAPE": 30000, "FORD BRONCO": 38000, "FORD MUSTANG": 32000, "FORD EDGE": 36000,
+        "FORD RANGER": 30000, "FORD EXPEDITION": 55000, "FORD MAVERICK": 24000, "FORD TRANSIT": 38000,
+        "CHEVROLET SILVERADO": 38000, "CHEVROLET EQUINOX": 28000, "CHEVROLET TAHOE": 55000,
+        "CHEVROLET TRAVERSE": 35000, "CHEVROLET CAMARO": 30000, "CHEVROLET COLORADO": 28000,
+        "CHEVROLET SUBURBAN": 58000, "CHEVROLET MALIBU": 25000, "CHEVROLET TRAX": 22000,
+        "GMC SIERRA": 42000, "GMC YUKON": 58000, "GMC TERRAIN": 30000, "GMC ACADIA": 36000,
+        "RAM 1500": 38000, "RAM 2500": 45000, "RAM 3500": 50000,
+        "DODGE CHARGER": 33000, "DODGE CHALLENGER": 35000, "DODGE DURANGO": 38000,
+        "TOYOTA CAMRY": 28000, "TOYOTA RAV4": 30000, "TOYOTA TACOMA": 30000, "TOYOTA HIGHLANDER": 38000,
+        "TOYOTA TUNDRA": 40000, "TOYOTA COROLLA": 22000, "TOYOTA 4RUNNER": 40000,
+        "HONDA CIVIC": 24000, "HONDA ACCORD": 28000, "HONDA CR-V": 30000, "HONDA PILOT": 38000,
+        "HONDA HR-V": 24000, "HONDA ODYSSEY": 38000, "HONDA RIDGELINE": 40000,
+        "HYUNDAI TUCSON": 28000, "HYUNDAI SANTA FE": 30000, "HYUNDAI ELANTRA": 22000, "HYUNDAI PALISADE": 38000,
+        "KIA TELLURIDE": 36000, "KIA SPORTAGE": 28000, "KIA SORENTO": 32000, "KIA FORTE": 20000,
+        "NISSAN ROGUE": 28000, "NISSAN ALTIMA": 26000, "NISSAN PATHFINDER": 36000, "NISSAN FRONTIER": 30000,
+        "SUBARU OUTBACK": 30000, "SUBARU FORESTER": 28000, "SUBARU CROSSTREK": 26000, "SUBARU ASCENT": 35000,
+        "JEEP WRANGLER": 35000, "JEEP GRAND CHEROKEE": 40000, "JEEP CHEROKEE": 32000, "JEEP GLADIATOR": 38000,
+        "BMW 3 SERIES": 45000, "BMW 5 SERIES": 58000, "BMW X3": 48000, "BMW X5": 65000,
+        "MERCEDES-BENZ C-CLASS": 45000, "MERCEDES-BENZ E-CLASS": 60000, "MERCEDES-BENZ GLC": 48000,
+        "AUDI A4": 42000, "AUDI Q5": 48000, "AUDI A6": 58000, "AUDI Q7": 60000,
+        "LEXUS RX": 50000, "LEXUS ES": 42000, "LEXUS NX": 42000, "LEXUS GX": 60000,
+        "TESLA MODEL 3": 42000, "TESLA MODEL Y": 48000, "TESLA MODEL S": 85000, "TESLA MODEL X": 90000,
+        "VOLKSWAGEN JETTA": 21000, "VOLKSWAGEN TIGUAN": 28000, "VOLKSWAGEN ATLAS": 36000,
+        "MAZDA CX-5": 28000, "MAZDA CX-9": 38000, "MAZDA MAZDA3": 24000,
+        "BUICK ENCLAVE": 45000, "CADILLAC ESCALADE": 82000, "LINCOLN NAVIGATOR": 80000,
+        "VOLVO XC90": 55000, "VOLVO XC60": 45000, "LAND ROVER RANGE ROVER": 100000,
+        "PORSCHE CAYENNE": 75000, "PORSCHE MACAN": 60000,
+      };
+
+      function lookupMSRP(mk: string, mdl: string): number {
+        const key = `${mk.toUpperCase()} ${mdl.toUpperCase()}`;
+        if (msrpLookup[key]) return msrpLookup[key];
+        const partialMatch = Object.keys(msrpLookup).find(k => key.startsWith(k) || k.startsWith(key));
+        if (partialMatch) return msrpLookup[partialMatch];
+        const makeAvg: Record<string, number> = {
+          "FORD": 38000, "CHEVROLET": 36000, "GMC": 42000, "RAM": 42000, "DODGE": 35000,
+          "TOYOTA": 32000, "HONDA": 30000, "HYUNDAI": 28000, "KIA": 28000, "NISSAN": 30000,
+          "SUBARU": 28000, "JEEP": 36000, "BMW": 52000, "MERCEDES-BENZ": 52000, "AUDI": 50000,
+          "LEXUS": 48000, "TESLA": 55000, "VOLKSWAGEN": 28000, "MAZDA": 28000, "BUICK": 38000,
+          "CADILLAC": 55000, "LINCOLN": 55000, "VOLVO": 48000, "LAND ROVER": 70000, "PORSCHE": 70000,
+          "ACURA": 42000, "INFINITI": 48000, "GENESIS": 48000, "JAGUAR": 55000,
+        };
+        return makeAvg[mk.toUpperCase()] || 30000;
+      }
+
+      const make = lead.make || "";
+      const model = lead.model || "";
+      const year = lead.year || 2020;
+      const mileage = lead.mileage || 0;
+      const msrp = lookupMSRP(make, model);
+
+      const currentYear = new Date().getFullYear();
+      const depCurve: { age: number; year: number; value: number }[] = [];
+      for (let a = 0; a <= 15; a++) {
+        let dep = 0;
+        if (a >= 1) dep += 0.15;
+        if (a >= 2) dep += Math.min(a - 1, 4) * 0.10;
+        if (a > 5) dep += (a - 5) * 0.07;
+        dep = Math.min(dep, 0.80);
+        depCurve.push({ age: a, year: currentYear - a, value: Math.round(msrp * (1 - dep)) });
+      }
+
+      const age = Math.max(0, currentYear - year);
+      let currentDep = 0;
+      if (age >= 1) currentDep += 0.15;
+      if (age >= 2) currentDep += Math.min(age - 1, 4) * 0.10;
+      if (age > 5) currentDep += (age - 5) * 0.07;
+      currentDep = Math.min(currentDep, 0.80);
+      let currentValue = Math.round(msrp * (1 - currentDep));
+      const avgAnnualMiles = 12000;
+      const expectedMiles = age * avgAnnualMiles;
+      const mileageDiff = mileage - expectedMiles;
+      if (mileageDiff > 0) {
+        currentValue = Math.round(currentValue * (1 - Math.min(0.15, (mileageDiff / 100000) * 0.15)));
+      } else if (mileageDiff < -10000) {
+        currentValue = Math.round(currentValue * (1 + Math.min(0.08, (Math.abs(mileageDiff) / 50000) * 0.08)));
+      }
+      currentValue = Math.max(currentValue, 2000);
+
+      const bestExit = lead.adjMmrManual || lead.retailCeiling || lead.marketValue || currentValue;
+      const purchasePrice = lead.price || lead.estimateLow || 0;
+      const transportFee = 500;
+      const reconBuffer = 1200;
+      const netProfit = bestExit - purchasePrice - reconBuffer - transportFee;
+
+      res.json({
+        lead,
+        profitGuard: {
+          bestInstantExit: bestExit,
+          purchasePrice,
+          reconBuffer,
+          transportFee,
+          finalNetProfit: netProfit,
+        },
+        depreciation: {
+          msrp,
+          curve: depCurve,
+          currentValue,
+          vehicleAge: age,
+        },
+      });
+    } catch (error: any) {
+      log(`Lead detail error: ${error.message}`, "leads");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LEAD NOTES & FOLLOW-UP TRACKING =====
 
   app.post("/api/leads/:id/notes", async (req: Request, res: Response) => {

@@ -397,7 +397,9 @@ export default function Dashboard() {
                     return (
                       <tr key={`${lead.dataSource}-${lead.id}`} className={`border-t border-border hover:bg-muted/10 transition-colors`} data-testid={`row-eval-${lead.id}`}>
                         <td className="px-4 py-3">
-                          <div className="font-semibold" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
+                          <Link href={`/lead/${lead.id}`}>
+                            <div className="font-semibold hover:text-orange-400 cursor-pointer transition-colors" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
+                          </Link>
                           <div className="text-[10px] text-muted-foreground">
                             {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
                             {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}
