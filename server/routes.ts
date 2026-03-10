@@ -148,6 +148,14 @@ function parseTitleForVehicleInfo(title: string): { year: number | null; make: s
   return { year, make, model };
 }
 
+function parseVehicleTitle(title: string): { year: string | null; make: string | null; model: string | null } {
+  const match = title.match(/\b(19\d{2}|20\d{2})\b\s+(\w+)\s+(.+)/i);
+  if (match) {
+    return { year: match[1], make: match[2], model: match[3].split(/[,\-–—|]/)[0].trim() };
+  }
+  return { year: null, make: null, model: null };
+}
+
 function parsePrice(val: any): number | null {
   if (val == null) return null;
   if (typeof val === "number") return val;
@@ -824,20 +832,27 @@ async function runDirectApifyScrape(
             const status = (item.status || item.lotStatus || "").toLowerCase();
             return status.includes("sold") || status.includes("closed") || status.includes("ended");
           })
-          .map((item: any) => ({
-            source: "hibid" as string,
-            title: item.title || item.name || item.lotTitle || "Untitled",
-            soldPrice: parsePrice(item.soldPrice || item.highBid || item.currentBid || item.price),
-            auctionDate: item.saleDate || item.endDate || (item.auctionInfo && item.auctionInfo["Date(s)"]) || null,
-            auctionHouse: item.companyName || item.auctioneerName || null,
-            location: item.location || item.auctionLocation || area,
-            imageUrl: item.image || item.imageUrl || item.primaryImage || null,
-            listingUrl: item.url || item.lotUrl || null,
-            lotNumber: item.lotNumber || item.lotNum || null,
-            bidCount: item.bidCount || null,
-            buyerPremium: item.buyerPremium || (item.auctionInfo && item.auctionInfo["Buyer Premium"]) || null,
-            status: "sold" as string,
-          }));
+          .map((item: any) => {
+            const title = item.title || item.name || item.lotTitle || "Untitled";
+            const parsed = parseVehicleTitle(title);
+            return {
+              source: "hibid" as string,
+              title,
+              year: item.year || parsed.year || null,
+              make: item.make || parsed.make || null,
+              model: item.model || parsed.model || null,
+              soldPrice: parsePrice(item.soldPrice || item.highBid || item.currentBid || item.price),
+              auctionDate: item.saleDate || item.endDate || (item.auctionInfo && item.auctionInfo["Date(s)"]) || null,
+              auctionHouse: item.companyName || item.auctioneerName || null,
+              location: item.location || item.auctionLocation || area,
+              imageUrl: item.image || item.imageUrl || item.primaryImage || null,
+              listingUrl: item.url || item.lotUrl || null,
+              lotNumber: item.lotNumber || item.lotNum || null,
+              bidCount: item.bidCount || null,
+              buyerPremium: item.buyerPremium || (item.auctionInfo && item.auctionInfo["Buyer Premium"]) || null,
+              status: "sold" as string,
+            };
+          });
 
         if (auctionCompsToStore.length > 0) {
           await storage.createAuctionComps(auctionCompsToStore);

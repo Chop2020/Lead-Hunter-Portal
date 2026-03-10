@@ -43,6 +43,7 @@ import {
   BarChart3,
   Edit3,
   Check,
+  Phone,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -972,6 +973,100 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
   );
 }
 
+function FLCarbuysTab() {
+  const { data: pipelineData } = useQuery<{ regularLeads: any[]; classicLeads: any[] }>({
+    queryKey: ["/api/pipeline"],
+    refetchInterval: 10000,
+  });
+
+  const allLeads = pipelineData?.regularLeads ?? [];
+  const streetLeads = allLeads.filter((l: any) => l.pipelineStatus === "Street Lead" || l.source === "street");
+
+  return (
+    <ScrollArea className="flex-1">
+      <div className="p-3 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-full flex items-center justify-center" style={{ background: "linear-gradient(135deg, #f97316, #ea580c)" }}>
+              <Zap className="w-3 h-3 text-white" />
+            </div>
+            <span className="text-sm font-bold text-orange-400">FLCarbuys</span>
+          </div>
+          <Badge variant="secondary" className="bg-orange-500/20 text-orange-400 text-[10px]">
+            {streetLeads.length} leads
+          </Badge>
+        </div>
+
+        <a
+          href="/sell"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block w-full py-2.5 rounded-lg text-center text-sm font-bold text-white"
+          style={{ background: "linear-gradient(135deg, #f97316, #ea580c)" }}
+          data-testid="link-flcarbuys-public"
+        >
+          <ExternalLink className="w-3.5 h-3.5 inline mr-1.5" />
+          Open Public Landing Page
+        </a>
+
+        {streetLeads.length === 0 ? (
+          <div className="text-center py-8">
+            <MapPin className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+            <p className="text-sm text-muted-foreground">No street leads yet</p>
+            <p className="text-xs text-muted-foreground mt-1">Share /sell to start collecting</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {streetLeads.map((lead: any) => (
+              <Card key={lead.id} className="p-3 bg-card border-orange-500/20 hover:border-orange-500/40 transition-colors cursor-pointer" data-testid={`card-flcarbuys-${lead.id}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-foreground truncate">
+                      {lead.year} {lead.make} {lead.model}
+                    </p>
+                    <div className="flex items-center gap-2 mt-1 text-[10px] text-muted-foreground">
+                      {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}
+                      {lead.sellerPhone && (
+                        <span className="flex items-center gap-0.5">
+                          <Phone className="w-2.5 h-2.5" /> {lead.sellerPhone}
+                        </span>
+                      )}
+                    </div>
+                    {lead.vin && (
+                      <p className="text-[9px] font-mono text-muted-foreground mt-0.5 truncate">{lead.vin}</p>
+                    )}
+                  </div>
+                  <div className="text-right shrink-0">
+                    {lead.estimateHigh ? (
+                      <div>
+                        <p className="text-xs font-bold text-orange-400">${lead.estimateHigh.toLocaleString()}</p>
+                        <p className="text-[9px] text-muted-foreground">${lead.estimateLow?.toLocaleString()} low</p>
+                      </div>
+                    ) : (
+                      <Badge variant="secondary" className="text-[9px]">Pending</Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <Badge className="bg-orange-500/20 text-orange-400 text-[9px] px-1.5">STREET</Badge>
+                  {lead.photos?.length > 0 && (
+                    <Badge variant="secondary" className="text-[9px] px-1.5">
+                      <Camera className="w-2.5 h-2.5 mr-0.5" /> {lead.photos.length} photos
+                    </Badge>
+                  )}
+                  <span className="text-[9px] text-muted-foreground ml-auto">
+                    {new Date(lead.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+    </ScrollArea>
+  );
+}
+
 export default function CommandCenter() {
   const { toast } = useToast();
   const [searchLocation, setSearchLocation] = useState("");
@@ -983,7 +1078,7 @@ export default function CommandCenter() {
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [isDealerRep, setIsDealerRep] = useState(false);
   const [dealerFee, setDealerFee] = useState("300");
-  const [sidebarTab, setSidebarTab] = useState<"feed" | "search" | "vin">("feed");
+  const [sidebarTab, setSidebarTab] = useState<"feed" | "search" | "vin" | "flcarbuys">("feed");
   const [glowId, setGlowId] = useState<number | null>(null);
 
   const { data: feedData } = useQuery<{ leads: ArbitrageLead[]; generated_at: string }>({
@@ -1264,7 +1359,7 @@ export default function CommandCenter() {
         <aside className="w-80 xl:w-96 border-r border-border flex flex-col shrink-0 bg-card/30" data-testid="feed-sidebar">
           <div className="border-b border-border p-2 flex items-center justify-between shrink-0">
             <Tabs value={sidebarTab} onValueChange={(v) => setSidebarTab(v as any)} className="w-full">
-              <TabsList className="grid w-full grid-cols-3 h-8" data-testid="tabs-sidebar">
+              <TabsList className="grid w-full grid-cols-4 h-8" data-testid="tabs-sidebar">
                 <TabsTrigger value="feed" className="text-xs" data-testid="tab-feed">
                   <Activity className="w-3 h-3 mr-1" /> Feed
                 </TabsTrigger>
@@ -1273,6 +1368,9 @@ export default function CommandCenter() {
                 </TabsTrigger>
                 <TabsTrigger value="vin" className="text-xs" data-testid="tab-vin">
                   <ScanLine className="w-3 h-3 mr-1" /> VIN
+                </TabsTrigger>
+                <TabsTrigger value="flcarbuys" className="text-xs text-orange-400" data-testid="tab-flcarbuys">
+                  <Zap className="w-3 h-3 mr-1" /> FL
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -1568,6 +1666,10 @@ export default function CommandCenter() {
                 </Card>
               </div>
             </ScrollArea>
+          )}
+
+          {sidebarTab === "flcarbuys" && (
+            <FLCarbuysTab />
           )}
         </aside>
 

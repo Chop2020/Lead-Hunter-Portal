@@ -25,9 +25,9 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
 -   **Communication**: Integrated SMS messaging via Twilio for individual and bulk lead communication with templates and history.
 -   **Search & Discovery**: Saved search profiles, mobile-optimized Quick Scan for VINs, and Retail Checker for Carvana/CarMax values.
 -   **Arbitrage Dashboard**: Dedicated view for leads with retail offers, color-coded by flip margin, and CarMax quote options. Features a global "Buying Mode" toggle.
--   **Sentinel (Command Center)**: A split-pane interface providing a real-time lead feed, detailed lead intelligence (Vision AI, Landed Cost, Exit Prices, Market Intel, ADJ MMR Override), and an interactive map.
+-   **Sentinel (Command Center)**: A split-pane interface providing a real-time lead feed, detailed lead intelligence (Vision AI, Landed Cost, Exit Prices, Market Intel, ADJ MMR Override), an interactive map, and an FLCarbuys tab for monitoring street leads.
 -   **Financial & Paperwork**: ADJ MMR Override and anchoring, Florida-specific Finance Engine for acquisition costs, Dealer Profiles, and PDF generation for FL Bill of Sale and Resale Affidavit.
--   **HiBid Auction Integration**: Scrapes HiBid for leads and auction comparables, applying a buyer's premium.
+-   **HiBid Auction Integration**: Scrapes HiBid for leads and auction comparables via Apify, storing completed sales in `auction_comps` table with buyer's premium calculations. Available in both Lead Hunter and Classic Hunter source selection.
 -   **Reliability Scout**: Auto-triggered on VIN decode, uses SerpAPI and NHTSA for known issues and safety recalls, adding estimated repair costs to the Recon Buffer.
 -   **Market Intelligence**: Uses Apify to scrape Cars.com for market data, including listing prices, Days on Market, and Liquidity Scores.
 -   **Share Report**: Generates and shares appraisal reports via PDF download or SMS summary.
