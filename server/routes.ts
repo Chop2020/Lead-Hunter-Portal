@@ -5190,6 +5190,43 @@ print(json.dumps(r, default=str))
 
       log(`Street estimate: MSRP=${estimateMSRP(make, model)}, bestExit=${bestExit}, range=$${estimateLow}-$${estimateHigh}`, "sell");
 
+      const conditionInput = (req.body.condition as string) || "good";
+      const competitorOfferInput = parseInt(req.body.competitorOffer as string) || 0;
+
+      const adjMmr = bestExit;
+      const wholesaleMargin = Math.round(adjMmr * 0.12);
+      const transportFee = 500;
+      let reconBuffer = 0;
+      if (conditionInput === "fair") reconBuffer = 1200;
+
+      let quickCashBase = adjMmr - wholesaleMargin - transportFee - reconBuffer;
+      quickCashBase = Math.max(quickCashBase, 500);
+
+      const landedCost = Math.round(quickCashBase * 0.92);
+
+      let quickCashOffer = quickCashBase;
+      let competitorBeat: number | null = null;
+      let canBeatCompetitor = false;
+
+      if (competitorOfferInput > 0) {
+        const beatTarget = competitorOfferInput + 100;
+        const minFloor = landedCost + 1000;
+        const maxBeatOffer = Math.round(adjMmr * 0.95);
+        const candidateOffer = Math.max(quickCashOffer, beatTarget);
+        if (candidateOffer >= minFloor && candidateOffer <= maxBeatOffer && candidateOffer > competitorOfferInput) {
+          quickCashOffer = candidateOffer;
+          canBeatCompetitor = true;
+          competitorBeat = quickCashOffer - competitorOfferInput;
+        } else {
+          canBeatCompetitor = false;
+          competitorBeat = null;
+        }
+      }
+
+      const offerExpiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+
+      log(`Trade-in calc: ADJ MMR=${adjMmr}, Margin=${wholesaleMargin}, Transport=${transportFee}, Recon=${reconBuffer}, QuickCash=${quickCashOffer}, Condition=${conditionInput}${competitorOfferInput ? `, CompOffer=${competitorOfferInput}, CanBeat=${canBeatCompetitor}` : ""}`, "sell");
+
       if (isPartial) {
         const midpoint = Math.round((estimateHigh + estimateLow) / 2);
         estimateHigh = Math.round(midpoint * 1.15);
@@ -5278,6 +5315,16 @@ print(json.dumps(r, default=str))
         estimateHigh,
         leadId: lead.id,
         isPartial,
+        quickCashOffer: isPartial ? undefined : quickCashOffer,
+        adjMmr: isPartial ? undefined : adjMmr,
+        wholesaleMargin: isPartial ? undefined : wholesaleMargin,
+        transportFee: isPartial ? undefined : transportFee,
+        reconBuffer: isPartial ? undefined : reconBuffer,
+        competitorOffer: competitorOfferInput > 0 ? competitorOfferInput : undefined,
+        competitorBeat: isPartial ? undefined : competitorBeat,
+        canBeatCompetitor: isPartial ? undefined : canBeatCompetitor,
+        landedCost: isPartial ? undefined : landedCost,
+        offerExpiresAt: isPartial ? undefined : offerExpiresAt,
       });
     } catch (error: any) {
       log(`Street lead submission error: ${error.message}`, "sell");

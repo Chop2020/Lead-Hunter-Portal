@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car } from "lucide-react";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car, DollarSign, TrendingUp, Timer } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function VinScannerInline({ onVinDetected, onClose }: { onVinDetected: (vin: string) => void; onClose: () => void }) {
@@ -235,6 +235,16 @@ type EstimateResult = {
   estimateHigh: number;
   leadId: number;
   isPartial?: boolean;
+  quickCashOffer?: number;
+  adjMmr?: number;
+  wholesaleMargin?: number;
+  transportFee?: number;
+  reconBuffer?: number;
+  competitorOffer?: number;
+  competitorBeat?: number | null;
+  canBeatCompetitor?: boolean;
+  landedCost?: number;
+  offerExpiresAt?: string;
 };
 
 type EntryMode = "plate" | "vin" | "ymm";
@@ -281,6 +291,192 @@ function StyledSelect({ value, onChange, placeholder, options, testId }: {
   );
 }
 
+function CountdownTimer({ expiresAt }: { expiresAt: string }) {
+  const [timeLeft, setTimeLeft] = useState({ hours: 0, minutes: 0, seconds: 0 });
+
+  useEffect(() => {
+    const target = new Date(expiresAt).getTime();
+    const update = () => {
+      const diff = Math.max(0, target - Date.now());
+      setTimeLeft({
+        hours: Math.floor(diff / 3600000),
+        minutes: Math.floor((diff % 3600000) / 60000),
+        seconds: Math.floor((diff % 60000) / 1000),
+      });
+    };
+    update();
+    const interval = setInterval(update, 1000);
+    return () => clearInterval(interval);
+  }, [expiresAt]);
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  return (
+    <div className="flex items-center justify-center gap-1" data-testid="countdown-timer">
+      <Timer className="w-4 h-4 text-orange-400" />
+      <div className="flex gap-1 font-mono text-lg font-black">
+        <span className="px-2 py-1 rounded-lg text-white" style={{ background: "rgba(249,115,22,0.15)" }}>{pad(timeLeft.hours)}</span>
+        <span className="text-orange-400">:</span>
+        <span className="px-2 py-1 rounded-lg text-white" style={{ background: "rgba(249,115,22,0.15)" }}>{pad(timeLeft.minutes)}</span>
+        <span className="text-orange-400">:</span>
+        <span className="px-2 py-1 rounded-lg text-white" style={{ background: "rgba(249,115,22,0.15)" }}>{pad(timeLeft.seconds)}</span>
+      </div>
+    </div>
+  );
+}
+
+function ResultsScreen({ result, onReset }: { result: EstimateResult; onReset: () => void }) {
+  const hasQuickCash = !!result.quickCashOffer && result.quickCashOffer > 0;
+
+  return (
+    <div className="min-h-screen flex flex-col" style={{ background: "linear-gradient(180deg, #0a0e1a 0%, #0f172a 50%, #0a0e1a 100%)" }}>
+      <div className="flex-1 flex items-start justify-center p-6 pt-8">
+        <div className="max-w-md w-full space-y-6 text-center">
+          <div>
+            <div className="w-20 h-20 mx-auto mb-4 rounded-full flex items-center justify-center" style={{ background: "linear-gradient(135deg, rgba(249,115,22,0.2), rgba(30,58,138,0.2))", border: "2px solid rgba(249,115,22,0.4)" }}>
+              <DollarSign className="w-10 h-10 text-orange-400" />
+            </div>
+            <h2 className="text-2xl font-black text-white tracking-tight" data-testid="text-estimate-title">
+              {result.isPartial ? "ESTIMATED RANGE" : "72-HOUR GUARANTEED CASH PRICE"}
+            </h2>
+            <p className="text-orange-400/80 mt-1 font-medium text-lg" data-testid="text-estimate-vehicle">
+              {result.year} {result.make} {result.model}
+            </p>
+          </div>
+
+          {hasQuickCash && !result.isPartial && result.offerExpiresAt && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-slate-500 uppercase tracking-widest">Offer expires in</p>
+              <CountdownTimer expiresAt={result.offerExpiresAt} />
+            </div>
+          )}
+
+          {hasQuickCash && !result.isPartial ? (
+            <div className="rounded-2xl p-1" style={{ background: "linear-gradient(135deg, #f97316, #1e3a8a)" }}>
+              <div className="rounded-xl py-8 px-6" style={{ background: "#0f172a" }}>
+                <p className="text-xs text-orange-400 uppercase tracking-widest mb-2 font-bold">Quick Cash Offer</p>
+                <span className="text-5xl font-black text-white" data-testid="text-quick-cash-offer">
+                  ${result.quickCashOffer!.toLocaleString()}
+                </span>
+                <div className="mt-4 space-y-1.5 text-left">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-500">ADJ MMR (Market Value)</span>
+                    <span className="text-slate-400" data-testid="text-adj-mmr">${result.adjMmr?.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-500">Wholesale Margin (12%)</span>
+                    <span className="text-red-400" data-testid="text-wholesale-margin">-${result.wholesaleMargin?.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-500">Central FL Transport</span>
+                    <span className="text-red-400" data-testid="text-transport-fee">-$500</span>
+                  </div>
+                  {(result.reconBuffer ?? 0) > 0 && (
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-500">Recon Buffer (Fair Condition)</span>
+                      <span className="text-red-400" data-testid="text-recon-buffer">-${result.reconBuffer?.toLocaleString()}</span>
+                    </div>
+                  )}
+                  <div className="h-px my-1" style={{ background: "rgba(51,65,85,0.5)" }} />
+                  <div className="flex justify-between text-sm font-bold">
+                    <span className="text-white">Your Cash Price</span>
+                    <span className="text-orange-400">${result.quickCashOffer!.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl p-1" style={{ background: result.isPartial ? "linear-gradient(135deg, #eab308, #1e3a8a)" : "linear-gradient(135deg, #f97316, #1e3a8a)" }}>
+              <div className="rounded-xl py-8 px-6" style={{ background: "#0f172a" }}>
+                <div className="flex items-end justify-center gap-4">
+                  <div>
+                    <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Low</p>
+                    <span className="text-4xl font-black text-white" data-testid="text-estimate-low">
+                      ${result.estimateLow.toLocaleString()}
+                    </span>
+                  </div>
+                  <span className="text-2xl text-slate-600 pb-1">—</span>
+                  <div>
+                    <p className="text-xs text-orange-400 uppercase tracking-wider mb-1">High</p>
+                    <span className="text-4xl font-black text-orange-400" data-testid="text-estimate-high">
+                      ${result.estimateHigh.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500 mt-4">Based on real-time Florida market data & Sentinel AI</p>
+              </div>
+            </div>
+          )}
+
+          {result.canBeatCompetitor && result.competitorBeat != null && (
+            <div className="flex items-start gap-2.5 rounded-xl p-4 text-left" style={{ background: "rgba(34,197,94,0.1)", border: "1px solid rgba(34,197,94,0.3)" }} data-testid="competitor-beat-banner">
+              <TrendingUp className="w-5 h-5 text-green-400 mt-0.5 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-green-400">We beat their offer by ${result.competitorBeat.toLocaleString()}!</p>
+                <p className="text-xs text-green-400/70 mt-0.5">Your Carvana/CarMax offer: ${result.competitorOffer?.toLocaleString()} — Ours: ${result.quickCashOffer?.toLocaleString()}</p>
+              </div>
+            </div>
+          )}
+
+          {result.canBeatCompetitor === false && result.competitorOffer && (
+            <div className="flex items-start gap-2.5 rounded-xl p-4 text-left" style={{ background: "rgba(234,179,8,0.1)", border: "1px solid rgba(234,179,8,0.25)" }} data-testid="competitor-no-beat-banner">
+              <AlertTriangle className="w-4 h-4 text-yellow-500 mt-0.5 shrink-0" />
+              <p className="text-xs text-yellow-400/90 leading-relaxed">
+                Their offer of ${result.competitorOffer.toLocaleString()} is strong. Our best guaranteed cash price is ${result.quickCashOffer?.toLocaleString()}. Schedule an inspection — we may find additional value in person.
+              </p>
+            </div>
+          )}
+
+          {result.isPartial && (
+            <div className="flex items-start gap-2.5 rounded-xl p-4 text-left" style={{ background: "rgba(234,179,8,0.1)", border: "1px solid rgba(234,179,8,0.25)" }} data-testid="disclaimer-ymm">
+              <AlertTriangle className="w-4 h-4 text-yellow-500 mt-0.5 shrink-0" />
+              <p className="text-xs text-yellow-400/90 leading-relaxed">
+                Offers based on Year/Make/Model are estimated ranges. For a <span className="font-bold text-yellow-300">72-Hour Guaranteed Cash Price</span>, please provide a VIN or Plate.
+              </p>
+            </div>
+          )}
+
+          <button
+            className="w-full py-5 rounded-2xl font-black text-lg text-white tracking-wide flex items-center justify-center gap-3 active:scale-[0.98] transition-transform"
+            style={{ background: "linear-gradient(135deg, #f97316, #ea580c)", boxShadow: "0 8px 32px rgba(249,115,22,0.3)" }}
+            onClick={() => {
+              const offerStr = hasQuickCash && !result.isPartial
+                ? `Cash Offer: $${result.quickCashOffer!.toLocaleString()}`
+                : `Est: $${result.estimateLow.toLocaleString()}-$${result.estimateHigh.toLocaleString()}`;
+              const msg = encodeURIComponent(`I'd like to schedule a 15-minute inspection for my ${result.year} ${result.make} ${result.model} (${offerStr})`);
+              window.open(`sms:?body=${msg}`, "_self");
+            }}
+            data-testid="button-schedule-inspection"
+          >
+            <MapPin className="w-6 h-6" />
+            Schedule My 15-Minute Inspection in Polk County
+          </button>
+
+          <div className="flex items-center gap-3 justify-center text-slate-500 text-xs">
+            <div className="flex items-center gap-1"><Clock className="w-3 h-3" /> Fast Process</div>
+            <div className="w-1 h-1 rounded-full bg-slate-700" />
+            <div className="flex items-center gap-1"><Shield className="w-3 h-3" /> No Obligation</div>
+            <div className="w-1 h-1 rounded-full bg-slate-700" />
+            <div className="flex items-center gap-1"><MapPin className="w-3 h-3" /> Polk County, FL</div>
+          </div>
+
+          <button
+            className="text-sm text-slate-500 hover:text-slate-400 underline underline-offset-4"
+            onClick={onReset}
+            data-testid="button-submit-another"
+          >
+            Submit Another Vehicle
+          </button>
+        </div>
+      </div>
+
+      <footer className="text-center py-4 px-4">
+        <p className="text-[10px] text-slate-600">FLCarbuys — Powered by Sentinel AI</p>
+      </footer>
+    </div>
+  );
+}
+
 export default function SellPage() {
   const [step, setStep] = useState(1);
   const [entryMode, setEntryMode] = useState<EntryMode>("plate");
@@ -295,6 +491,8 @@ export default function SellPage() {
   const [ymmModel, setYmmModel] = useState("");
   const [ymmTrim, setYmmTrim] = useState("");
   const [mileage, setMileage] = useState("");
+  const [condition, setCondition] = useState<"excellent" | "good" | "fair">("good");
+  const [competitorOffer, setCompetitorOffer] = useState("");
   const [phone, setPhone] = useState("");
   const [showScanner, setShowScanner] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -364,6 +562,8 @@ export default function SellPage() {
         formData.append("vin", vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase());
       }
       formData.append("mileage", mileage);
+      formData.append("condition", condition);
+      if (competitorOffer) formData.append("competitorOffer", competitorOffer);
       formData.append("sellerPhone", phone);
       formData.append("sellerName", "");
       formData.append("sellerEmail", "");
@@ -401,88 +601,7 @@ export default function SellPage() {
   }
 
   if (result) {
-    return (
-      <div className="min-h-screen flex flex-col" style={{ background: "linear-gradient(180deg, #0a0e1a 0%, #0f172a 50%, #0a0e1a 100%)" }}>
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full space-y-8 text-center">
-            <div>
-              <div className="w-20 h-20 mx-auto mb-4 rounded-full flex items-center justify-center" style={{ background: "linear-gradient(135deg, rgba(249,115,22,0.2), rgba(30,58,138,0.2))", border: "2px solid rgba(249,115,22,0.4)" }}>
-                <Shield className="w-10 h-10 text-orange-400" />
-              </div>
-              <h2 className="text-3xl font-black text-white tracking-tight" data-testid="text-estimate-title">
-                {result.isPartial ? "ESTIMATED RANGE" : "GUARANTEED RANGE"}
-              </h2>
-              <p className="text-orange-400/80 mt-1 font-medium text-lg" data-testid="text-estimate-vehicle">
-                {result.year} {result.make} {result.model}
-              </p>
-            </div>
-
-            <div className="rounded-2xl p-1" style={{ background: result.isPartial ? "linear-gradient(135deg, #eab308, #1e3a8a)" : "linear-gradient(135deg, #f97316, #1e3a8a)" }}>
-              <div className="rounded-xl py-8 px-6" style={{ background: "#0f172a" }}>
-                <div className="flex items-end justify-center gap-4">
-                  <div>
-                    <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Low</p>
-                    <span className="text-4xl font-black text-white" data-testid="text-estimate-low">
-                      ${result.estimateLow.toLocaleString()}
-                    </span>
-                  </div>
-                  <span className="text-2xl text-slate-600 pb-1">—</span>
-                  <div>
-                    <p className="text-xs text-orange-400 uppercase tracking-wider mb-1">High</p>
-                    <span className="text-4xl font-black text-orange-400" data-testid="text-estimate-high">
-                      ${result.estimateHigh.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-slate-500 mt-4">Based on real-time Florida market data & Sentinel AI</p>
-              </div>
-            </div>
-
-            {result.isPartial && (
-              <div className="flex items-start gap-2.5 rounded-xl p-4 text-left" style={{ background: "rgba(234,179,8,0.1)", border: "1px solid rgba(234,179,8,0.25)" }} data-testid="disclaimer-ymm">
-                <AlertTriangle className="w-4 h-4 text-yellow-500 mt-0.5 shrink-0" />
-                <p className="text-xs text-yellow-400/90 leading-relaxed">
-                  Offers based on Year/Make/Model are estimated ranges. For a guaranteed <span className="font-bold text-yellow-300">Sentinel-Verified</span> offer, please provide a VIN or Plate.
-                </p>
-              </div>
-            )}
-
-            <button
-              className="w-full py-5 rounded-2xl font-black text-lg text-white tracking-wide flex items-center justify-center gap-3 active:scale-[0.98] transition-transform"
-              style={{ background: "linear-gradient(135deg, #f97316, #ea580c)", boxShadow: "0 8px 32px rgba(249,115,22,0.3)" }}
-              onClick={() => {
-                const msg = encodeURIComponent(`I'd like to schedule a 15-minute inspection for my ${result.year} ${result.make} ${result.model} (Est: $${result.estimateLow.toLocaleString()}-$${result.estimateHigh.toLocaleString()})`);
-                window.open(`sms:?body=${msg}`, "_self");
-              }}
-              data-testid="button-schedule-inspection"
-            >
-              <MapPin className="w-6 h-6" />
-              Schedule My 15-Minute Inspection in Polk County
-            </button>
-
-            <div className="flex items-center gap-3 justify-center text-slate-500 text-xs">
-              <div className="flex items-center gap-1"><Clock className="w-3 h-3" /> Fast Process</div>
-              <div className="w-1 h-1 rounded-full bg-slate-700" />
-              <div className="flex items-center gap-1"><Shield className="w-3 h-3" /> No Obligation</div>
-              <div className="w-1 h-1 rounded-full bg-slate-700" />
-              <div className="flex items-center gap-1"><MapPin className="w-3 h-3" /> Polk County, FL</div>
-            </div>
-
-            <button
-              className="text-sm text-slate-500 hover:text-slate-400 underline underline-offset-4"
-              onClick={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); setPlate(""); setPlateLookupResult(null); setPlateLookupError(""); setYmmYear(""); setYmmMake(""); setYmmModel(""); setYmmTrim(""); }}
-              data-testid="button-submit-another"
-            >
-              Submit Another Vehicle
-            </button>
-          </div>
-        </div>
-
-        <footer className="text-center py-4 px-4">
-          <p className="text-[10px] text-slate-600">FLCarbuys — Powered by Sentinel AI</p>
-        </footer>
-      </div>
-    );
+    return <ResultsScreen result={result} onReset={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); setPlate(""); setPlateLookupResult(null); setPlateLookupError(""); setYmmYear(""); setYmmMake(""); setYmmModel(""); setYmmTrim(""); setCondition("good"); setCompetitorOffer(""); }} />;
   }
 
   const isStep1Valid = (() => {
@@ -692,25 +811,79 @@ export default function SellPage() {
           {step === 2 && (
             <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300" data-testid="step-2-mileage">
               <div>
-                <h2 className="text-2xl font-bold text-white mb-1">Current Mileage</h2>
-                <p className="text-sm text-slate-400">Check your odometer for the exact reading</p>
+                <h2 className="text-2xl font-bold text-white mb-1">Vehicle Details</h2>
+                <p className="text-sm text-slate-400">Mileage, condition, and any competing offers</p>
               </div>
 
-              <input
-                type="number"
-                value={mileage}
-                onChange={(e) => setMileage(e.target.value)}
-                placeholder="e.g. 45,000"
-                className="w-full h-16 rounded-2xl px-5 text-2xl font-bold text-white placeholder:text-slate-600 placeholder:text-xl placeholder:font-normal outline-none transition-all"
-                style={{ background: "rgba(30,41,59,0.5)", border: mileage ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
-                data-testid="input-sell-mileage"
-              />
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Current Mileage</label>
+                <input
+                  type="number"
+                  value={mileage}
+                  onChange={(e) => setMileage(e.target.value)}
+                  placeholder="e.g. 45,000"
+                  className="w-full h-16 rounded-2xl px-5 text-2xl font-bold text-white placeholder:text-slate-600 placeholder:text-xl placeholder:font-normal outline-none transition-all"
+                  style={{ background: "rgba(30,41,59,0.5)", border: mileage ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                  data-testid="input-sell-mileage"
+                />
+                {mileage && (
+                  <p className="text-sm text-slate-400">
+                    {parseInt(mileage).toLocaleString()} miles
+                  </p>
+                )}
+              </div>
 
-              {mileage && (
-                <p className="text-sm text-slate-400">
-                  {parseInt(mileage).toLocaleString()} miles
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Vehicle Condition</label>
+                <div className="flex gap-2" data-testid="toggle-condition">
+                  {(["excellent", "good", "fair"] as const).map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setCondition(c)}
+                      className={`flex-1 py-3 rounded-2xl text-sm font-bold capitalize transition-all ${
+                        condition === c ? "text-white" : "text-slate-500 hover:text-slate-300"
+                      }`}
+                      style={{
+                        background: condition === c
+                          ? c === "excellent" ? "linear-gradient(135deg, rgba(34,197,94,0.3), rgba(22,163,74,0.2))" 
+                          : c === "good" ? "linear-gradient(135deg, rgba(249,115,22,0.3), rgba(234,88,12,0.2))"
+                          : "linear-gradient(135deg, rgba(239,68,68,0.3), rgba(220,38,38,0.2))"
+                          : "rgba(30,41,59,0.5)",
+                        border: condition === c
+                          ? c === "excellent" ? "2px solid rgba(34,197,94,0.6)"
+                          : c === "good" ? "2px solid rgba(249,115,22,0.6)"
+                          : "2px solid rgba(239,68,68,0.6)"
+                          : "2px solid rgba(51,65,85,0.5)",
+                      }}
+                      data-testid={`button-condition-${c}`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {condition === "excellent" ? "No cosmetic or mechanical issues" : condition === "good" ? "Minor wear, everything works" : "Needs some repairs or has visible damage"}
                 </p>
-              )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Got a Carvana / CarMax Offer? (Optional)</label>
+                <div className="relative">
+                  <span className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-500 text-lg font-bold">$</span>
+                  <input
+                    type="number"
+                    value={competitorOffer}
+                    onChange={(e) => setCompetitorOffer(e.target.value)}
+                    placeholder="Enter their offer to see if we can beat it"
+                    className="w-full h-14 rounded-2xl pl-10 pr-5 text-base font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: competitorOffer ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-competitor-offer"
+                  />
+                </div>
+                {competitorOffer && parseInt(competitorOffer) > 0 && (
+                  <p className="text-[11px] text-orange-400/80">We'll try to beat ${parseInt(competitorOffer).toLocaleString()} by $100+</p>
+                )}
+              </div>
             </div>
           )}
 
