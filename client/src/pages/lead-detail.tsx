@@ -1,9 +1,10 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   ArrowLeft,
   Camera,
@@ -16,9 +17,14 @@ import {
   Clock,
   Send,
   Trash2,
-  ChevronRight,
   ImageOff,
   FileText,
+  AlertTriangle,
+  ShieldAlert,
+  ShieldCheck,
+  Info,
+  Paintbrush,
+  CircleDot,
 } from "lucide-react";
 import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -52,6 +58,7 @@ interface LeadData {
   fuelType: string | null;
   pipelineStatus: string | null;
   isHot: number;
+  deductions: string | null;
   createdAt: string;
 }
 
@@ -84,6 +91,40 @@ interface LeadNote {
   followUpCompleted: number;
   createdAt: string;
 }
+
+interface RecallItem {
+  campaignNumber: string | null;
+  component: string | null;
+  summary: string | null;
+  consequence: string | null;
+  remedy: string | null;
+  reportDate: string | null;
+  manufacturer: string | null;
+  severity: "Critical" | "Standard" | "Information";
+}
+
+interface RecallsResponse {
+  recalls: RecallItem[];
+  critical: RecallItem[];
+  standard: RecallItem[];
+  information: RecallItem[];
+  totalCount: number;
+}
+
+interface DeductionItem {
+  key: string;
+  label: string;
+  amount: number;
+  category: "mechanical" | "cosmetic";
+}
+
+const DEDUCTION_OPTIONS: DeductionItem[] = [
+  { key: "tires", label: "Tires", amount: 800, category: "mechanical" },
+  { key: "brakes", label: "Brakes", amount: 400, category: "mechanical" },
+  { key: "ac_service", label: "AC Service", amount: 600, category: "mechanical" },
+  { key: "paint_panel", label: "Paint Panel", amount: 250, category: "cosmetic" },
+  { key: "full_detail", label: "Full Detail", amount: 150, category: "cosmetic" },
+];
 
 function formatCurrency(n: number | null | undefined): string {
   if (n == null) return "—";
@@ -130,7 +171,6 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
   });
 
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
-
   const vehiclePoint = points.find(p => p.year === vehicleYear);
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(frac => ({
@@ -148,15 +188,10 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
           </text>
         </g>
       ))}
-
       {points.filter((_, i) => i % 3 === 0 || i === points.length - 1).map(p => (
-        <text key={p.year} x={p.x} y={graphHeight - 8} textAnchor="middle" className="fill-muted-foreground" fontSize="9">
-          {p.year}
-        </text>
+        <text key={p.year} x={p.x} y={graphHeight - 8} textAnchor="middle" className="fill-muted-foreground" fontSize="9">{p.year}</text>
       ))}
-
       <path d={pathD} fill="none" stroke="url(#depGradient)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-
       <defs>
         <linearGradient id="depGradient" x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stopColor="#22c55e" />
@@ -164,7 +199,6 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
           <stop offset="100%" stopColor="#ef4444" />
         </linearGradient>
       </defs>
-
       {vehiclePoint && (
         <>
           <line x1={vehiclePoint.x} y1={padding.top} x2={vehiclePoint.x} y2={padding.top + plotH} stroke="#f97316" strokeWidth="1" strokeDasharray="4,4" strokeOpacity={0.6} />
@@ -179,12 +213,32 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
   );
 }
 
+function SeverityBadge({ severity }: { severity: string }) {
+  if (severity === "Critical") return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-red-500/20 text-red-400 uppercase tracking-wider" data-testid="badge-severity-critical">
+      <ShieldAlert className="w-3 h-3" /> Critical
+    </span>
+  );
+  if (severity === "Information") return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/20 text-blue-400 uppercase tracking-wider" data-testid="badge-severity-info">
+      <Info className="w-3 h-3" /> Info
+    </span>
+  );
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-400 uppercase tracking-wider" data-testid="badge-severity-standard">
+      <AlertTriangle className="w-3 h-3" /> Standard
+    </span>
+  );
+}
+
 export default function LeadDetail() {
   const [, params] = useRoute("/lead/:id");
   const leadId = params?.id;
   const { toast } = useToast();
   const [noteText, setNoteText] = useState("");
   const [selectedPhoto, setSelectedPhoto] = useState(0);
+  const [checkedDeductions, setCheckedDeductions] = useState<Record<string, boolean>>({});
+  const [deductionsLoaded, setDeductionsLoaded] = useState(false);
 
   const { data, isLoading } = useQuery<LeadDetailResponse>({
     queryKey: ["/api/leads", leadId],
@@ -195,6 +249,47 @@ export default function LeadDetail() {
     queryKey: ["/api/leads", leadId, "notes"],
     enabled: !!leadId,
   });
+
+  const vin = data?.lead?.vin;
+  const { data: recallsData, isLoading: recallsLoading } = useQuery<RecallsResponse>({
+    queryKey: ["/api/recalls", vin],
+    enabled: !!vin && vin.length >= 11,
+  });
+
+  useEffect(() => {
+    if (data?.lead?.deductions && !deductionsLoaded) {
+      try {
+        const saved = JSON.parse(data.lead.deductions);
+        setCheckedDeductions(saved);
+      } catch {}
+      setDeductionsLoaded(true);
+    } else if (data?.lead && !data.lead.deductions && !deductionsLoaded) {
+      setDeductionsLoaded(true);
+    }
+  }, [data, deductionsLoaded]);
+
+  const saveDeductionsMutation = useMutation({
+    mutationFn: async (deductions: Record<string, boolean>) => {
+      return apiRequest("PATCH", `/api/leads/${leadId}/deductions`, { deductions });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId] });
+    },
+  });
+
+  const toggleDeduction = useCallback((key: string) => {
+    setCheckedDeductions(prev => {
+      const updated = { ...prev, [key]: !prev[key] };
+      saveDeductionsMutation.mutate(updated);
+      return updated;
+    });
+  }, [saveDeductionsMutation]);
+
+  const totalDeductions = useMemo(() => {
+    return DEDUCTION_OPTIONS.reduce((sum, d) => {
+      return sum + (checkedDeductions[d.key] ? d.amount : 0);
+    }, 0);
+  }, [checkedDeductions]);
 
   const addNoteMutation = useMutation({
     mutationFn: async (note: string) => {
@@ -241,13 +336,19 @@ export default function LeadDetail() {
 
   const { lead, profitGuard, depreciation } = data;
   const photos = lead.photos || [];
-  const profitColor = profitGuard.finalNetProfit >= 3000 ? "text-green-400" : profitGuard.finalNetProfit >= 1500 ? "text-yellow-400" : "text-red-400";
-  const profitBg = profitGuard.finalNetProfit >= 3000 ? "bg-green-500/10 border-green-500/30" : profitGuard.finalNetProfit >= 1500 ? "bg-yellow-500/10 border-yellow-500/30" : "bg-red-500/10 border-red-500/30";
+
+  const currentOffer = profitGuard.bestInstantExit - profitGuard.purchasePrice - profitGuard.reconBuffer - profitGuard.transportFee;
+  const netOffer = currentOffer - totalDeductions;
+  const netColor = netOffer >= 3000 ? "text-green-400" : netOffer >= 1500 ? "text-yellow-400" : "text-red-400";
+  const netBg = netOffer >= 3000 ? "bg-green-500/10 border-green-500/30" : netOffer >= 1500 ? "bg-yellow-500/10 border-yellow-500/30" : "bg-red-500/10 border-red-500/30";
+
+  const mechanicalDeductions = DEDUCTION_OPTIONS.filter(d => d.category === "mechanical");
+  const cosmeticDeductions = DEDUCTION_OPTIONS.filter(d => d.category === "cosmetic");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link href="/dashboard">
               <Button variant="ghost" size="icon" data-testid="button-back">
@@ -270,233 +371,312 @@ export default function LeadDetail() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section data-testid="section-visual-triage">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-              <Camera className="w-4 h-4" />
-              Visual Triage
-            </h2>
-            {photos.length > 0 ? (
-              <div className="space-y-3">
-                <div className="relative aspect-[4/3] rounded-lg overflow-hidden border border-border bg-muted/20" data-testid="photo-main">
-                  <img
-                    src={photos[selectedPhoto]}
-                    alt={`Vehicle photo ${selectedPhoto + 1}`}
-                    className="w-full h-full object-cover"
-                    data-testid={`img-photo-${selectedPhoto}`}
-                  />
-                  <div className="absolute bottom-2 right-2 bg-black/60 px-2 py-1 rounded text-xs text-white">
-                    {selectedPhoto + 1} / {photos.length}
+      <main className="max-w-7xl mx-auto px-4 py-6">
+        <div className="flex flex-col lg:flex-row gap-6">
+          <div className="flex-1 space-y-6 min-w-0">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <section data-testid="section-visual-triage">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                  <Camera className="w-4 h-4" /> Visual Triage
+                </h2>
+                {photos.length > 0 ? (
+                  <div className="space-y-3">
+                    <div className="relative aspect-[4/3] rounded-lg overflow-hidden border border-border bg-muted/20" data-testid="photo-main">
+                      <img src={photos[selectedPhoto]} alt={`Vehicle photo ${selectedPhoto + 1}`} className="w-full h-full object-cover" data-testid={`img-photo-${selectedPhoto}`} />
+                      <div className="absolute bottom-2 right-2 bg-black/60 px-2 py-1 rounded text-xs text-white">{selectedPhoto + 1} / {photos.length}</div>
+                    </div>
+                    <div className={`grid gap-2 ${photos.length <= 4 ? "grid-cols-4" : "grid-cols-5"}`} data-testid="photo-thumbnails">
+                      {photos.map((photo, i) => (
+                        <button key={i} onClick={() => setSelectedPhoto(i)} className={`aspect-square rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${selectedPhoto === i ? "border-orange-500 ring-1 ring-orange-500/50" : "border-border hover:border-muted-foreground/40"}`} data-testid={`button-thumbnail-${i}`}>
+                          <img src={photo} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                        </button>
+                      ))}
+                      {photos.length < 4 && Array.from({ length: 4 - photos.length }).map((_, i) => (
+                        <div key={`empty-${i}`} className="aspect-square rounded-lg border-2 border-border/30 bg-muted/30 flex items-center justify-center opacity-30">
+                          <ImageOff className="w-5 h-5 text-muted-foreground/30" />
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <div className={`grid gap-2 ${photos.length <= 4 ? "grid-cols-4" : "grid-cols-5"}`} data-testid="photo-thumbnails">
-                  {photos.map((photo, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setSelectedPhoto(i)}
-                      className={`aspect-square rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
-                        selectedPhoto === i ? "border-orange-500 ring-1 ring-orange-500/50" : "border-border hover:border-muted-foreground/40"
-                      }`}
-                      data-testid={`button-thumbnail-${i}`}
-                    >
-                      <img src={photo} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
-                    </button>
-                  ))}
-                  {photos.length < 4 && Array.from({ length: 4 - photos.length }).map((_, i) => (
-                    <div key={`empty-${i}`} className="aspect-square rounded-lg border-2 border-border/30 bg-muted/30 flex items-center justify-center opacity-30">
-                      <ImageOff className="w-5 h-5 text-muted-foreground/30" />
+                ) : (
+                  <Card className="p-8 text-center border-dashed" data-testid="no-photos-placeholder">
+                    <ImageOff className="w-10 h-10 mx-auto mb-3 text-muted-foreground/40" />
+                    <p className="text-sm text-muted-foreground">No photos uploaded for this lead</p>
+                    <p className="text-xs text-muted-foreground/60 mt-1">Photos submitted via FLCarbuys.com will appear here</p>
+                  </Card>
+                )}
+              </section>
+
+              <section data-testid="section-vehicle-info">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                  <FileText className="w-4 h-4" /> Vehicle Details
+                </h2>
+                <Card className="p-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-3 text-sm">
+                    {[
+                      ["Year", lead.year], ["Make", lead.make], ["Model", lead.model], ["Trim", lead.trim],
+                      ["Mileage", lead.mileage ? `${lead.mileage.toLocaleString()} mi` : null],
+                      ["Ext. Color", lead.exteriorColor], ["Int. Color", lead.interiorColor],
+                      ["Engine", lead.engine], ["Transmission", lead.transmission],
+                      ["Drivetrain", lead.driveType], ["Fuel", lead.fuelType], ["VIN", lead.vin],
+                    ].map(([label, value]) => (
+                      <div key={label as string} className="flex justify-between">
+                        <span className="text-muted-foreground">{label}</span>
+                        <span className="font-medium text-right" data-testid={`text-detail-${(label as string).toLowerCase().replace(/[^a-z]/g, "")}`}>{value || "—"}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {(lead.sellerName || lead.sellerPhone) && (
+                    <div className="border-t border-border pt-3 mt-3">
+                      <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">Seller</p>
+                      <div className="flex items-center justify-between text-sm">
+                        <span data-testid="text-seller-name">{lead.sellerName || "Unknown"}</span>
+                        {lead.sellerPhone && (
+                          <a href={`tel:${lead.sellerPhone}`} className="text-orange-400 hover:underline" data-testid="link-seller-phone">{lead.sellerPhone}</a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              </section>
+            </div>
+
+            <section data-testid="section-red-flag-scanner">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" /> Red Flag Scanner — NHTSA Recalls
+              </h2>
+              {!lead.vin || lead.vin.length < 11 ? (
+                <Card className="p-6 text-center border-dashed">
+                  <ShieldCheck className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
+                  <p className="text-sm text-muted-foreground">No VIN available — recall check requires a valid VIN</p>
+                </Card>
+              ) : recallsLoading ? (
+                <Card className="p-6 text-center">
+                  <p className="text-sm text-muted-foreground">Checking NHTSA recalls for {lead.vin}...</p>
+                </Card>
+              ) : !recallsData || recallsData.totalCount === 0 ? (
+                <Card className="p-6 text-center border-green-500/20 bg-green-500/5">
+                  <ShieldCheck className="w-8 h-8 mx-auto mb-2 text-green-400" />
+                  <p className="text-sm text-green-400 font-semibold">No Open Recalls Found</p>
+                  <p className="text-xs text-muted-foreground mt-1">NHTSA returned zero recalls for this VIN</p>
+                </Card>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-3 text-xs">
+                    <span className="flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 text-red-400 font-bold">{recallsData.critical.length} Critical</span>
+                    <span className="flex items-center gap-1 px-2 py-1 rounded bg-yellow-500/10 text-yellow-400 font-bold">{recallsData.standard.length} Standard</span>
+                    <span className="flex items-center gap-1 px-2 py-1 rounded bg-blue-500/10 text-blue-400 font-bold">{recallsData.information.length} Info</span>
+                    <span className="text-muted-foreground ml-auto">{recallsData.totalCount} total recall(s)</span>
+                  </div>
+
+                  {[
+                    { label: "Critical", items: recallsData.critical, border: "border-red-500/30" },
+                    { label: "Standard", items: recallsData.standard, border: "border-yellow-500/30" },
+                    { label: "Information", items: recallsData.information, border: "border-blue-500/30" },
+                  ].filter(g => g.items.length > 0).map(group => (
+                    <div key={group.label} className="space-y-2">
+                      {group.items.map((recall, idx) => (
+                        <Card key={`${group.label}-${idx}`} className={`p-4 border ${group.border}`} data-testid={`recall-${group.label.toLowerCase()}-${idx}`}>
+                          <div className="flex items-start justify-between gap-3 mb-2">
+                            <div className="flex items-center gap-2">
+                              <SeverityBadge severity={recall.severity} />
+                              <span className="text-xs font-semibold text-muted-foreground">{recall.component}</span>
+                            </div>
+                            {recall.campaignNumber && <span className="text-[10px] font-mono text-muted-foreground/60">#{recall.campaignNumber}</span>}
+                          </div>
+                          {recall.summary && <p className="text-sm text-foreground/90 mb-1">{recall.summary}</p>}
+                          {recall.consequence && <p className="text-xs text-red-400/80"><span className="font-semibold">Risk:</span> {recall.consequence}</p>}
+                          {recall.remedy && <p className="text-xs text-green-400/80 mt-1"><span className="font-semibold">Fix:</span> {recall.remedy}</p>}
+                        </Card>
+                      ))}
                     </div>
                   ))}
                 </div>
-              </div>
-            ) : (
-              <Card className="p-8 text-center border-dashed" data-testid="no-photos-placeholder">
-                <ImageOff className="w-10 h-10 mx-auto mb-3 text-muted-foreground/40" />
-                <p className="text-sm text-muted-foreground">No photos uploaded for this lead</p>
-                <p className="text-xs text-muted-foreground/60 mt-1">Photos submitted via FLCarbuys.com will appear here</p>
+              )}
+            </section>
+
+            <section data-testid="section-strategy-sync">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <TrendingDown className="w-4 h-4" /> Strategy Sync — MSRP Depreciation Curve
+              </h2>
+              <Card className="p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <p className="text-xs text-muted-foreground">Original MSRP</p>
+                    <p className="text-lg font-bold" data-testid="text-msrp">{formatCurrency(depreciation.msrp)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-muted-foreground">Current Depreciated Value</p>
+                    <p className="text-lg font-bold text-orange-400" data-testid="text-current-dep-value">{formatCurrency(depreciation.currentValue)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-muted-foreground">Vehicle Age</p>
+                    <p className="text-lg font-bold" data-testid="text-vehicle-age">{depreciation.vehicleAge} years</p>
+                  </div>
+                </div>
+                <DepreciationGraph data={depreciation} vehicleYear={lead.year} />
+                <div className="flex items-center justify-center gap-4 mt-3 text-[10px] text-muted-foreground">
+                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" /> Low Dep.</span>
+                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-yellow-500" /> Moderate</span>
+                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> High Dep.</span>
+                  <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500" /> This Vehicle</span>
+                </div>
               </Card>
-            )}
-          </section>
+            </section>
 
-          <section data-testid="section-vehicle-info">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-              <FileText className="w-4 h-4" />
-              Vehicle Details
-            </h2>
-            <Card className="p-4 space-y-3">
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                {[
-                  ["Year", lead.year],
-                  ["Make", lead.make],
-                  ["Model", lead.model],
-                  ["Trim", lead.trim],
-                  ["Mileage", lead.mileage ? `${lead.mileage.toLocaleString()} mi` : null],
-                  ["Ext. Color", lead.exteriorColor],
-                  ["Int. Color", lead.interiorColor],
-                  ["Engine", lead.engine],
-                  ["Transmission", lead.transmission],
-                  ["Drivetrain", lead.driveType],
-                  ["Fuel", lead.fuelType],
-                  ["VIN", lead.vin],
-                ].map(([label, value]) => (
-                  <div key={label as string} className="flex justify-between">
-                    <span className="text-muted-foreground">{label}</span>
-                    <span className="font-medium text-right" data-testid={`text-detail-${(label as string).toLowerCase().replace(/[^a-z]/g, "")}`}>
-                      {value || "—"}
-                    </span>
+            <section data-testid="section-profit-guard">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <Calculator className="w-4 h-4" /> The Profit Guard
+              </h2>
+              <Card className={`p-5 border bg-card`}>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-center text-center">
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Best Instant Exit</p>
+                      <p className="text-xl font-bold text-green-400" data-testid="text-best-exit">{formatCurrency(profitGuard.bestInstantExit)}</p>
+                    </div>
+                    <div className="text-muted-foreground text-lg hidden sm:block">−</div>
+                    <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1"><DollarSign className="w-3 h-3" /> Purchase</p>
+                        <p className="text-sm font-bold" data-testid="text-purchase-price">{formatCurrency(profitGuard.purchasePrice)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1"><Wrench className="w-3 h-3" /> Recon</p>
+                        <p className="text-sm font-bold" data-testid="text-recon-buffer">{formatCurrency(profitGuard.reconBuffer)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1"><Truck className="w-3 h-3" /> Transport</p>
+                        <p className="text-sm font-bold" data-testid="text-transport-fee">{formatCurrency(profitGuard.transportFee)}</p>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Base Profit</p>
+                      <p className="text-xl font-bold text-foreground" data-testid="text-final-net-profit">{formatCurrency(currentOffer)}</p>
+                    </div>
                   </div>
-                ))}
-              </div>
-              {(lead.sellerName || lead.sellerPhone) && (
-                <div className="border-t border-border pt-3 mt-3">
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">Seller</p>
-                  <div className="flex items-center justify-between text-sm">
-                    <span data-testid="text-seller-name">{lead.sellerName || "Unknown"}</span>
-                    {lead.sellerPhone && (
-                      <a href={`tel:${lead.sellerPhone}`} className="text-orange-400 hover:underline" data-testid="link-seller-phone">
-                        {lead.sellerPhone}
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-            </Card>
-          </section>
-        </div>
-
-        <section data-testid="section-strategy-sync">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-            <TrendingDown className="w-4 h-4" />
-            Strategy Sync — MSRP Depreciation Curve
-          </h2>
-          <Card className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <p className="text-xs text-muted-foreground">Original MSRP</p>
-                <p className="text-lg font-bold" data-testid="text-msrp">{formatCurrency(depreciation.msrp)}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs text-muted-foreground">Current Depreciated Value</p>
-                <p className="text-lg font-bold text-orange-400" data-testid="text-current-dep-value">{formatCurrency(depreciation.currentValue)}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs text-muted-foreground">Vehicle Age</p>
-                <p className="text-lg font-bold" data-testid="text-vehicle-age">{depreciation.vehicleAge} years</p>
-              </div>
-            </div>
-            <DepreciationGraph data={depreciation} vehicleYear={lead.year} />
-            <div className="flex items-center justify-center gap-4 mt-3 text-[10px] text-muted-foreground">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" /> Low Depreciation</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-yellow-500" /> Moderate</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> High Depreciation</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500" /> This Vehicle</span>
-            </div>
-          </Card>
-        </section>
-
-        <section data-testid="section-profit-guard">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-            <Calculator className="w-4 h-4" />
-            The Profit Guard
-          </h2>
-          <Card className={`p-5 border ${profitBg}`}>
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-center text-center">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Best Instant Exit</p>
-                  <p className="text-xl font-bold text-green-400" data-testid="text-best-exit">{formatCurrency(profitGuard.bestInstantExit)}</p>
-                </div>
-                <div className="text-muted-foreground text-lg hidden sm:block">−</div>
-                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1">
-                      <DollarSign className="w-3 h-3" /> Purchase
-                    </p>
-                    <p className="text-sm font-bold" data-testid="text-purchase-price">{formatCurrency(profitGuard.purchasePrice)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1">
-                      <Wrench className="w-3 h-3" /> Recon
-                    </p>
-                    <p className="text-sm font-bold" data-testid="text-recon-buffer">{formatCurrency(profitGuard.reconBuffer)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-center gap-1">
-                      <Truck className="w-3 h-3" /> Transport
-                    </p>
-                    <p className="text-sm font-bold" data-testid="text-transport-fee">{formatCurrency(profitGuard.transportFee)}</p>
-                  </div>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Final Net Profit</p>
-                  <p className={`text-2xl font-black ${profitColor}`} data-testid="text-final-net-profit">{formatCurrency(profitGuard.finalNetProfit)}</p>
-                </div>
-              </div>
-
-              <div className="border-t border-border/50 pt-3">
-                <p className="text-xs text-muted-foreground text-center font-mono" data-testid="text-profit-formula">
-                  {formatCurrency(profitGuard.bestInstantExit)} − {formatCurrency(profitGuard.purchasePrice)} − {formatCurrency(profitGuard.reconBuffer)} − {formatCurrency(profitGuard.transportFee)} = <span className={`font-bold ${profitColor}`}>{formatCurrency(profitGuard.finalNetProfit)}</span>
-                </p>
-              </div>
-            </div>
-          </Card>
-        </section>
-
-        <section data-testid="section-communication-log">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-            <MessageSquare className="w-4 h-4" />
-            Communication Log
-          </h2>
-          <Card className="p-5">
-            <div className="flex gap-3 mb-4">
-              <Textarea
-                placeholder="e.g., Spoke to owner, title is in hand, needs tires..."
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                className="min-h-[80px] resize-none flex-1"
-                data-testid="input-note-text"
-              />
-              <Button
-                onClick={() => { if (noteText.trim()) addNoteMutation.mutate(noteText.trim()); }}
-                disabled={!noteText.trim() || addNoteMutation.isPending}
-                className="self-end bg-orange-600 hover:bg-orange-700 text-white"
-                data-testid="button-add-note"
-              >
-                <Send className="w-4 h-4 mr-1" />
-                Log
-              </Button>
-            </div>
-
-            <div className="space-y-2" data-testid="notes-list">
-              {notesLoading && <p className="text-sm text-muted-foreground">Loading notes...</p>}
-              {!notesLoading && notes.length === 0 && (
-                <p className="text-sm text-muted-foreground/60 text-center py-4">No notes yet. Start logging communication and observations above.</p>
-              )}
-              {notes.map((note) => (
-                <div key={note.id} className="flex items-start gap-3 p-3 rounded-lg bg-muted/20 border border-border/50 group" data-testid={`note-${note.id}`}>
-                  <div className="w-1 self-stretch rounded-full bg-orange-500/60 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm whitespace-pre-wrap" data-testid={`text-note-content-${note.id}`}>{note.note}</p>
-                    <p className="text-[10px] text-muted-foreground/60 mt-1 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {formatDate(note.createdAt)}
+                  <div className="border-t border-border/50 pt-3">
+                    <p className="text-xs text-muted-foreground text-center font-mono" data-testid="text-profit-formula">
+                      {formatCurrency(profitGuard.bestInstantExit)} − {formatCurrency(profitGuard.purchasePrice)} − {formatCurrency(profitGuard.reconBuffer)} − {formatCurrency(profitGuard.transportFee)} = {formatCurrency(currentOffer)}
                     </p>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 shrink-0 text-red-400/60 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                    onClick={() => deleteNoteMutation.mutate(note.id)}
-                    data-testid={`button-delete-note-${note.id}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
+                </div>
+              </Card>
+            </section>
+
+            <section data-testid="section-communication-log">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4" /> Communication Log
+              </h2>
+              <Card className="p-5">
+                <div className="flex gap-3 mb-4">
+                  <Textarea placeholder="e.g., Spoke to owner, title is in hand, needs tires..." value={noteText} onChange={(e) => setNoteText(e.target.value)} className="min-h-[80px] resize-none flex-1" data-testid="input-note-text" />
+                  <Button onClick={() => { if (noteText.trim()) addNoteMutation.mutate(noteText.trim()); }} disabled={!noteText.trim() || addNoteMutation.isPending} className="self-end bg-orange-600 hover:bg-orange-700 text-white" data-testid="button-add-note">
+                    <Send className="w-4 h-4 mr-1" /> Log
                   </Button>
                 </div>
-              ))}
+                <div className="space-y-2" data-testid="notes-list">
+                  {notesLoading && <p className="text-sm text-muted-foreground">Loading notes...</p>}
+                  {!notesLoading && notes.length === 0 && (
+                    <p className="text-sm text-muted-foreground/60 text-center py-4">No notes yet. Start logging communication and observations above.</p>
+                  )}
+                  {notes.map((note) => (
+                    <div key={note.id} className="flex items-start gap-3 p-3 rounded-lg bg-muted/20 border border-border/50" data-testid={`note-${note.id}`}>
+                      <div className="w-1 self-stretch rounded-full bg-orange-500/60 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm whitespace-pre-wrap" data-testid={`text-note-content-${note.id}`}>{note.note}</p>
+                        <p className="text-[10px] text-muted-foreground/60 mt-1 flex items-center gap-1"><Clock className="w-3 h-3" />{formatDate(note.createdAt)}</p>
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-red-400/60 hover:text-red-400 hover:bg-red-500/10 transition-colors" onClick={() => deleteNoteMutation.mutate(note.id)} data-testid={`button-delete-note-${note.id}`}>
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </section>
+          </div>
+
+          <div className="lg:w-72 shrink-0 space-y-4" data-testid="sidebar-condition-ledger">
+            <div className="lg:sticky lg:top-20">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <CircleDot className="w-4 h-4" /> Condition Ledger
+              </h2>
+
+              <Card className="p-4 space-y-4">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1">
+                    <Wrench className="w-3 h-3" /> Mechanical
+                  </p>
+                  <div className="space-y-2">
+                    {mechanicalDeductions.map(d => (
+                      <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer group" data-testid={`deduction-${d.key}`}>
+                        <div className="flex items-center gap-2">
+                          <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
+                          <span className={`text-sm transition-colors ${checkedDeductions[d.key] ? "text-red-400 line-through" : "text-foreground"}`}>{d.label}</span>
+                        </div>
+                        <span className="text-xs font-mono text-red-400/80">-${d.amount.toLocaleString()}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border-t border-border pt-3">
+                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1">
+                    <Paintbrush className="w-3 h-3" /> Cosmetic
+                  </p>
+                  <div className="space-y-2">
+                    {cosmeticDeductions.map(d => (
+                      <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer group" data-testid={`deduction-${d.key}`}>
+                        <div className="flex items-center gap-2">
+                          <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
+                          <span className={`text-sm transition-colors ${checkedDeductions[d.key] ? "text-red-400 line-through" : "text-foreground"}`}>{d.label}</span>
+                        </div>
+                        <span className="text-xs font-mono text-red-400/80">-${d.amount.toLocaleString()}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {totalDeductions > 0 && (
+                  <div className="border-t border-border pt-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Total Deductions</span>
+                      <span className="font-bold text-red-400" data-testid="text-total-deductions">-{formatCurrency(totalDeductions)}</span>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              <Card className={`p-4 mt-4 border ${netBg}`} data-testid="card-net-offer">
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1">
+                  <Calculator className="w-3 h-3" /> Net Offer Calculator
+                </p>
+                <div className="space-y-2">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-muted-foreground">Current Offer</span>
+                    <span className="font-semibold" data-testid="text-current-offer">{formatCurrency(currentOffer)}</span>
+                  </div>
+                  {totalDeductions > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Deductions</span>
+                      <span className="font-semibold text-red-400" data-testid="text-deductions-summary">-{formatCurrency(totalDeductions)}</span>
+                    </div>
+                  )}
+                  <div className="border-t border-border/50 pt-2">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm font-bold">Final Net Cash</span>
+                      <span className={`text-2xl font-black ${netColor}`} data-testid="text-net-cash-offer">{formatCurrency(netOffer)}</span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground/60 text-center font-mono" data-testid="text-net-formula">
+                    {formatCurrency(currentOffer)} − {formatCurrency(totalDeductions)} = {formatCurrency(netOffer)}
+                  </p>
+                </div>
+              </Card>
             </div>
-          </Card>
-        </section>
+          </div>
+        </div>
       </main>
     </div>
   );

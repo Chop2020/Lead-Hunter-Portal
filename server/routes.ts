@@ -3443,6 +3443,83 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== NHTSA RECALLS BY VIN =====
+
+  app.get("/api/recalls/:vin", async (req: Request, res: Response) => {
+    try {
+      const vin = req.params.vin as string;
+      if (!vin || vin.length < 11) return res.status(400).json({ message: "Valid VIN required" });
+
+      const recallRes = await fetch(
+        `https://api.nhtsa.gov/recalls/recallsByVehicle?make=&model=&modelYear=&vinNumber=${encodeURIComponent(vin)}`
+      );
+
+      let recalls: any[] = [];
+      if (recallRes.ok) {
+        const data = await recallRes.json();
+        if (data?.results) {
+          recalls = data.results.map((r: any) => {
+            const component = (r.Component || "").toUpperCase();
+            const consequence = (r.Consequence || "").toLowerCase();
+            let severity: "Critical" | "Standard" | "Information" = "Standard";
+            if (
+              consequence.includes("crash") ||
+              consequence.includes("fire") ||
+              consequence.includes("injury") ||
+              consequence.includes("death") ||
+              component.includes("AIR BAG") ||
+              component.includes("FUEL") ||
+              component.includes("STEERING") ||
+              component.includes("BRAKE")
+            ) {
+              severity = "Critical";
+            } else if (
+              consequence.includes("warning") ||
+              consequence.includes("information") ||
+              component.includes("LABEL") ||
+              component.includes("COMPLIANCE")
+            ) {
+              severity = "Information";
+            }
+            return {
+              campaignNumber: r.NHTSACampaignNumber || null,
+              component: r.Component || null,
+              summary: r.Summary || null,
+              consequence: r.Consequence || null,
+              remedy: r.Remedy || null,
+              reportDate: r.ReportReceivedDate || null,
+              manufacturer: r.Manufacturer || null,
+              severity,
+            };
+          });
+        }
+      }
+
+      const critical = recalls.filter(r => r.severity === "Critical");
+      const standard = recalls.filter(r => r.severity === "Standard");
+      const information = recalls.filter(r => r.severity === "Information");
+
+      res.json({ recalls, critical, standard, information, totalCount: recalls.length });
+    } catch (error: any) {
+      log(`NHTSA recall lookup error: ${error.message}`, "nhtsa");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== LEAD DEDUCTIONS (PERSISTENT) =====
+
+  app.patch("/api/leads/:id/deductions", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+      const { deductions } = req.body;
+      await storage.updateLead(id, { deductions: JSON.stringify(deductions) });
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LEAD NOTES & FOLLOW-UP TRACKING =====
 
   app.post("/api/leads/:id/notes", async (req: Request, res: Response) => {
