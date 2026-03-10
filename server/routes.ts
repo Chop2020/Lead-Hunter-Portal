@@ -4954,6 +4954,60 @@ print(json.dumps(r, default=str))
 
   app.use("/uploads", (await import("express")).default.static(uploadsDir));
 
+  app.post("/api/sell/plate-lookup", async (req: Request, res: Response) => {
+    try {
+      const { plate, state } = req.body;
+      if (!plate || !state) {
+        return res.status(400).json({ message: "Plate and state are required" });
+      }
+
+      const cleanPlate = String(plate).replace(/[^A-Z0-9]/gi, "").toUpperCase();
+      if (cleanPlate.length < 2 || cleanPlate.length > 8) {
+        return res.status(400).json({ message: "Invalid plate number" });
+      }
+
+      log(`Plate lookup: ${cleanPlate} (${state})`, "sell");
+
+      try {
+        const plateApiUrl = `https://platetovin.com/api/convert/${cleanPlate}/${state}`;
+        const plateRes = await fetch(plateApiUrl, {
+          headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (plateRes.ok) {
+          const plateData = await plateRes.json();
+          if (plateData?.vin) {
+            const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${plateData.vin}?format=json`;
+            const nhtsaRes = await fetch(nhtsaUrl, {
+              headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+            });
+            let year = "", make = "", model = "";
+            if (nhtsaRes.ok) {
+              const nhtsaText = await nhtsaRes.text();
+              if (nhtsaText.startsWith("{")) {
+                const nhtsaData = JSON.parse(nhtsaText);
+                const result = nhtsaData?.Results?.[0];
+                if (result) {
+                  year = result.ModelYear || "";
+                  make = result.Make || "";
+                  model = result.Model || "";
+                }
+              }
+            }
+            return res.json({ vin: plateData.vin, year, make, model });
+          }
+        }
+      } catch (e: any) {
+        log(`External plate API failed: ${e.message}, trying NHTSA fallback`, "sell");
+      }
+
+      return res.status(404).json({ message: "Could not find a VIN for this plate. Try entering your VIN directly." });
+    } catch (error: any) {
+      log(`Plate lookup error: ${error.message}`, "sell");
+      res.status(500).json({ message: "Plate lookup failed. Please try VIN entry instead." });
+    }
+  });
+
   const sellRateLimit = new Map<string, { count: number; resetAt: number }>();
   const SELL_RATE_LIMIT = 5;
   const SELL_RATE_WINDOW = 60 * 60 * 1000;
@@ -4973,14 +5027,22 @@ print(json.dumps(r, default=str))
     next();
   }, upload.array("photos", 4), async (req: Request, res: Response) => {
     try {
-      const { vin, mileage, sellerName, sellerPhone, sellerEmail } = req.body;
-      if (!vin || !mileage) {
-        return res.status(400).json({ message: "VIN and mileage are required" });
+      const { vin, mileage, sellerName, sellerPhone, sellerEmail, entryMode } = req.body;
+      const isYmmMode = entryMode === "ymm";
+
+      if (!isYmmMode && !vin) {
+        return res.status(400).json({ message: "VIN is required" });
+      }
+      if (!mileage) {
+        return res.status(400).json({ message: "Mileage is required" });
       }
 
-      const cleanVin = (vin as string).replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-      if (cleanVin.length !== 17) {
-        return res.status(400).json({ message: "VIN must be 17 characters" });
+      let cleanVin = "";
+      if (!isYmmMode) {
+        cleanVin = (vin as string).replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+        if (cleanVin.length !== 17) {
+          return res.status(400).json({ message: "VIN must be 17 characters" });
+        }
       }
 
       const mileageNum = parseInt(mileage as string);
@@ -4988,33 +5050,49 @@ print(json.dumps(r, default=str))
         return res.status(400).json({ message: "Invalid mileage" });
       }
 
-      log(`Street Lead submission: VIN=${cleanVin}, Mileage=${mileageNum}`, "sell");
-
       let year = 0, make = "", model = "", trim = "";
-      try {
-        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
-        const nhtsaRes = await fetch(nhtsaUrl, {
-          headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
-        });
-        if (nhtsaRes.ok) {
-          const nhtsaText = await nhtsaRes.text();
-          if (nhtsaText.startsWith("{")) {
-            const nhtsaData = JSON.parse(nhtsaText);
-            const result = nhtsaData?.Results?.[0];
-            if (result && result.Make) {
-              year = parseInt(result.ModelYear) || 0;
-              make = result.Make || "";
-              model = result.Model || "";
-              trim = result.Trim || "";
+      let isPartial = false;
+
+      if (isYmmMode) {
+        year = parseInt(req.body.year as string) || 0;
+        make = (req.body.make as string) || "";
+        model = (req.body.model as string) || "";
+        trim = (req.body.trim as string) || "";
+        isPartial = true;
+
+        if (!year || !make || !model) {
+          return res.status(400).json({ message: "Year, Make, and Model are required" });
+        }
+
+        log(`Street Lead submission (YMM): ${year} ${make} ${model} ${trim}, Mileage=${mileageNum}`, "sell");
+      } else {
+        log(`Street Lead submission: VIN=${cleanVin}, Mileage=${mileageNum}`, "sell");
+
+        try {
+          const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${cleanVin}?format=json`;
+          const nhtsaRes = await fetch(nhtsaUrl, {
+            headers: { "User-Agent": "LeadHunter/1.0", "Accept": "application/json" },
+          });
+          if (nhtsaRes.ok) {
+            const nhtsaText = await nhtsaRes.text();
+            if (nhtsaText.startsWith("{")) {
+              const nhtsaData = JSON.parse(nhtsaText);
+              const result = nhtsaData?.Results?.[0];
+              if (result && result.Make) {
+                year = parseInt(result.ModelYear) || 0;
+                make = result.Make || "";
+                model = result.Model || "";
+                trim = result.Trim || "";
+              }
             }
           }
+        } catch (e: any) {
+          log(`NHTSA decode error for street lead: ${e.message}`, "sell");
         }
-      } catch (e: any) {
-        log(`NHTSA decode error for street lead: ${e.message}`, "sell");
-      }
 
-      if (!make || !year) {
-        return res.status(400).json({ message: "Could not decode VIN. Please check and try again." });
+        if (!make || !year) {
+          return res.status(400).json({ message: "Could not decode VIN. Please check and try again." });
+        }
       }
 
       const title = `${year} ${make} ${model}${trim ? ` ${trim}` : ""}`;
@@ -5078,11 +5156,24 @@ print(json.dumps(r, default=str))
           estimateHigh = roughEstimate;
           estimateLow = Math.round(roughEstimate * 0.75);
         }
+
+        if (isPartial) {
+          const midpoint = Math.round((estimateHigh + estimateLow) / 2);
+          estimateHigh = Math.round(midpoint * 1.15);
+          estimateLow = Math.round(midpoint * 0.85);
+          if (estimateLow < 500) estimateLow = 500;
+        }
       } catch (e: any) {
         log(`Consumer valuation error: ${e.message}`, "sell");
         const roughEstimate = year > 0 ? Math.max(3000, (2026 - year) * -600 + 35000) : 10000;
         estimateHigh = roughEstimate;
         estimateLow = Math.round(roughEstimate * 0.75);
+        if (isPartial) {
+          const midpoint = Math.round((estimateHigh + estimateLow) / 2);
+          estimateHigh = Math.round(midpoint * 1.15);
+          estimateLow = Math.round(midpoint * 0.85);
+          if (estimateLow < 500) estimateLow = 500;
+        }
       }
 
       const uploadedFiles = (req.files as any[]) || [];
@@ -5111,7 +5202,7 @@ print(json.dumps(r, default=str))
         make,
         model,
         trim,
-        vin: cleanVin,
+        vin: cleanVin || null,
         source: "street",
         isHot: 1,
         pipelineStatus: "Street Lead",
@@ -5142,7 +5233,7 @@ print(json.dumps(r, default=str))
       });
 
       await storage.createAuditLog({
-        message: `New Street Lead: ${title} — VIN: ${cleanVin}, Mileage: ${mileageNum.toLocaleString()}, Est: $${estimateLow.toLocaleString()}-$${estimateHigh.toLocaleString()}`,
+        message: `New Street Lead: ${title}${cleanVin ? ` — VIN: ${cleanVin}` : " (YMM only)"}, Mileage: ${mileageNum.toLocaleString()}, Est: $${estimateLow.toLocaleString()}-$${estimateHigh.toLocaleString()}${isPartial ? " (Partial)" : ""}`,
         level: "Success",
       });
 
@@ -5150,7 +5241,7 @@ print(json.dumps(r, default=str))
         const { sendSms } = await import("./sms");
         const adminPhone = await storage.getSetting("admin_phone") || process.env.ADMIN_PHONE;
         if (adminPhone) {
-          const smsBody = `🚗 New Street Lead!\n${title}\nVIN: ${cleanVin}\nMileage: ${mileageNum.toLocaleString()}\nEstimate: $${estimateLow.toLocaleString()} - $${estimateHigh.toLocaleString()}\nEst. Profit: $${profitEstimate.toLocaleString()}\nSeller: ${sellerName || "Not provided"}\nPhone: ${sellerPhone || "Not provided"}`;
+          const smsBody = `🚗 New Street Lead!\n${title}\n${cleanVin ? `VIN: ${cleanVin}` : "Entry: YMM Only"}\nMileage: ${mileageNum.toLocaleString()}\nEstimate: $${estimateLow.toLocaleString()} - $${estimateHigh.toLocaleString()}${isPartial ? " (Partial)" : ""}\nEst. Profit: $${profitEstimate.toLocaleString()}\nSeller: ${sellerName || "Not provided"}\nPhone: ${sellerPhone || "Not provided"}`;
           await sendSms(adminPhone, smsBody);
           log(`SMS alert sent to ${adminPhone} for street lead`, "sell");
         }
@@ -5165,6 +5256,7 @@ print(json.dumps(r, default=str))
         estimateLow,
         estimateHigh,
         leadId: lead.id,
+        isPartial,
       });
     } catch (error: any) {
       log(`Street lead submission error: ${error.message}`, "sell");

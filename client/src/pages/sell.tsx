@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle } from "lucide-react";
+import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function VinScannerInline({ onVinDetected, onClose }: { onVinDetected: (vin: string) => void; onClose: () => void }) {
@@ -234,11 +234,66 @@ type EstimateResult = {
   estimateLow: number;
   estimateHigh: number;
   leadId: number;
+  isPartial?: boolean;
 };
+
+type EntryMode = "plate" | "vin" | "ymm";
+
+const US_STATES = [
+  "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD",
+  "MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC",
+  "SD","TN","TX","UT","VT","VA","WA","WV","WI","WY","DC",
+];
+
+const COMMON_MAKES = [
+  "Acura","Alfa Romeo","Aston Martin","Audi","Bentley","BMW","Buick","Cadillac","Chevrolet","Chrysler",
+  "Dodge","Ferrari","Fiat","Ford","Genesis","GMC","Honda","Hyundai","Infiniti","Jaguar","Jeep","Kia",
+  "Lamborghini","Land Rover","Lexus","Lincoln","Lotus","Maserati","Mazda","McLaren","Mercedes-Benz",
+  "Mini","Mitsubishi","Nissan","Porsche","Ram","Rolls-Royce","Subaru","Tesla","Toyota","Volkswagen","Volvo",
+];
+
+function StyledSelect({ value, onChange, placeholder, options, testId }: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  options: { value: string; label: string }[];
+  testId: string;
+}) {
+  return (
+    <div className="relative">
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full h-14 rounded-2xl px-5 text-base font-bold text-white appearance-none outline-none transition-all cursor-pointer"
+        style={{
+          background: "rgba(30,41,59,0.5)",
+          border: value ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)",
+        }}
+        data-testid={testId}
+      >
+        <option value="" disabled className="bg-slate-900 text-slate-400">{placeholder}</option>
+        {options.map((o) => (
+          <option key={o.value} value={o.value} className="bg-slate-900 text-white">{o.label}</option>
+        ))}
+      </select>
+      <ChevronRight className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 rotate-90 pointer-events-none" />
+    </div>
+  );
+}
 
 export default function SellPage() {
   const [step, setStep] = useState(1);
+  const [entryMode, setEntryMode] = useState<EntryMode>("plate");
   const [vin, setVin] = useState("");
+  const [plate, setPlate] = useState("");
+  const [plateState, setPlateState] = useState("FL");
+  const [plateLookupLoading, setPlateLookupLoading] = useState(false);
+  const [plateLookupResult, setPlateLookupResult] = useState<{ vin: string; year: string; make: string; model: string } | null>(null);
+  const [plateLookupError, setPlateLookupError] = useState("");
+  const [ymmYear, setYmmYear] = useState("");
+  const [ymmMake, setYmmMake] = useState("");
+  const [ymmModel, setYmmModel] = useState("");
+  const [ymmTrim, setYmmTrim] = useState("");
   const [mileage, setMileage] = useState("");
   const [phone, setPhone] = useState("");
   const [showScanner, setShowScanner] = useState(false);
@@ -246,11 +301,49 @@ export default function SellPage() {
   const [result, setResult] = useState<EstimateResult | null>(null);
   const { toast } = useToast();
 
+  const currentYear = new Date().getFullYear();
+  const yearOptions = Array.from({ length: 35 }, (_, i) => {
+    const y = String(currentYear + 1 - i);
+    return { value: y, label: y };
+  });
+
+  const handlePlateLookup = async () => {
+    if (!plate.trim() || !plateState) return;
+    setPlateLookupLoading(true);
+    setPlateLookupError("");
+    setPlateLookupResult(null);
+    try {
+      const res = await fetch("/api/sell/plate-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plate: plate.trim().toUpperCase(), state: plateState }),
+      });
+      const data = await res.json();
+      if (res.ok && data.vin) {
+        setPlateLookupResult(data);
+        setVin(data.vin);
+      } else {
+        setPlateLookupError(data.message || "Could not find VIN for this plate. Try entering your VIN directly.");
+      }
+    } catch {
+      setPlateLookupError("Lookup failed. Please try VIN entry instead.");
+    } finally {
+      setPlateLookupLoading(false);
+    }
+  };
+
   const handleSubmit = async () => {
-    const cleanVin = vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-    if (cleanVin.length !== 17) {
-      toast({ title: "Invalid VIN", description: "Please enter a valid 17-character VIN.", variant: "destructive" });
-      return;
+    if (entryMode === "ymm") {
+      if (!ymmYear || !ymmMake || !ymmModel) {
+        toast({ title: "Missing info", description: "Please select Year, Make, and Model.", variant: "destructive" });
+        return;
+      }
+    } else {
+      const effectiveVin = vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+      if (effectiveVin.length !== 17) {
+        toast({ title: "Invalid VIN", description: "Please enter a valid 17-character VIN.", variant: "destructive" });
+        return;
+      }
     }
     if (!mileage || parseInt(mileage) < 0) {
       toast({ title: "Mileage required", description: "Please enter the current mileage.", variant: "destructive" });
@@ -260,7 +353,16 @@ export default function SellPage() {
     setSubmitting(true);
     try {
       const formData = new FormData();
-      formData.append("vin", cleanVin);
+      if (entryMode === "ymm") {
+        formData.append("entryMode", "ymm");
+        formData.append("year", ymmYear);
+        formData.append("make", ymmMake);
+        formData.append("model", ymmModel);
+        if (ymmTrim) formData.append("trim", ymmTrim);
+      } else {
+        formData.append("entryMode", "vin");
+        formData.append("vin", vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase());
+      }
       formData.append("mileage", mileage);
       formData.append("sellerPhone", phone);
       formData.append("sellerName", "");
@@ -288,7 +390,7 @@ export default function SellPage() {
   if (showScanner) {
     return (
       <VinScannerInline
-        onVinDetected={(v) => { setVin(v); setShowScanner(false); }}
+        onVinDetected={(v) => { setVin(v); setEntryMode("vin"); setShowScanner(false); }}
         onClose={() => setShowScanner(false)}
       />
     );
@@ -308,14 +410,14 @@ export default function SellPage() {
                 <Shield className="w-10 h-10 text-orange-400" />
               </div>
               <h2 className="text-3xl font-black text-white tracking-tight" data-testid="text-estimate-title">
-                GUARANTEED RANGE
+                {result.isPartial ? "ESTIMATED RANGE" : "GUARANTEED RANGE"}
               </h2>
               <p className="text-orange-400/80 mt-1 font-medium text-lg" data-testid="text-estimate-vehicle">
                 {result.year} {result.make} {result.model}
               </p>
             </div>
 
-            <div className="rounded-2xl p-1" style={{ background: "linear-gradient(135deg, #f97316, #1e3a8a)" }}>
+            <div className="rounded-2xl p-1" style={{ background: result.isPartial ? "linear-gradient(135deg, #eab308, #1e3a8a)" : "linear-gradient(135deg, #f97316, #1e3a8a)" }}>
               <div className="rounded-xl py-8 px-6" style={{ background: "#0f172a" }}>
                 <div className="flex items-end justify-center gap-4">
                   <div>
@@ -335,6 +437,15 @@ export default function SellPage() {
                 <p className="text-xs text-slate-500 mt-4">Based on real-time Florida market data & Sentinel AI</p>
               </div>
             </div>
+
+            {result.isPartial && (
+              <div className="flex items-start gap-2.5 rounded-xl p-4 text-left" style={{ background: "rgba(234,179,8,0.1)", border: "1px solid rgba(234,179,8,0.25)" }} data-testid="disclaimer-ymm">
+                <AlertTriangle className="w-4 h-4 text-yellow-500 mt-0.5 shrink-0" />
+                <p className="text-xs text-yellow-400/90 leading-relaxed">
+                  Offers based on Year/Make/Model are estimated ranges. For a guaranteed <span className="font-bold text-yellow-300">Sentinel-Verified</span> offer, please provide a VIN or Plate.
+                </p>
+              </div>
+            )}
 
             <button
               className="w-full py-5 rounded-2xl font-black text-lg text-white tracking-wide flex items-center justify-center gap-3 active:scale-[0.98] transition-transform"
@@ -359,7 +470,7 @@ export default function SellPage() {
 
             <button
               className="text-sm text-slate-500 hover:text-slate-400 underline underline-offset-4"
-              onClick={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); }}
+              onClick={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); setPlate(""); setPlateLookupResult(null); setPlateLookupError(""); setYmmYear(""); setYmmMake(""); setYmmModel(""); setYmmTrim(""); }}
               data-testid="button-submit-another"
             >
               Submit Another Vehicle
@@ -374,9 +485,25 @@ export default function SellPage() {
     );
   }
 
-  const canProceed = step === 1 ? vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").length === 17
+  const isStep1Valid = (() => {
+    if (entryMode === "plate") {
+      return !!plateLookupResult?.vin;
+    }
+    if (entryMode === "vin") {
+      return vin.replace(/[^A-HJ-NPR-Z0-9]/gi, "").length === 17;
+    }
+    return !!ymmYear && !!ymmMake && !!ymmModel;
+  })();
+
+  const canProceed = step === 1 ? isStep1Valid
     : step === 2 ? !!mileage && parseInt(mileage) >= 0
     : step === 3;
+
+  const modeButtons: { mode: EntryMode; label: string; icon: any }[] = [
+    { mode: "plate", label: "Plate", icon: Car },
+    { mode: "vin", label: "VIN", icon: Shield },
+    { mode: "ymm", label: "Year / Make / Model", icon: CheckCircle },
+  ];
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: "linear-gradient(180deg, #0a0e1a 0%, #0f172a 50%, #0a0e1a 100%)" }}>
@@ -405,42 +532,158 @@ export default function SellPage() {
       <div className="flex-1 flex items-start justify-center px-4 pt-4 pb-8">
         <div className="max-w-md w-full">
           {step === 1 && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300" data-testid="step-1-vin">
+            <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300" data-testid="step-1-vehicle">
               <div>
-                <h2 className="text-2xl font-bold text-white mb-1">Enter Your VIN</h2>
-                <p className="text-sm text-slate-400">Find it on your dashboard, door jamb, or registration</p>
+                <h2 className="text-2xl font-bold text-white mb-1">Identify Your Vehicle</h2>
+                <p className="text-sm text-slate-400">Choose how you'd like to enter your vehicle info</p>
               </div>
 
-              <div className="space-y-3">
-                <div className="relative">
-                  <input
-                    value={vin}
-                    onChange={(e) => setVin(e.target.value.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/gi, ""))}
-                    placeholder="Enter 17-digit VIN"
-                    maxLength={17}
-                    className="w-full h-16 rounded-2xl px-5 text-xl font-mono font-bold tracking-[0.15em] text-white placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-normal placeholder:text-base outline-none transition-all"
-                    style={{ background: "rgba(30,41,59,0.5)", border: vin.length === 17 ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
-                    data-testid="input-sell-vin"
-                  />
-                  <span className={`absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold transition-colors ${
-                    vin.length === 17 ? "text-orange-400" : "text-slate-600"
-                  }`}>{vin.length}/17</span>
+              <div className="flex rounded-2xl overflow-hidden" style={{ background: "rgba(30,41,59,0.3)", border: "1px solid rgba(51,65,85,0.5)" }} data-testid="toggle-entry-mode">
+                {modeButtons.map(({ mode, label, icon: Icon }) => (
+                  <button
+                    key={mode}
+                    onClick={() => { setEntryMode(mode); setPlateLookupError(""); }}
+                    className={`flex-1 py-3 px-2 text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      entryMode === mode ? "text-white" : "text-slate-500 hover:text-slate-300"
+                    }`}
+                    style={entryMode === mode ? { background: "linear-gradient(135deg, rgba(249,115,22,0.3), rgba(30,58,138,0.3))", borderBottom: "2px solid #f97316" } : { borderBottom: "2px solid transparent" }}
+                    data-testid={`toggle-mode-${mode}`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {entryMode === "plate" && (
+                <div className="space-y-3" data-testid="entry-plate">
+                  <div className="flex gap-3">
+                    <div className="flex-1">
+                      <input
+                        value={plate}
+                        onChange={(e) => { setPlate(e.target.value.toUpperCase()); setPlateLookupResult(null); setPlateLookupError(""); }}
+                        placeholder="License Plate"
+                        maxLength={8}
+                        className="w-full h-14 rounded-2xl px-5 text-xl font-mono font-bold tracking-[0.15em] text-white placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-normal placeholder:text-base outline-none transition-all"
+                        style={{ background: "rgba(30,41,59,0.5)", border: plateLookupResult ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                        data-testid="input-sell-plate"
+                      />
+                    </div>
+                    <StyledSelect
+                      value={plateState}
+                      onChange={setPlateState}
+                      placeholder="State"
+                      options={US_STATES.map(s => ({ value: s, label: s }))}
+                      testId="select-plate-state"
+                    />
+                  </div>
+
+                  <button
+                    onClick={handlePlateLookup}
+                    disabled={!plate.trim() || plateLookupLoading}
+                    className="w-full py-4 rounded-2xl font-bold text-base flex items-center justify-center gap-3 text-white active:scale-[0.98] transition-transform disabled:opacity-40"
+                    style={{ background: plate.trim() ? "linear-gradient(135deg, rgba(30,58,138,0.6), rgba(30,58,138,0.4))" : "rgba(30,41,59,0.3)", border: "2px solid rgba(30,58,138,0.6)" }}
+                    data-testid="button-plate-lookup"
+                  >
+                    {plateLookupLoading ? (
+                      <><Loader2 className="w-5 h-5 animate-spin" /> Looking up plate...</>
+                    ) : (
+                      <><Car className="w-5 h-5 text-blue-400" /> Look Up Plate</>
+                    )}
+                  </button>
+
+                  {plateLookupResult && (
+                    <div className="flex items-center gap-2 text-sm text-orange-400 font-medium" data-testid="plate-lookup-success">
+                      <CheckCircle className="w-4 h-4" />
+                      Found: {plateLookupResult.year} {plateLookupResult.make} {plateLookupResult.model}
+                    </div>
+                  )}
+
+                  {plateLookupError && (
+                    <div className="flex items-start gap-2 text-sm text-yellow-400/80" data-testid="plate-lookup-error">
+                      <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                      <span>{plateLookupError}</span>
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <button
-                  onClick={() => setShowScanner(true)}
-                  className="w-full py-4 rounded-2xl font-bold text-base flex items-center justify-center gap-3 text-white active:scale-[0.98] transition-transform"
-                  style={{ background: "rgba(30,58,138,0.4)", border: "2px solid rgba(30,58,138,0.6)" }}
-                  data-testid="button-sell-scan-vin"
-                >
-                  <Camera className="w-5 h-5 text-blue-400" />
-                  <span>Scan VIN with Camera</span>
-                </button>
-              </div>
+              {entryMode === "vin" && (
+                <div className="space-y-3" data-testid="entry-vin">
+                  <div className="relative">
+                    <input
+                      value={vin}
+                      onChange={(e) => setVin(e.target.value.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/gi, ""))}
+                      placeholder="Enter 17-digit VIN"
+                      maxLength={17}
+                      className="w-full h-16 rounded-2xl px-5 text-xl font-mono font-bold tracking-[0.15em] text-white placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-normal placeholder:text-base outline-none transition-all"
+                      style={{ background: "rgba(30,41,59,0.5)", border: vin.length === 17 ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                      data-testid="input-sell-vin"
+                    />
+                    <span className={`absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold transition-colors ${
+                      vin.length === 17 ? "text-orange-400" : "text-slate-600"
+                    }`}>{vin.length}/17</span>
+                  </div>
 
-              {vin.length === 17 && (
-                <div className="flex items-center gap-2 text-sm text-orange-400 font-medium">
-                  <CheckCircle className="w-4 h-4" /> VIN captured successfully
+                  <button
+                    onClick={() => setShowScanner(true)}
+                    className="w-full py-4 rounded-2xl font-bold text-base flex items-center justify-center gap-3 text-white active:scale-[0.98] transition-transform"
+                    style={{ background: "rgba(30,58,138,0.4)", border: "2px solid rgba(30,58,138,0.6)" }}
+                    data-testid="button-sell-scan-vin"
+                  >
+                    <Camera className="w-5 h-5 text-blue-400" />
+                    <span>Scan VIN with Camera</span>
+                  </button>
+
+                  {vin.length === 17 && (
+                    <div className="flex items-center gap-2 text-sm text-orange-400 font-medium">
+                      <CheckCircle className="w-4 h-4" /> VIN captured successfully
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {entryMode === "ymm" && (
+                <div className="space-y-3" data-testid="entry-ymm">
+                  <StyledSelect
+                    value={ymmYear}
+                    onChange={setYmmYear}
+                    placeholder="Select Year"
+                    options={yearOptions}
+                    testId="select-ymm-year"
+                  />
+                  <StyledSelect
+                    value={ymmMake}
+                    onChange={(v) => { setYmmMake(v); setYmmModel(""); setYmmTrim(""); }}
+                    placeholder="Select Make"
+                    options={COMMON_MAKES.map(m => ({ value: m, label: m }))}
+                    testId="select-ymm-make"
+                  />
+                  <input
+                    value={ymmModel}
+                    onChange={(e) => setYmmModel(e.target.value)}
+                    placeholder="Model (e.g. Camry, F-150, Model 3)"
+                    className="w-full h-14 rounded-2xl px-5 text-base font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: ymmModel ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-ymm-model"
+                  />
+                  <input
+                    value={ymmTrim}
+                    onChange={(e) => setYmmTrim(e.target.value)}
+                    placeholder="Trim (optional, e.g. SE, XLT, Limited)"
+                    className="w-full h-14 rounded-2xl px-5 text-base text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-ymm-trim"
+                  />
+
+                  {ymmYear && ymmMake && ymmModel && (
+                    <div className="flex items-start gap-2.5 rounded-xl p-3 text-left" style={{ background: "rgba(234,179,8,0.08)", border: "1px solid rgba(234,179,8,0.2)" }} data-testid="disclaimer-ymm-input">
+                      <AlertTriangle className="w-3.5 h-3.5 text-yellow-500 mt-0.5 shrink-0" />
+                      <p className="text-[11px] text-yellow-400/80 leading-relaxed">
+                        Offers based on Year/Make/Model are estimated ranges. For a guaranteed <span className="font-bold text-yellow-300">Sentinel-Verified</span> offer, please provide a VIN or Plate.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

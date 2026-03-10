@@ -32,7 +32,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles persistent storage. The s
 -   **Market Intelligence**: Uses Apify to scrape Cars.com for market data, including listing prices, Days on Market, and Liquidity Scores.
 -   **Share Report**: Generates and shares appraisal reports via PDF download or SMS summary.
 -   **AI VIN Scanner (OCR)**: Camera-based AI-powered VIN reading via OpenAI GPT-4o-mini vision, with fallback to `BarcodeDetector` API.
--   **Sell Your Car (Street Leads)**: Public-facing page for street lead acquisition with VIN scanner, mileage input, photo upload, and instant estimate logic. Submissions auto-inject into the Sentinel Pipeline.
+-   **Sell Your Car (Street Leads)**: Public-facing `/sell` page with triple-entry toggle (License Plate with Plate-to-VIN lookup, VIN input with camera scanner, or Year/Make/Model/Trim dropdowns). YMM-only submissions produce a wider ±15% "Partial Appraisal" range with disclaimer. VIN/Plate entries get "Guaranteed" Sentinel-Verified offers. 3-step wizard (vehicle → mileage → phone), photo upload, and instant estimate. Submissions auto-inject into the Sentinel Pipeline.
 -   **Mobile-Friendly Design**: Responsive design with Tailwind CSS, including a VIN barcode/QR scanner.
 
 # External Dependencies
