@@ -20,7 +20,7 @@ import {
   ArrowUpDown,
   Phone,
 } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 
 interface DashboardLead {
   id: number;
@@ -137,6 +137,7 @@ type SortKey = "createdAt" | "year" | "profit" | "title";
 type SortDir = "asc" | "desc";
 
 export default function Dashboard() {
+  const [, setLocation] = useLocation();
   const [sortKey, setSortKey] = useState<SortKey>("createdAt");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [nextRefresh, setNextRefresh] = useState(300);
@@ -302,7 +303,7 @@ export default function Dashboard() {
                 </thead>
                 <tbody>
                   {recentOffers.map((lead) => (
-                    <tr key={lead.id} className="border-t border-border hover:bg-muted/10 transition-colors" data-testid={`row-offer-${lead.id}`}>
+                    <tr key={lead.id} className="border-t border-border hover:bg-muted/10 transition-colors cursor-pointer" onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-offer-${lead.id}`}>
                       <td className="px-4 py-3 text-muted-foreground whitespace-nowrap" data-testid={`text-offer-time-${lead.id}`}>
                         {formatDate(lead.createdAt)}
                       </td>
@@ -395,11 +396,9 @@ export default function Dashboard() {
                     const sourceBg = lead.dataSource === "street" ? "bg-orange-500/20 text-orange-400" : lead.dataSource === "auction" ? "bg-blue-500/20 text-blue-400" : "bg-purple-500/20 text-purple-400";
 
                     return (
-                      <tr key={`${lead.dataSource}-${lead.id}`} className={`border-t border-border hover:bg-muted/10 transition-colors`} data-testid={`row-eval-${lead.id}`}>
+                      <tr key={`${lead.dataSource}-${lead.id}`} className={`border-t border-border hover:bg-muted/10 transition-colors cursor-pointer`} onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-eval-${lead.id}`}>
                         <td className="px-4 py-3">
-                          <Link href={`/lead/${lead.id}`}>
-                            <div className="font-semibold hover:text-orange-400 cursor-pointer transition-colors" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
-                          </Link>
+                          <div className="font-semibold text-orange-400 hover:text-orange-300 transition-colors" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
                           <div className="text-[10px] text-muted-foreground">
                             {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
                             {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}
