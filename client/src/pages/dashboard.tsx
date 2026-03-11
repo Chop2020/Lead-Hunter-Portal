@@ -1,7 +1,9 @@
-import { useState, useMemo, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useMemo, useEffect, useCallback } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   LayoutDashboard,
   ArrowLeft,
@@ -19,8 +21,20 @@ import {
   DollarSign,
   ArrowUpDown,
   Phone,
+  ChevronRight,
+  Images,
+  X,
+  Eye,
+  EyeOff,
+  Sparkles,
+  CheckSquare,
+  Square,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 interface DashboardLead {
   id: number;
@@ -69,13 +83,70 @@ interface DashboardData {
   generatedAt: string;
 }
 
+interface LeadDetail {
+  id: number;
+  photos: string[] | null;
+  aiDamageFindings: string | null;
+  deductions: string | null;
+  estimateLow: number | null;
+  estimateHigh: number | null;
+}
+
+interface AiFinding {
+  position: string;
+  issues: string[];
+}
+
+interface AiDamageData {
+  photoPositions?: string[];
+  findings?: AiFinding[] | null;
+  damageTags?: string[];
+  analyzedAt?: string;
+}
+
+// ─── Deduction config ─────────────────────────────────────────────────────────
+
+interface DeductionDef {
+  key: string;
+  label: string;
+  amount: number;
+}
+
+const DEDUCTIONS: DeductionDef[] = [
+  { key: "paint_panel", label: "Paint Panel", amount: 250 },
+  { key: "tires", label: "Set of Tires", amount: 800 },
+  { key: "full_detail", label: "Interior Detail", amount: 150 },
+  { key: "mechanical", label: "Mechanical Flag", amount: 1000 },
+];
+
+function mapTagToDeductionKey(tag: string): string | null {
+  const t = tag.toLowerCase();
+  if (t.includes("scratch") || t.includes("dent") || t.includes("scuff") || t.includes("rust") ||
+      t.includes("paint") || t.includes("clearcoat") || t.includes("oxidation") || t.includes("chip") ||
+      t.includes("bumper") || t.includes("body") || t.includes("collision") || t.includes("ding") ||
+      t.includes("fog") || t.includes("lens") || t.includes("curb rash") || t.includes("crack")) {
+    return "paint_panel";
+  }
+  if (t.includes("seat") || t.includes("carpet") || t.includes("interior") || t.includes("stain") ||
+      t.includes("torn") || t.includes("ripped") || t.includes("console") || t.includes("dashboard")) {
+    return "full_detail";
+  }
+  if (t.includes("tire") || t.includes("tyre") || t.includes("tread") || t.includes("bald") || t.includes("flat")) {
+    return "tires";
+  }
+  if (t.includes("brake")) return "mechanical";
+  if (t.includes("ac ") || t.includes("a/c") || t.includes("hvac") || t.includes("mechanic") ||
+      t.includes("engine") || t.includes("transmission") || t.includes("suspension")) {
+    return "mechanical";
+  }
+  return null;
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
 function formatCurrency(n: number | null | undefined): string {
   if (n == null) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 }
 
 function timeAgo(dateStr: string): string {
@@ -88,8 +159,7 @@ function timeAgo(dateStr: string): string {
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }
 
 function formatDate(dateStr: string): string {
@@ -99,9 +169,10 @@ function formatDate(dateStr: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+// ─── Offer countdown ──────────────────────────────────────────────────────────
+
 function OfferCountdown({ createdAt }: { createdAt: string }) {
   const [timeLeft, setTimeLeft] = useState("");
-
   useEffect(() => {
     const update = () => {
       const expires = new Date(createdAt).getTime() + 72 * 60 * 60 * 1000;
@@ -115,26 +186,457 @@ function OfferCountdown({ createdAt }: { createdAt: string }) {
     const interval = setInterval(update, 60000);
     return () => clearInterval(interval);
   }, [createdAt]);
-
-  const expires = new Date(createdAt).getTime() + 72 * 60 * 60 * 1000;
-  const isExpired = Date.now() > expires;
-
+  const isExpired = Date.now() > new Date(createdAt).getTime() + 72 * 60 * 60 * 1000;
   return (
     <span className={`inline-flex items-center gap-1 text-xs font-mono ${isExpired ? "text-red-400" : "text-orange-400"}`} data-testid="text-offer-countdown">
-      <Timer className="w-3 h-3" />
-      {timeLeft}
+      <Timer className="w-3 h-3" />{timeLeft}
     </span>
   );
 }
 
-function getArbitrageColor(profit: number): { bg: string; border: string; text: string; label: string } {
+// ─── Profit color ─────────────────────────────────────────────────────────────
+
+function getArbitrageColor(profit: number) {
   if (profit >= 3000) return { bg: "bg-green-500/10", border: "border-green-500/30", text: "text-green-400", label: "High" };
   if (profit >= 1500) return { bg: "bg-yellow-500/10", border: "border-yellow-500/30", text: "text-yellow-400", label: "Medium" };
   return { bg: "bg-red-500/10", border: "border-red-500/30", text: "text-red-400", label: "Low" };
 }
 
+// ─── Photo lightbox ───────────────────────────────────────────────────────────
+
+function PhotoLightbox({ photos, positions, initialIndex, onClose }: {
+  photos: string[];
+  positions: string[];
+  initialIndex: number;
+  onClose: () => void;
+}) {
+  const [idx, setIdx] = useState(initialIndex);
+  const prev = () => setIdx((i) => (i - 1 + photos.length) % photos.length);
+  const next = () => setIdx((i) => (i + 1) % photos.length);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") prev();
+      if (e.key === "ArrowRight") next();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center"
+      onClick={onClose}
+      data-testid="lightbox-overlay"
+    >
+      <div className="relative w-full max-w-4xl px-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-white font-semibold text-sm">{positions[idx] || `Photo ${idx + 1}`}</span>
+            <span className="text-white/40 text-xs">{idx + 1} / {photos.length}</span>
+          </div>
+          <button onClick={onClose} className="text-white/60 hover:text-white transition-colors" data-testid="lightbox-close">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        <div className="relative bg-black rounded-xl overflow-hidden" style={{ maxHeight: "70vh" }}>
+          <img
+            src={photos[idx]}
+            alt={positions[idx] || `Photo ${idx + 1}`}
+            className="w-full h-full object-contain"
+            style={{ maxHeight: "70vh" }}
+            data-testid={`lightbox-photo-${idx}`}
+          />
+        </div>
+
+        <div className="flex items-center justify-center gap-4 mt-4">
+          <button
+            onClick={prev}
+            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
+            data-testid="lightbox-prev"
+          >
+            <ChevronRight className="w-5 h-5 rotate-180" />
+          </button>
+          <div className="flex gap-1.5">
+            {photos.map((_, i) => (
+              <button
+                key={i}
+                onClick={() => setIdx(i)}
+                className={`w-2 h-2 rounded-full transition-colors ${i === idx ? "bg-orange-400" : "bg-white/30 hover:bg-white/50"}`}
+                data-testid={`lightbox-dot-${i}`}
+              />
+            ))}
+          </div>
+          <button
+            onClick={next}
+            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
+            data-testid="lightbox-next"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex gap-2 mt-4 overflow-x-auto pb-1 justify-center">
+          {photos.map((photo, i) => (
+            <button
+              key={i}
+              onClick={() => setIdx(i)}
+              className={`shrink-0 w-16 h-12 rounded overflow-hidden border-2 transition-colors ${i === idx ? "border-orange-400" : "border-white/20 hover:border-white/50"}`}
+              data-testid={`lightbox-thumb-${i}`}
+            >
+              <img src={photo} alt={positions[i]} className="w-full h-full object-cover" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Triage Deal Sheet (per-lead expandable panel) ───────────────────────────
+
+function TriageDealSheet({ lead }: { lead: DashboardLead }) {
+  const [expanded, setExpanded] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [mutedKeys, setMutedKeys] = useState<Record<string, boolean>>({});
+  const [detailLoaded, setDetailLoaded] = useState(false);
+
+  const { data: detail, isLoading } = useQuery<{ lead: LeadDetail }>({
+    queryKey: ["/api/leads", String(lead.id)],
+    enabled: expanded,
+  });
+
+  useEffect(() => {
+    if (detail?.lead?.deductions && !detailLoaded) {
+      try {
+        const saved = JSON.parse(detail.lead.deductions);
+        if (saved?.aiOverrides) {
+          setMutedKeys(saved.aiOverrides);
+        }
+      } catch {}
+      setDetailLoaded(true);
+    }
+  }, [detail, detailLoaded]);
+
+  const aiData: AiDamageData | null = useMemo(() => {
+    try {
+      return detail?.lead?.aiDamageFindings ? JSON.parse(detail.lead.aiDamageFindings) : null;
+    } catch { return null; }
+  }, [detail?.lead?.aiDamageFindings]);
+
+  const damageTags: string[] = useMemo(() => {
+    if (!aiData) return [];
+    if (aiData.damageTags?.length) return aiData.damageTags;
+    return aiData.findings?.flatMap((f) => f.issues) ?? [];
+  }, [aiData]);
+
+  const photos: string[] = detail?.lead?.photos ?? [];
+  const photoPositions: string[] = aiData?.photoPositions ?? photos.map((_, i) => ["Front", "Rear", "Left Side", "Right Side", "Interior"][i] ?? `Photo ${i + 1}`);
+
+  const autoCheckedKeys = useMemo(() => {
+    const result: Record<string, boolean> = {};
+    for (const tag of damageTags) {
+      const key = mapTagToDeductionKey(tag);
+      if (key) result[key] = true;
+    }
+    return result;
+  }, [damageTags]);
+
+  const saveMutation = useMutation({
+    mutationFn: async (overrides: Record<string, boolean>) => {
+      const existing = (() => {
+        try { return detail?.lead?.deductions ? JSON.parse(detail.lead.deductions) : {}; } catch { return {}; }
+      })();
+      await apiRequest("PATCH", `/api/leads/${lead.id}/deductions`, {
+        deductions: { ...existing, aiOverrides: overrides },
+      });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/leads", String(lead.id)] }),
+  });
+
+  const toggleMute = useCallback((key: string) => {
+    const next = { ...mutedKeys, [key]: !mutedKeys[key] };
+    setMutedKeys(next);
+    saveMutation.mutate(next);
+  }, [mutedKeys, saveMutation]);
+
+  const baseOffer = lead.estimateLow ?? 0;
+  const totalDeductions = DEDUCTIONS.reduce((sum, d) => {
+    if (autoCheckedKeys[d.key] && !mutedKeys[d.key]) return sum + d.amount;
+    return sum;
+  }, 0);
+  const netOffer = Math.max(0, baseOffer - totalDeductions);
+
+  const openLightbox = (i: number) => {
+    setLightboxIndex(i);
+    setLightboxOpen(true);
+  };
+
+  return (
+    <div className="border border-border rounded-xl overflow-hidden" data-testid={`triage-sheet-${lead.id}`}>
+      {/* Header row */}
+      <button
+        className="w-full flex items-center justify-between px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
+        onClick={() => setExpanded((e) => !e)}
+        data-testid={`button-expand-triage-${lead.id}`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="shrink-0">
+            {expanded
+              ? <ChevronDown className="w-4 h-4 text-orange-400" />
+              : <ChevronRight className="w-4 h-4 text-muted-foreground" />
+            }
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-sm truncate" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
+            <p className="text-xs text-muted-foreground">
+              {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
+              {lead.vin ? ` · ${lead.vin}` : ""}
+              {" · "}
+              {timeAgo(lead.createdAt)}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-4 shrink-0 ml-4">
+          {damageTags.length > 0 && (
+            <span className="hidden sm:flex items-center gap-1 text-xs text-amber-400 font-medium">
+              <Sparkles className="w-3 h-3" />
+              {damageTags.length} issue{damageTags.length !== 1 ? "s" : ""} detected
+            </span>
+          )}
+          <div className="text-right">
+            <p className="text-xs text-muted-foreground">Offer Range</p>
+            <p className="text-sm font-bold text-orange-400 font-mono">{formatCurrency(lead.estimateLow)} – {formatCurrency(lead.estimateHigh)}</p>
+          </div>
+          {lead.sellerPhone && (
+            <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-triage-text-${lead.id}`}>
+              <Button size="sm" variant="outline" className="h-8 px-3 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
+                <MessageSquare className="w-3 h-3 mr-1" /> Text
+              </Button>
+            </a>
+          )}
+        </div>
+      </button>
+
+      {/* Expanded panel */}
+      {expanded && (
+        <div className="border-t border-border bg-background/50 p-4 space-y-5" data-testid={`triage-panel-${lead.id}`}>
+          {isLoading && (
+            <div className="text-center py-6 text-sm text-muted-foreground">Loading triage data…</div>
+          )}
+
+          {!isLoading && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+              {/* LEFT: AI Tags + Condition Ledger */}
+              <div className="space-y-4">
+
+                {/* AI damage tags */}
+                <div>
+                  <div className="flex items-center gap-2 mb-2">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-purple-400">AI Damage Scan</h4>
+                    {aiData?.analyzedAt && (
+                      <span className="text-[10px] text-muted-foreground/60 ml-auto">{timeAgo(aiData.analyzedAt)}</span>
+                    )}
+                  </div>
+                  {damageTags.length === 0 ? (
+                    <p className="text-xs text-muted-foreground/60 italic">
+                      {aiData ? "No defects detected by AI." : "AI scan pending — no photos or analysis not yet complete."}
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {damageTags.map((tag, i) => {
+                        const deductKey = mapTagToDeductionKey(tag);
+                        return (
+                          <span
+                            key={i}
+                            className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                              deductKey
+                                ? "bg-amber-500/15 text-amber-400 border border-amber-500/25"
+                                : "bg-muted text-muted-foreground border border-border"
+                            }`}
+                            data-testid={`tag-damage-${lead.id}-${i}`}
+                          >
+                            {tag}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Condition Ledger */}
+                <div>
+                  <div className="flex items-center gap-2 mb-2">
+                    <Wrench className="w-3.5 h-3.5 text-primary" />
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">Condition Ledger</h4>
+                  </div>
+                  <div className="space-y-2">
+                    {DEDUCTIONS.map((d) => {
+                      const isAutoChecked = !!autoCheckedKeys[d.key];
+                      const isMuted = !!mutedKeys[d.key];
+                      const isActive = isAutoChecked && !isMuted;
+
+                      return (
+                        <div
+                          key={d.key}
+                          className={`flex items-center gap-3 px-3 py-2 rounded-lg border transition-colors ${
+                            isActive
+                              ? "border-amber-500/30 bg-amber-500/5"
+                              : "border-border bg-card/50"
+                          }`}
+                          data-testid={`deduction-row-${lead.id}-${d.key}`}
+                        >
+                          <div className={`shrink-0 w-4 h-4 ${isActive ? "text-amber-400" : "text-muted-foreground/30"}`}>
+                            {isActive ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                          </div>
+                          <span className={`flex-1 text-sm ${isMuted ? "line-through text-muted-foreground/50" : ""}`}>
+                            {d.label}
+                          </span>
+                          {isAutoChecked && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 uppercase tracking-wider">
+                              AI
+                            </span>
+                          )}
+                          <span className={`text-sm font-mono font-semibold ${isActive ? "text-red-400" : "text-muted-foreground/40"}`}>
+                            {isActive ? `−${formatCurrency(d.amount)}` : `—`}
+                          </span>
+                          {isAutoChecked && (
+                            <button
+                              onClick={() => toggleMute(d.key)}
+                              className={`shrink-0 flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded border transition-colors ${
+                                isMuted
+                                  ? "border-green-500/40 text-green-400 bg-green-500/10 hover:bg-green-500/20"
+                                  : "border-muted-foreground/20 text-muted-foreground hover:border-amber-400 hover:text-amber-400"
+                              }`}
+                              data-testid={`button-mute-${lead.id}-${d.key}`}
+                            >
+                              {isMuted ? <><Eye className="w-3 h-3" /> Unmute</> : <><EyeOff className="w-3 h-3" /> Mute AI</>}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Net Offer Calculator */}
+                <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-primary flex items-center gap-2">
+                    <DollarSign className="w-3.5 h-3.5" /> Net Offer Calculator
+                  </h4>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Base Offer (Est. Low)</span>
+                      <span className="font-mono font-semibold">{formatCurrency(baseOffer)}</span>
+                    </div>
+                    {DEDUCTIONS.filter((d) => autoCheckedKeys[d.key] && !mutedKeys[d.key]).map((d) => (
+                      <div key={d.key} className="flex justify-between text-sm">
+                        <span className="text-muted-foreground text-xs pl-2">− {d.label}</span>
+                        <span className="font-mono text-red-400 text-xs">−{formatCurrency(d.amount)}</span>
+                      </div>
+                    ))}
+                    {totalDeductions > 0 && (
+                      <div className="flex justify-between text-sm border-t border-border pt-1 mt-1">
+                        <span className="text-muted-foreground text-xs">Total Deductions</span>
+                        <span className="font-mono text-red-400 text-xs font-semibold">−{formatCurrency(totalDeductions)}</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex justify-between items-center pt-1 border-t border-primary/20">
+                    <span className="font-bold text-sm">Net Offer</span>
+                    <span className="font-bold text-xl text-green-400 font-mono" data-testid={`text-net-offer-${lead.id}`}>
+                      {formatCurrency(netOffer)}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground/60">
+                    Updates live as deductions are muted/unmuted · Mute AI to exclude a deduction without losing the finding
+                  </p>
+                </div>
+              </div>
+
+              {/* RIGHT: Photos */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Images className="w-3.5 h-3.5 text-blue-400" />
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">Photo History</h4>
+                    <span className="text-[10px] text-muted-foreground">({photos.length} photo{photos.length !== 1 ? "s" : ""})</span>
+                  </div>
+                  {photos.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs border-blue-500/30 text-blue-400 hover:bg-blue-500/10"
+                      onClick={() => openLightbox(0)}
+                      data-testid={`button-view-history-${lead.id}`}
+                    >
+                      <ZoomIn className="w-3 h-3 mr-1" /> View Full History
+                    </Button>
+                  )}
+                </div>
+
+                {photos.length === 0 ? (
+                  <div className="rounded-xl border border-border bg-muted/10 py-10 text-center">
+                    <Images className="w-8 h-8 mx-auto mb-2 text-muted-foreground/30" />
+                    <p className="text-xs text-muted-foreground/60">No photos submitted with this lead.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {photos.map((photo, i) => (
+                      <button
+                        key={i}
+                        onClick={() => openLightbox(i)}
+                        className="relative group rounded-lg overflow-hidden aspect-video bg-muted border border-border hover:border-orange-400/50 transition-colors"
+                        data-testid={`photo-thumb-${lead.id}-${i}`}
+                      >
+                        <img src={photo} alt={photoPositions[i]} className="w-full h-full object-cover" />
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
+                          <ZoomIn className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                        <div className="absolute bottom-0 left-0 right-0 bg-black/60 px-1.5 py-0.5">
+                          <p className="text-[10px] text-white/90 font-medium">{photoPositions[i] || `Photo ${i + 1}`}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Quick jump to full lead page */}
+                <Link href={`/lead/${lead.id}`}>
+                  <Button variant="ghost" size="sm" className="w-full text-xs text-muted-foreground hover:text-foreground" data-testid={`button-open-lead-${lead.id}`}>
+                    Open Full Lead Detail →
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Lightbox */}
+      {lightboxOpen && photos.length > 0 && (
+        <PhotoLightbox
+          photos={photos}
+          positions={photoPositions}
+          initialIndex={lightboxIndex}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ─── Sort types ───────────────────────────────────────────────────────────────
+
 type SortKey = "createdAt" | "year" | "profit" | "title";
 type SortDir = "asc" | "desc";
+
+// ─── Dashboard page ───────────────────────────────────────────────────────────
 
 export default function Dashboard() {
   const [, setLocation] = useLocation();
@@ -149,9 +651,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     setNextRefresh(300);
-    const interval = setInterval(() => {
-      setNextRefresh((prev) => Math.max(0, prev - 1));
-    }, 1000);
+    const interval = setInterval(() => setNextRefresh((p) => Math.max(0, p - 1)), 1000);
     return () => clearInterval(interval);
   }, [dataUpdatedAt]);
 
@@ -159,12 +659,13 @@ export default function Dashboard() {
   const auctionLeads = data?.auctionLeads ?? [];
   const valuationLeads = data?.valuationLeads ?? [];
 
-  const recentOffers = useMemo(() => {
-    return streetLeads
+  const recentOffers = useMemo(() =>
+    streetLeads
       .filter((l) => l.estimateHigh || l.estimateLow)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, 20);
-  }, [streetLeads]);
+      .slice(0, 20),
+    [streetLeads]
+  );
 
   const allLeads = useMemo(() => {
     const combined = [
@@ -172,7 +673,6 @@ export default function Dashboard() {
       ...auctionLeads.map((l) => ({ ...l, dataSource: "auction" as const })),
       ...valuationLeads.map((l) => ({ ...l, dataSource: "valuation" as const })),
     ];
-
     return combined.sort((a, b) => {
       let cmp = 0;
       if (sortKey === "createdAt") cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
@@ -194,12 +694,8 @@ export default function Dashboard() {
   }
 
   function toggleSort(key: SortKey) {
-    if (sortKey === key) {
-      setSortDir(sortDir === "desc" ? "asc" : "desc");
-    } else {
-      setSortKey(key);
-      setSortDir("desc");
-    }
+    if (sortKey === key) setSortDir(sortDir === "desc" ? "asc" : "desc");
+    else { setSortKey(key); setSortDir("desc"); }
   }
 
   const SortIcon = ({ column }: { column: SortKey }) => {
@@ -211,7 +707,6 @@ export default function Dashboard() {
   const highProfit = allLeads.filter((l) => getProfit(l) >= 3000).length;
   const medProfit = allLeads.filter((l) => getProfit(l) >= 1500 && getProfit(l) < 3000).length;
   const lowProfit = allLeads.filter((l) => getProfit(l) < 1500).length;
-
   const refreshMin = Math.floor(nextRefresh / 60);
   const refreshSec = nextRefresh % 60;
 
@@ -226,19 +721,14 @@ export default function Dashboard() {
               </Button>
             </Link>
             <LayoutDashboard className="h-5 w-5 text-primary" />
-            <h1 className="text-lg font-bold" data-testid="text-page-title">
-              Dealer Command Dashboard
-            </h1>
+            <h1 className="text-lg font-bold" data-testid="text-page-title">Dealer Command Dashboard</h1>
           </div>
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
-            <span data-testid="text-refresh-timer">
-              Refresh in {refreshMin}:{String(refreshSec).padStart(2, "0")}
-            </span>
+            <span data-testid="text-refresh-timer">Refresh in {refreshMin}:{String(refreshSec).padStart(2, "0")}</span>
             {data?.generatedAt && (
               <span className="flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5" />
-                Updated {timeAgo(data.generatedAt)}
+                <Clock className="h-3.5 w-3.5" /> Updated {timeAgo(data.generatedAt)}
               </span>
             )}
           </div>
@@ -246,6 +736,8 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6 space-y-8">
+
+        {/* Stat tiles */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3" data-testid="stats-grid">
           <Card className="p-4 bg-card border-border">
             <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Total Leads</p>
@@ -277,11 +769,11 @@ export default function Dashboard() {
           </Card>
         </div>
 
+        {/* Recent Offers table */}
         <section data-testid="section-recent-offers">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold flex items-center gap-2">
-              <DollarSign className="w-5 h-5 text-orange-400" />
-              Recent Offers
+              <DollarSign className="w-5 h-5 text-orange-400" /> Recent Offers
             </h2>
             <span className="text-xs text-muted-foreground">{recentOffers.length} street lead offers</span>
           </div>
@@ -304,9 +796,7 @@ export default function Dashboard() {
                 <tbody>
                   {recentOffers.map((lead) => (
                     <tr key={lead.id} className="border-t border-border hover:bg-muted/10 transition-colors cursor-pointer" onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-offer-${lead.id}`}>
-                      <td className="px-4 py-3 text-muted-foreground whitespace-nowrap" data-testid={`text-offer-time-${lead.id}`}>
-                        {formatDate(lead.createdAt)}
-                      </td>
+                      <td className="px-4 py-3 text-muted-foreground whitespace-nowrap" data-testid={`text-offer-time-${lead.id}`}>{formatDate(lead.createdAt)}</td>
                       <td className="px-4 py-3">
                         <div>
                           <span className="font-semibold" data-testid={`text-offer-vehicle-${lead.id}`}>{lead.title}</span>
@@ -315,19 +805,14 @@ export default function Dashboard() {
                         {lead.mileage && <span className="text-xs text-muted-foreground">{lead.mileage.toLocaleString()} mi</span>}
                       </td>
                       <td className="px-4 py-3 text-right font-bold whitespace-nowrap" data-testid={`text-offer-amount-${lead.id}`}>
-                        <span className="text-orange-400">
-                          {formatCurrency(lead.estimateLow)} — {formatCurrency(lead.estimateHigh)}
-                        </span>
+                        <span className="text-orange-400">{formatCurrency(lead.estimateLow)} — {formatCurrency(lead.estimateHigh)}</span>
                       </td>
-                      <td className="px-4 py-3 text-center">
-                        <OfferCountdown createdAt={lead.createdAt} />
-                      </td>
+                      <td className="px-4 py-3 text-center"><OfferCountdown createdAt={lead.createdAt} /></td>
                       <td className="px-4 py-3 text-center">
                         {lead.sellerPhone ? (
                           <a href={`sms:${lead.sellerPhone}`} data-testid={`button-text-owner-${lead.id}`}>
                             <Button size="sm" variant="outline" className="h-8 px-3 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
-                              <MessageSquare className="w-3 h-3 mr-1" />
-                              Text
+                              <MessageSquare className="w-3 h-3 mr-1" /> Text
                             </Button>
                           </a>
                         ) : (
@@ -342,11 +827,32 @@ export default function Dashboard() {
           )}
         </section>
 
+        {/* Triage Deal Sheet */}
+        <section data-testid="section-triage-sheet">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-purple-400" /> Triage Deal Sheet
+            </h2>
+            <span className="text-xs text-muted-foreground">{recentOffers.length} street lead{recentOffers.length !== 1 ? "s" : ""} · click to expand</span>
+          </div>
+          {recentOffers.length === 0 ? (
+            <Card className="p-8 text-center">
+              <p className="text-muted-foreground text-sm">No street leads yet. Submitted vehicles will appear here with full triage details.</p>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {recentOffers.map((lead) => (
+                <TriageDealSheet key={lead.id} lead={lead} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Evaluation Grid */}
         <section data-testid="section-evaluation-grid">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-green-400" />
-              Evaluation Grid
+              <TrendingUp className="w-5 h-5 text-green-400" /> Evaluation Grid
             </h2>
             <div className="flex items-center gap-3 text-[10px]">
               <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-green-500" /> &gt; $3,000</span>
@@ -355,10 +861,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {isLoading && (
-            <div className="text-center py-12 text-muted-foreground">Loading dashboard data...</div>
-          )}
-
+          {isLoading && <div className="text-center py-12 text-muted-foreground">Loading dashboard data…</div>}
           {!isLoading && allLeads.length === 0 && (
             <Card className="p-8 text-center">
               <p className="text-muted-foreground text-sm">No tracked vehicles yet. Street leads, auction scrapes, and appraisals will appear here.</p>
@@ -394,9 +897,8 @@ export default function Dashboard() {
                     const arbColor = getArbitrageColor(profit);
                     const sourceLabel = lead.dataSource === "street" ? "Street" : lead.dataSource === "auction" ? "Auction" : "Appraisal";
                     const sourceBg = lead.dataSource === "street" ? "bg-orange-500/20 text-orange-400" : lead.dataSource === "auction" ? "bg-blue-500/20 text-blue-400" : "bg-purple-500/20 text-purple-400";
-
                     return (
-                      <tr key={`${lead.dataSource}-${lead.id}`} className={`border-t border-border hover:bg-muted/10 transition-colors cursor-pointer`} onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-eval-${lead.id}`}>
+                      <tr key={`${lead.dataSource}-${lead.id}`} className="border-t border-border hover:bg-muted/10 transition-colors cursor-pointer" onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-eval-${lead.id}`}>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-orange-400 hover:text-orange-300 transition-colors" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
                           <div className="text-[10px] text-muted-foreground">
@@ -409,24 +911,18 @@ export default function Dashboard() {
                             {sourceLabel}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-center font-mono text-muted-foreground">
-                          {lead.year || "—"}
-                        </td>
+                        <td className="px-4 py-3 text-center font-mono text-muted-foreground">{lead.year || "—"}</td>
                         <td className="px-4 py-3 text-right text-muted-foreground">
                           {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          {formatCurrency(getBestValue(lead))}
-                        </td>
+                        <td className="px-4 py-3 text-right">{formatCurrency(getBestValue(lead))}</td>
                         <td className="px-4 py-3 text-right">
                           <span className={`inline-flex items-center gap-1 font-bold ${arbColor.text}`} data-testid={`text-eval-profit-${lead.id}`}>
                             {profit >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                             {formatCurrency(profit)}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-center text-muted-foreground whitespace-nowrap">
-                          {timeAgo(lead.createdAt)}
-                        </td>
+                        <td className="px-4 py-3 text-center text-muted-foreground whitespace-nowrap">{timeAgo(lead.createdAt)}</td>
                         <td className="px-4 py-3 text-center">
                           {lead.sellerPhone ? (
                             <a href={`sms:${lead.sellerPhone}`} data-testid={`button-text-eval-${lead.id}`}>
