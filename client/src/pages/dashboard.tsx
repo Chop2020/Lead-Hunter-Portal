@@ -379,51 +379,56 @@ function TriageDealSheet({ lead }: { lead: DashboardLead }) {
     <div className="border border-border rounded-xl overflow-hidden" data-testid={`triage-sheet-${lead.id}`}>
       {/* Header row */}
       <button
-        className="w-full flex items-center justify-between px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
+        className="w-full px-3 sm:px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
         onClick={() => setExpanded((e) => !e)}
         data-testid={`button-expand-triage-${lead.id}`}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="shrink-0">
-            {expanded
-              ? <ChevronDown className="w-4 h-4 text-orange-400" />
-              : <ChevronRight className="w-4 h-4 text-muted-foreground" />
-            }
+        <div className="flex items-start justify-between gap-2">
+          {/* Left: chevron + title */}
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="shrink-0 mt-0.5">
+              {expanded
+                ? <ChevronDown className="w-4 h-4 text-orange-400" />
+                : <ChevronRight className="w-4 h-4 text-muted-foreground" />
+              }
+            </div>
+            <div className="min-w-0">
+              <p className="font-semibold text-sm leading-snug" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
+                {lead.vin ? ` · ${lead.vin}` : ""}
+                {" · "}{timeAgo(lead.createdAt)}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-sm truncate" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
-            <p className="text-xs text-muted-foreground">
-              {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
-              {lead.vin ? ` · ${lead.vin}` : ""}
-              {" · "}
-              {timeAgo(lead.createdAt)}
-            </p>
+          {/* Right: offer + actions stacked */}
+          <div className="flex flex-col items-end gap-1.5 shrink-0">
+            <div className="text-right">
+              <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Offer Range</p>
+              <p className="text-sm font-bold text-orange-400 font-mono leading-none">{formatCurrency(lead.estimateLow)}–{formatCurrency(lead.estimateHigh)}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {damageTags.length > 0 && (
+                <span className="flex items-center gap-1 text-[10px] text-amber-400 font-medium">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  {damageTags.length}
+                </span>
+              )}
+              {lead.sellerPhone && (
+                <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-triage-text-${lead.id}`}>
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
+                    <MessageSquare className="w-3 h-3 sm:mr-1" /><span className="hidden sm:inline">Text</span>
+                  </Button>
+                </a>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-4 shrink-0 ml-4">
-          {damageTags.length > 0 && (
-            <span className="hidden sm:flex items-center gap-1 text-xs text-amber-400 font-medium">
-              <Sparkles className="w-3 h-3" />
-              {damageTags.length} issue{damageTags.length !== 1 ? "s" : ""} detected
-            </span>
-          )}
-          <div className="text-right">
-            <p className="text-xs text-muted-foreground">Offer Range</p>
-            <p className="text-sm font-bold text-orange-400 font-mono">{formatCurrency(lead.estimateLow)} – {formatCurrency(lead.estimateHigh)}</p>
-          </div>
-          {lead.sellerPhone && (
-            <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-triage-text-${lead.id}`}>
-              <Button size="sm" variant="outline" className="h-8 px-3 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
-                <MessageSquare className="w-3 h-3 mr-1" /> Text
-              </Button>
-            </a>
-          )}
         </div>
       </button>
 
       {/* Expanded panel */}
       {expanded && (
-        <div className="border-t border-border bg-background/50 p-4 space-y-5" data-testid={`triage-panel-${lead.id}`}>
+        <div className="border-t border-border bg-background/50 p-3 sm:p-4 space-y-4 sm:space-y-5" data-testid={`triage-panel-${lead.id}`}>
           {isLoading && (
             <div className="text-center py-6 text-sm text-muted-foreground">Loading triage data…</div>
           )}
@@ -484,39 +489,41 @@ function TriageDealSheet({ lead }: { lead: DashboardLead }) {
                       return (
                         <div
                           key={d.key}
-                          className={`flex items-center gap-3 px-3 py-2 rounded-lg border transition-colors ${
-                            isActive
-                              ? "border-amber-500/30 bg-amber-500/5"
-                              : "border-border bg-card/50"
+                          className={`px-3 py-2 rounded-lg border transition-colors ${
+                            isActive ? "border-amber-500/30 bg-amber-500/5" : "border-border bg-card/50"
                           }`}
                           data-testid={`deduction-row-${lead.id}-${d.key}`}
                         >
-                          <div className={`shrink-0 w-4 h-4 ${isActive ? "text-amber-400" : "text-muted-foreground/30"}`}>
-                            {isActive ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-                          </div>
-                          <span className={`flex-1 text-sm ${isMuted ? "line-through text-muted-foreground/50" : ""}`}>
-                            {d.label}
-                          </span>
-                          {isAutoChecked && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 uppercase tracking-wider">
-                              AI
+                          {/* Top line: checkbox + label + amount */}
+                          <div className="flex items-center gap-2.5">
+                            <div className={`shrink-0 ${isActive ? "text-amber-400" : "text-muted-foreground/30"}`}>
+                              {isActive ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                            </div>
+                            <span className={`flex-1 text-sm min-w-0 ${isMuted ? "line-through text-muted-foreground/50" : ""}`}>
+                              {d.label}
                             </span>
-                          )}
-                          <span className={`text-sm font-mono font-semibold ${isActive ? "text-red-400" : "text-muted-foreground/40"}`}>
-                            {isActive ? `−${formatCurrency(d.amount)}` : `—`}
-                          </span>
+                            <span className={`text-sm font-mono font-semibold shrink-0 ${isActive ? "text-red-400" : "text-muted-foreground/40"}`}>
+                              {isActive ? `−${formatCurrency(d.amount)}` : "—"}
+                            </span>
+                          </div>
+                          {/* Second line: AI badge + Mute button (only when AI detected) */}
                           {isAutoChecked && (
-                            <button
-                              onClick={() => toggleMute(d.key)}
-                              className={`shrink-0 flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded border transition-colors ${
-                                isMuted
-                                  ? "border-green-500/40 text-green-400 bg-green-500/10 hover:bg-green-500/20"
-                                  : "border-muted-foreground/20 text-muted-foreground hover:border-amber-400 hover:text-amber-400"
-                              }`}
-                              data-testid={`button-mute-${lead.id}-${d.key}`}
-                            >
-                              {isMuted ? <><Eye className="w-3 h-3" /> Unmute</> : <><EyeOff className="w-3 h-3" /> Mute AI</>}
-                            </button>
+                            <div className="flex items-center justify-between mt-1.5 pl-6">
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 uppercase tracking-wider">
+                                AI detected
+                              </span>
+                              <button
+                                onClick={() => toggleMute(d.key)}
+                                className={`flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded border transition-colors ${
+                                  isMuted
+                                    ? "border-green-500/40 text-green-400 bg-green-500/10 hover:bg-green-500/20"
+                                    : "border-muted-foreground/20 text-muted-foreground hover:border-amber-400 hover:text-amber-400"
+                                }`}
+                                data-testid={`button-mute-${lead.id}-${d.key}`}
+                              >
+                                {isMuted ? <><Eye className="w-3 h-3" /> Unmute</> : <><EyeOff className="w-3 h-3" /> Mute AI</>}
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
