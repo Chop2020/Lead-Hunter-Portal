@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
@@ -635,6 +635,7 @@ function TriageDealSheet({ lead }: { lead: DashboardLead }) {
 
 type SortKey = "createdAt" | "year" | "profit" | "title";
 type SortDir = "asc" | "desc";
+type ProfitFilter = "all" | "high" | "medium" | "low" | "street" | "auction" | "valuation";
 
 // ─── Dashboard page ───────────────────────────────────────────────────────────
 
@@ -643,8 +644,9 @@ export default function Dashboard() {
   const [sortKey, setSortKey] = useState<SortKey>("createdAt");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [nextRefresh, setNextRefresh] = useState(300);
-  type ProfitFilter = "all" | "high" | "medium" | "low" | "street" | "auction" | "valuation";
   const [profitFilter, setProfitFilter] = useState<ProfitFilter>("all");
+  const [expandedLeadId, setExpandedLeadId] = useState<number | null>(null);
+  const gridRef = useRef<HTMLElement>(null);
 
   const { data, isLoading, dataUpdatedAt } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard/data"],
@@ -723,6 +725,10 @@ export default function Dashboard() {
 
   function toggleFilter(f: ProfitFilter) {
     setProfitFilter((prev) => (prev === f ? "all" : f));
+    setExpandedLeadId(null);
+    setTimeout(() => {
+      gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
   }
 
   const refreshMin = Math.floor(nextRefresh / 60);
@@ -895,7 +901,7 @@ export default function Dashboard() {
         </section>
 
         {/* Evaluation Grid */}
-        <section data-testid="section-evaluation-grid">
+        <section ref={gridRef} data-testid="section-evaluation-grid">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-green-400" /> Evaluation Grid
@@ -953,44 +959,132 @@ export default function Dashboard() {
                     const arbColor = getArbitrageColor(profit);
                     const sourceLabel = lead.dataSource === "street" ? "Street" : lead.dataSource === "auction" ? "Auction" : "Appraisal";
                     const sourceBg = lead.dataSource === "street" ? "bg-orange-500/20 text-orange-400" : lead.dataSource === "auction" ? "bg-blue-500/20 text-blue-400" : "bg-purple-500/20 text-purple-400";
+                    const isExpanded = expandedLeadId === lead.id;
+                    const bestExit = getBestValue(lead);
+                    const cost = lead.price || lead.estimateLow || 0;
                     return (
-                      <tr key={`${lead.dataSource}-${lead.id}`} className="border-t border-border hover:bg-muted/10 transition-colors cursor-pointer" onClick={() => setLocation(`/lead/${lead.id}`)} data-testid={`row-eval-${lead.id}`}>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-orange-400 hover:text-orange-300 transition-colors" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
-                          <div className="text-[10px] text-muted-foreground">
-                            {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
-                            {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider ${sourceBg}`} data-testid={`badge-source-${lead.id}`}>
-                            {sourceLabel}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-center font-mono text-muted-foreground">{lead.year || "—"}</td>
-                        <td className="px-4 py-3 text-right text-muted-foreground">
-                          {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
-                        </td>
-                        <td className="px-4 py-3 text-right">{formatCurrency(getBestValue(lead))}</td>
-                        <td className="px-4 py-3 text-right">
-                          <span className={`inline-flex items-center gap-1 font-bold ${arbColor.text}`} data-testid={`text-eval-profit-${lead.id}`}>
-                            {profit >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                            {formatCurrency(profit)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-center text-muted-foreground whitespace-nowrap">{timeAgo(lead.createdAt)}</td>
-                        <td className="px-4 py-3 text-center">
-                          {lead.sellerPhone ? (
-                            <a href={`sms:${lead.sellerPhone}`} data-testid={`button-text-eval-${lead.id}`}>
-                              <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-green-400 hover:bg-green-500/10">
-                                <Phone className="w-3.5 h-3.5" />
-                              </Button>
-                            </a>
-                          ) : (
-                            <span className="text-muted-foreground/30">—</span>
-                          )}
-                        </td>
-                      </tr>
+                      <Fragment key={`${lead.dataSource}-${lead.id}`}>
+                        <tr
+                          className={`border-t border-border transition-colors cursor-pointer ${isExpanded ? "bg-muted/20" : "hover:bg-muted/10"}`}
+                          onClick={() => setExpandedLeadId(isExpanded ? null : lead.id)}
+                          data-testid={`row-eval-${lead.id}`}
+                        >
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground/50 transition-transform shrink-0 ${isExpanded ? "rotate-180" : ""}`} />
+                              <div>
+                                <div className="font-semibold text-orange-400" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
+                                <div className="text-[10px] text-muted-foreground">
+                                  {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
+                                  {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider ${sourceBg}`} data-testid={`badge-source-${lead.id}`}>
+                              {sourceLabel}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center font-mono text-muted-foreground">{lead.year || "—"}</td>
+                          <td className="px-4 py-3 text-right text-muted-foreground">
+                            {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right">{formatCurrency(bestExit)}</td>
+                          <td className="px-4 py-3 text-right">
+                            <span className={`inline-flex items-center gap-1 font-bold ${arbColor.text}`} data-testid={`text-eval-profit-${lead.id}`}>
+                              {profit >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                              {formatCurrency(profit)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center text-muted-foreground whitespace-nowrap">{timeAgo(lead.createdAt)}</td>
+                          <td className="px-4 py-3 text-center">
+                            {lead.sellerPhone ? (
+                              <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-text-eval-${lead.id}`}>
+                                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-green-400 hover:bg-green-500/10">
+                                  <Phone className="w-3.5 h-3.5" />
+                                </Button>
+                              </a>
+                            ) : (
+                              <span className="text-muted-foreground/30">—</span>
+                            )}
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr key={`expand-${lead.id}`} className="border-t border-orange-500/20 bg-muted/10">
+                            <td colSpan={8} className="px-6 py-5">
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+                                {/* Vehicle info */}
+                                <div className="space-y-2">
+                                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Vehicle Details</p>
+                                  <div className="space-y-1 text-sm">
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Year</span><span className="font-mono">{lead.year || "—"}</span></div>
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Make</span><span>{lead.make || "—"}</span></div>
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Model</span><span>{lead.model || "—"}</span></div>
+                                    {lead.trim && <div className="flex justify-between"><span className="text-muted-foreground">Trim</span><span>{lead.trim}</span></div>}
+                                    {lead.vin && <div className="flex justify-between"><span className="text-muted-foreground">VIN</span><span className="font-mono text-xs">{lead.vin}</span></div>}
+                                    {lead.mileage && <div className="flex justify-between"><span className="text-muted-foreground">Mileage</span><span className="font-mono">{lead.mileage.toLocaleString()} mi</span></div>}
+                                  </div>
+                                </div>
+                                {/* Profit breakdown */}
+                                <div className="space-y-2">
+                                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Deal Breakdown</p>
+                                  <div className="space-y-1 text-sm">
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Best Exit</span><span className="font-mono text-green-400">{formatCurrency(bestExit)}</span></div>
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Cost / Ask</span><span className="font-mono text-red-400">−{formatCurrency(cost)}</span></div>
+                                    <div className="flex justify-between border-t border-border pt-1 mt-1">
+                                      <span className="text-muted-foreground font-semibold">Arb Spread</span>
+                                      <span className={`font-bold font-mono ${arbColor.text}`}>{formatCurrency(profit)}</span>
+                                    </div>
+                                    <div className="flex justify-between items-center mt-1">
+                                      <span className="text-muted-foreground">Rating</span>
+                                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${arbColor.bg} ${arbColor.border} ${arbColor.text}`}>{arbColor.label}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                {/* Contact & status */}
+                                <div className="space-y-2">
+                                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Contact & Status</p>
+                                  <div className="space-y-1 text-sm">
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Source</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${sourceBg}`}>{sourceLabel}</span></div>
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Status</span><span className="text-xs">{lead.pipelineStatus || "—"}</span></div>
+                                    {lead.sellerName && <div className="flex justify-between"><span className="text-muted-foreground">Name</span><span>{lead.sellerName}</span></div>}
+                                    {lead.sellerPhone && (
+                                      <div className="flex justify-between items-center">
+                                        <span className="text-muted-foreground">Phone</span>
+                                        <a href={`sms:${lead.sellerPhone}`} className="text-green-400 hover:underline font-mono text-xs">{lead.sellerPhone}</a>
+                                      </div>
+                                    )}
+                                    <div className="flex justify-between"><span className="text-muted-foreground">Added</span><span className="text-xs">{timeAgo(lead.createdAt)}</span></div>
+                                  </div>
+                                </div>
+                                {/* Actions */}
+                                <div className="space-y-2">
+                                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Actions</p>
+                                  <div className="space-y-2">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="w-full text-xs border-orange-500/40 text-orange-400 hover:bg-orange-500/10"
+                                      onClick={(e) => { e.stopPropagation(); setLocation(`/lead/${lead.id}`); }}
+                                      data-testid={`button-open-lead-${lead.id}`}
+                                    >
+                                      Open Full Lead Detail →
+                                    </Button>
+                                    {lead.sellerPhone && (
+                                      <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()}>
+                                        <Button size="sm" variant="outline" className="w-full text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
+                                          <Phone className="w-3 h-3 mr-1" /> Text Seller
+                                        </Button>
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   })}
                 </tbody>
