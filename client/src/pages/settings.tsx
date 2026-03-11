@@ -21,6 +21,8 @@ import {
   Edit,
   X,
   RadioTower,
+  Wrench,
+  TrendingUp,
 } from "lucide-react";
 import { Link } from "wouter";
 
@@ -48,12 +50,34 @@ export default function Settings() {
   const [dpAddress, setDpAddress] = useState("");
   const [dpPhone, setDpPhone] = useState("");
 
+  const [deductPaint, setDeductPaint] = useState("250");
+  const [deductTires, setDeductTires] = useState("800");
+  const [deductDetail, setDeductDetail] = useState("150");
+  const [deductMechanical, setDeductMechanical] = useState("1000");
+  const [targetProfit, setTargetProfit] = useState("2500");
+
   const { data: vinDecoderSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "vin_decoder_webhook_url"],
   });
 
   const { data: smsTemplateSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "sms_template"],
+  });
+
+  const { data: deductPaintSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "deduction_paint_panel"],
+  });
+  const { data: deductTiresSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "deduction_tires"],
+  });
+  const { data: deductDetailSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "deduction_detail"],
+  });
+  const { data: deductMechanicalSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "deduction_mechanical"],
+  });
+  const { data: targetProfitSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "target_profit_spread"],
   });
 
   const { data: dealerProfiles } = useQuery<DealerProfile[]>({
@@ -67,6 +91,12 @@ export default function Settings() {
   useEffect(() => {
     if (smsTemplateSetting?.value) setSmsTemplate(smsTemplateSetting.value);
   }, [smsTemplateSetting]);
+
+  useEffect(() => { if (deductPaintSetting?.value) setDeductPaint(deductPaintSetting.value); }, [deductPaintSetting]);
+  useEffect(() => { if (deductTiresSetting?.value) setDeductTires(deductTiresSetting.value); }, [deductTiresSetting]);
+  useEffect(() => { if (deductDetailSetting?.value) setDeductDetail(deductDetailSetting.value); }, [deductDetailSetting]);
+  useEffect(() => { if (deductMechanicalSetting?.value) setDeductMechanical(deductMechanicalSetting.value); }, [deductMechanicalSetting]);
+  useEffect(() => { if (targetProfitSetting?.value) setTargetProfit(targetProfitSetting.value); }, [targetProfitSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -168,6 +198,21 @@ export default function Settings() {
     saveMutation.mutate({ key: "vin_decoder_webhook_url", value: vinDecoderUrl.trim() || "" });
   };
 
+  const handleSaveDeductions = async () => {
+    const entries = [
+      { key: "deduction_paint_panel", value: deductPaint || "250" },
+      { key: "deduction_tires", value: deductTires || "800" },
+      { key: "deduction_detail", value: deductDetail || "150" },
+      { key: "deduction_mechanical", value: deductMechanical || "1000" },
+      { key: "target_profit_spread", value: targetProfit || "2500" },
+    ];
+    for (const entry of entries) {
+      await apiRequest("PUT", `/api/settings/${entry.key}`, { value: entry.value });
+    }
+    queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+    toast({ title: "Saved", description: "Deduction settings updated." });
+  };
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
@@ -187,6 +232,120 @@ export default function Settings() {
             </p>
           </div>
         </div>
+
+        <Card className="overflow-visible">
+          <div className="p-4 sm:p-6 space-y-5">
+            <div className="space-y-1">
+              <h2 className="text-base font-medium flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-primary" />
+                Deduction Manager
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Standard Central FL reconditioning costs applied in lead valuations and offer calculations.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Paint Panel</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-deduct-paint"
+                    type="number"
+                    min="0"
+                    value={deductPaint}
+                    onChange={(e) => setDeductPaint(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $250</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Set of Tires</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-deduct-tires"
+                    type="number"
+                    min="0"
+                    value={deductTires}
+                    onChange={(e) => setDeductTires(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $800</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Interior Detail</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-deduct-detail"
+                    type="number"
+                    min="0"
+                    value={deductDetail}
+                    onChange={(e) => setDeductDetail(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $150</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Mechanical Flag</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-deduct-mechanical"
+                    type="number"
+                    min="0"
+                    value={deductMechanical}
+                    onChange={(e) => setDeductMechanical(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $1,000</p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <h2 className="text-base font-medium flex items-center gap-2 pt-2 border-t border-border">
+                <TrendingUp className="w-4 h-4 text-primary" />
+                Profit Margin Manager
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Minimum spread used in the Quick Cash offer formula to protect your margin on every deal.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Target Profit Spread</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                <Input
+                  data-testid="input-target-profit"
+                  type="number"
+                  min="0"
+                  value={targetProfit}
+                  onChange={(e) => setTargetProfit(e.target.value)}
+                  className="pl-7"
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">Default $2,500 — applied as minimum net profit in offer calculations.</p>
+            </div>
+
+            <Button
+              data-testid="button-save-deductions"
+              onClick={handleSaveDeductions}
+              className="w-full"
+            >
+              <Save className="w-4 h-4" /> Save Deduction & Margin Settings
+            </Button>
+          </div>
+        </Card>
 
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-5">
