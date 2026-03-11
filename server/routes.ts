@@ -3540,7 +3540,7 @@ Return ONLY valid JSON.`;
         const position = photoPositions[i] || `Photo ${i + 1}`;
 
         let fullUrl = photoUrl;
-        if (photoUrl.startsWith("/uploads/")) {
+        if (photoUrl.startsWith("/uploads/") || photoUrl.startsWith("/leads/")) {
           fullUrl = `http://localhost:5000${photoUrl}`;
         }
 
@@ -3553,7 +3553,7 @@ Return ONLY valid JSON.`;
                 content: [
                   {
                     type: "text",
-                    text: `You are a professional vehicle condition inspector. Analyze this ${position} photo of a vehicle. Identify any visible body damage, paint issues, or interior wear. Return ONLY a valid JSON array of strings listing each specific issue found. Be concise and specific. Examples: "Deep Scratch", "Faded Clearcoat", "Dent", "Paint Oxidation", "Cracked Bumper", "Torn Seat", "Stained Carpet", "Worn Tires", "Rust Spot", "Broken Tail Light". If the vehicle looks clean with no issues, return an empty array []. Return ONLY the JSON array, no other text.`,
+                    text: `You are a professional vehicle appraiser inspecting the ${position} of a vehicle. Identify every visible defect and return them as a JSON array of short, specific damage tags. Each tag must be prefixed with the panel location. Examples: "Front Bumper — Surface Scuff", "Hood — Paint Chip", "Headlight — Foggy Lens", "Rear Quarter — Dent", "Windshield — Rock Chip", "Left Door — Deep Scratch", "Seat — Tear", "Carpet — Stain", "Tire — Worn Tread", "Wheel — Curb Rash", "AC Vent — Broken Slat". Be specific and concise. Return ONLY the JSON array. Return [] if the vehicle is clean.`,
                   },
                   {
                     type: "image_url",
@@ -3562,7 +3562,7 @@ Return ONLY valid JSON.`;
                 ],
               },
             ],
-            max_tokens: 200,
+            max_tokens: 300,
           });
 
           const raw = response.choices[0]?.message?.content?.trim() || "[]";
@@ -3583,11 +3583,12 @@ Return ONLY valid JSON.`;
         try { return lead.aiDamageFindings ? JSON.parse(lead.aiDamageFindings) : {}; } catch { return {}; }
       })();
 
-      const newData = { ...existingData, findings, analyzedAt: new Date().toISOString() };
+      const damageTags = findings.flatMap((f) => f.issues);
+      const newData = { ...existingData, findings, damageTags, analyzedAt: new Date().toISOString() };
       await storage.updateLead(leadId, { aiDamageFindings: JSON.stringify(newData) });
 
-      log(`Vision AI analysis complete for lead ${leadId}: ${findings.reduce((t, f) => t + f.issues.length, 0)} issues found across ${photos.length} photos`, "vision");
-      res.json({ findings, analyzedAt: newData.analyzedAt });
+      log(`Vision AI analysis complete for lead ${leadId}: ${damageTags.length} damage tags across ${photos.length} photos`, "vision");
+      res.json({ findings, damageTags, analyzedAt: newData.analyzedAt });
     } catch (error: any) {
       log(`Vision AI error: ${error.message}`, "vision");
       res.status(500).json({ message: error.message });
@@ -5277,6 +5278,10 @@ print(json.dumps(r, default=str))
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
+  const leadsMediaDir = path.join(process.cwd(), "public", "leads");
+  if (!fs.existsSync(leadsMediaDir)) {
+    fs.mkdirSync(leadsMediaDir, { recursive: true });
+  }
 
   const uploadStorage = multerLib.diskStorage({
     destination: (_req: any, _file: any, cb: any) => cb(null, uploadsDir),
@@ -5297,6 +5302,7 @@ print(json.dumps(r, default=str))
   const upload = multerLib({ storage: uploadStorage, fileFilter, limits: { fileSize: 10 * 1024 * 1024, files: 5 } });
 
   app.use("/uploads", (await import("express")).default.static(uploadsDir));
+  app.use("/leads", (await import("express")).default.static(leadsMediaDir));
 
   app.post("/api/sell/plate-lookup", async (req: Request, res: Response) => {
     try {
@@ -5633,6 +5639,33 @@ print(json.dumps(r, default=str))
       const spread = bestExit > 0 ? estimateLow : 0;
       const profitEstimate = spread > 0 ? bestExit - estimateHigh : 0;
 
+      // Move uploaded photos into leads/[lead_id]/ for organized lead history storage
+      let finalPhotoUrls = photoUrls;
+      if (uploadedFiles.length > 0) {
+        try {
+          const leadDir = path.join(leadsMediaDir, String(lead.id));
+          fs.mkdirSync(leadDir, { recursive: true });
+          const movedUrls: string[] = [];
+          for (const file of uploadedFiles) {
+            const srcPath = file.path;
+            const destFilename = path.basename(file.path);
+            const destPath = path.join(leadDir, destFilename);
+            fs.renameSync(srcPath, destPath);
+            movedUrls.push(`/leads/${lead.id}/${destFilename}`);
+          }
+          finalPhotoUrls = movedUrls;
+          await storage.updateLead(lead.id, {
+            photos: finalPhotoUrls,
+            aiDamageFindings: finalPhotoUrls.length > 0
+              ? JSON.stringify({ photoPositions: photoPositionsArr, findings: null })
+              : null,
+          });
+          log(`Lead ${lead.id}: ${uploadedFiles.length} photos archived to leads/${lead.id}/`, "sell");
+        } catch (moveErr: any) {
+          log(`Lead ${lead.id}: photo move failed — ${moveErr.message}`, "sell");
+        }
+      }
+
       log(`Street Lead created: ID=${lead.id}, ${title}, Estimate: $${estimateLow.toLocaleString()}-$${estimateHigh.toLocaleString()}, Est. Profit: $${profitEstimate.toLocaleString()}`, "sell");
 
       broadcastToClients({
@@ -5664,40 +5697,52 @@ print(json.dumps(r, default=str))
         log(`SMS notification failed for street lead: ${e.message}`, "sell");
       }
 
-      if (photoUrls.length > 0 && process.env.OPENAI_API_KEY) {
+      if (finalPhotoUrls.length > 0 && process.env.OPENAI_API_KEY) {
         setImmediate(async () => {
           try {
             const { OpenAI } = await import("openai");
             const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
             const findings: { position: string; issues: string[] }[] = [];
+            const damageTags: string[] = [];
 
-            for (let i = 0; i < Math.min(photoUrls.length, 5); i++) {
+            for (let i = 0; i < Math.min(finalPhotoUrls.length, 5); i++) {
               const pos = photoPositionsArr[i] || `Photo ${i + 1}`;
-              const fullUrl = `http://localhost:5000${photoUrls[i]}`;
+              const fullUrl = `http://localhost:5000${finalPhotoUrls[i]}`;
               try {
                 const resp = await openai.chat.completions.create({
                   model: "gpt-4o-mini",
                   messages: [{
                     role: "user",
                     content: [
-                      { type: "text", text: `Analyze this ${pos} vehicle photo. List visible body damage, paint issues, or interior wear as a JSON array of strings. Examples: "Deep Scratch", "Faded Clearcoat", "Dent", "Worn Tires", "Torn Seat". Return ONLY the JSON array, nothing else. Return [] if no issues.` },
+                      {
+                        type: "text",
+                        text: `You are a professional vehicle appraiser inspecting the ${pos} of a vehicle. Identify every visible defect and return them as a JSON array of short, specific damage tags. Each tag must be prefixed with the panel location. Examples: "Front Bumper — Surface Scuff", "Hood — Paint Chip", "Headlight — Foggy Lens", "Rear Quarter — Dent", "Windshield — Rock Chip", "Left Door — Deep Scratch", "Seat — Tear", "Carpet — Stain", "Tire — Worn Tread", "Wheel — Curb Rash", "AC Vent — Broken Slat". Be specific and concise. Return ONLY the JSON array. Return [] if the vehicle is clean.`,
+                      },
                       { type: "image_url", image_url: { url: fullUrl, detail: "low" } },
                     ],
                   }],
-                  max_tokens: 200,
+                  max_tokens: 300,
                 });
                 const raw = resp.choices[0]?.message?.content?.trim() || "[]";
                 const match = raw.match(/\[[\s\S]*\]/);
                 const issues: string[] = match ? JSON.parse(match[0]).filter((s: any) => typeof s === "string") : [];
-                if (issues.length > 0) findings.push({ position: pos, issues });
+                if (issues.length > 0) {
+                  findings.push({ position: pos, issues });
+                  damageTags.push(...issues);
+                }
               } catch {}
             }
 
-            const newData = { photoPositions: photoPositionsArr, findings, analyzedAt: new Date().toISOString() };
+            const newData = {
+              photoPositions: photoPositionsArr,
+              findings,
+              damageTags,
+              analyzedAt: new Date().toISOString(),
+            };
             await storage.updateLead(lead.id, { aiDamageFindings: JSON.stringify(newData) });
-            log(`Async Vision AI complete for lead ${lead.id}: ${findings.reduce((t, f) => t + f.issues.length, 0)} issues across ${photoUrls.length} photos`, "vision");
+            log(`Vision AI complete for lead ${lead.id}: ${damageTags.length} damage tags across ${finalPhotoUrls.length} photos`, "vision");
           } catch (e: any) {
-            log(`Async Vision AI failed for lead ${lead.id}: ${e.message}`, "vision");
+            log(`Vision AI failed for lead ${lead.id}: ${e.message}`, "vision");
           }
         });
       }
