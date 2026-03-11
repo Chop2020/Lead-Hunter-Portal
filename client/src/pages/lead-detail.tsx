@@ -25,7 +25,12 @@ import {
   Info,
   Paintbrush,
   CircleDot,
+  Eye,
+  EyeOff,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -59,6 +64,7 @@ interface LeadData {
   pipelineStatus: string | null;
   isHot: number;
   deductions: string | null;
+  aiDamageFindings: string | null;
   createdAt: string;
 }
 
@@ -118,6 +124,17 @@ interface DeductionItem {
   category: "mechanical" | "cosmetic";
 }
 
+interface AiFinding {
+  position: string;
+  issues: string[];
+}
+
+interface AiDamageData {
+  photoPositions?: string[];
+  findings?: AiFinding[] | null;
+  analyzedAt?: string;
+}
+
 const DEDUCTION_OPTIONS: DeductionItem[] = [
   { key: "tires", label: "Tires", amount: 800, category: "mechanical" },
   { key: "brakes", label: "Brakes", amount: 400, category: "mechanical" },
@@ -125,6 +142,29 @@ const DEDUCTION_OPTIONS: DeductionItem[] = [
   { key: "paint_panel", label: "Paint Panel", amount: 250, category: "cosmetic" },
   { key: "full_detail", label: "Full Detail", amount: 150, category: "cosmetic" },
 ];
+
+function mapIssueToDeductionKey(issue: string): string | null {
+  const lower = issue.toLowerCase();
+  if (lower.includes("scratch") || lower.includes("dent") || lower.includes("rust") ||
+      lower.includes("faded") || lower.includes("paint") || lower.includes("clearcoat") ||
+      lower.includes("oxidation") || lower.includes("chip") || lower.includes("cracked bumper") ||
+      lower.includes("body damage") || lower.includes("collision") || lower.includes("ding")) {
+    return "paint_panel";
+  }
+  if (lower.includes("seat") || lower.includes("carpet") || lower.includes("interior wear") ||
+      lower.includes("stain") || lower.includes("dashboard") || lower.includes("console") ||
+      lower.includes("torn") || lower.includes("ripped") || lower.includes("dirty interior")) {
+    return "full_detail";
+  }
+  if (lower.includes("tire") || lower.includes("tyre") || lower.includes("bald") || lower.includes("flat")) {
+    return "tires";
+  }
+  if (lower.includes("brake")) return "brakes";
+  if (lower.includes("ac ") || lower.includes("a/c") || lower.includes("air condition") || lower.includes("hvac")) {
+    return "ac_service";
+  }
+  return null;
+}
 
 function formatCurrency(n: number | null | undefined): string {
   if (n == null) return "—";
@@ -238,9 +278,11 @@ export default function LeadDetail() {
   const [noteText, setNoteText] = useState("");
   const [selectedPhoto, setSelectedPhoto] = useState(0);
   const [checkedDeductions, setCheckedDeductions] = useState<Record<string, boolean>>({});
+  const [aiOverrides, setAiOverrides] = useState<Record<string, boolean>>({});
   const [deductionsLoaded, setDeductionsLoaded] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  const { data, isLoading } = useQuery<LeadDetailResponse>({
+  const { data, isLoading, refetch: refetchLead } = useQuery<LeadDetailResponse>({
     queryKey: ["/api/leads", leadId],
     enabled: !!leadId,
   });
@@ -256,21 +298,49 @@ export default function LeadDetail() {
     enabled: !!vin && vin.length >= 11,
   });
 
+  const aiDamageData: AiDamageData | null = useMemo(() => {
+    try {
+      return data?.lead?.aiDamageFindings ? JSON.parse(data.lead.aiDamageFindings) : null;
+    } catch { return null; }
+  }, [data?.lead?.aiDamageFindings]);
+
+  const aiFindings: AiFinding[] = aiDamageData?.findings || [];
+
   useEffect(() => {
-    if (data?.lead?.deductions && !deductionsLoaded) {
-      try {
-        const saved = JSON.parse(data.lead.deductions);
-        setCheckedDeductions(saved);
-      } catch {}
-      setDeductionsLoaded(true);
-    } else if (data?.lead && !data.lead.deductions && !deductionsLoaded) {
+    if (data?.lead && !deductionsLoaded) {
+      let saved: Record<string, boolean> = {};
+      let savedOverrides: Record<string, boolean> = {};
+
+      if (data.lead.deductions) {
+        try {
+          const parsed = JSON.parse(data.lead.deductions);
+          savedOverrides = parsed.aiOverrides || {};
+          const { aiOverrides: _o, ...rest } = parsed;
+          saved = rest;
+        } catch {}
+      }
+
+      if (aiFindings.length > 0) {
+        for (const finding of aiFindings) {
+          for (const issue of finding.issues) {
+            const key = mapIssueToDeductionKey(issue);
+            if (key && !(key in saved)) {
+              saved[key] = true;
+            }
+          }
+        }
+      }
+
+      setCheckedDeductions(saved);
+      setAiOverrides(savedOverrides);
       setDeductionsLoaded(true);
     }
-  }, [data, deductionsLoaded]);
+  }, [data, deductionsLoaded, aiFindings]);
 
   const saveDeductionsMutation = useMutation({
-    mutationFn: async (deductions: Record<string, boolean>) => {
-      return apiRequest("PATCH", `/api/leads/${leadId}/deductions`, { deductions });
+    mutationFn: async (payload: { deductions: Record<string, boolean>; overrides: Record<string, boolean> }) => {
+      const combined = { ...payload.deductions, aiOverrides: payload.overrides };
+      return apiRequest("PATCH", `/api/leads/${leadId}/deductions`, { deductions: combined });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId] });
@@ -280,16 +350,41 @@ export default function LeadDetail() {
   const toggleDeduction = useCallback((key: string) => {
     setCheckedDeductions(prev => {
       const updated = { ...prev, [key]: !prev[key] };
-      saveDeductionsMutation.mutate(updated);
+      saveDeductionsMutation.mutate({ deductions: updated, overrides: aiOverrides });
       return updated;
     });
-  }, [saveDeductionsMutation]);
+  }, [saveDeductionsMutation, aiOverrides]);
+
+  const toggleAiOverride = useCallback((deductionKey: string) => {
+    setAiOverrides(prev => {
+      const updated = { ...prev, [deductionKey]: !prev[deductionKey] };
+      saveDeductionsMutation.mutate({ deductions: checkedDeductions, overrides: updated });
+      return updated;
+    });
+  }, [saveDeductionsMutation, checkedDeductions]);
+
+  const runAiAnalysis = useCallback(async () => {
+    if (!leadId) return;
+    setIsAnalyzing(true);
+    try {
+      await apiRequest("POST", `/api/analyze-damage/${leadId}`, {});
+      await refetchLead();
+      setDeductionsLoaded(false);
+      toast({ title: "AI scan complete", description: "Vision findings have been updated." });
+    } catch (e: any) {
+      toast({ title: "AI scan failed", description: e.message, variant: "destructive" });
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }, [leadId, refetchLead, toast]);
 
   const totalDeductions = useMemo(() => {
     return DEDUCTION_OPTIONS.reduce((sum, d) => {
-      return sum + (checkedDeductions[d.key] ? d.amount : 0);
+      if (!checkedDeductions[d.key]) return sum;
+      if (aiOverrides[d.key]) return sum;
+      return sum + d.amount;
     }, 0);
-  }, [checkedDeductions]);
+  }, [checkedDeductions, aiOverrides]);
 
   const addNoteMutation = useMutation({
     mutationFn: async (note: string) => {
@@ -603,21 +698,113 @@ export default function LeadDetail() {
                 <CircleDot className="w-4 h-4" /> Condition Ledger
               </h2>
 
+              {/* ── Vision AI Scan ── */}
+              <Card className="p-4 mb-4 border-purple-500/20 bg-purple-500/5" data-testid="card-vision-ai">
+                <div className="flex items-center justify-between mb-3">
+                  <p className="text-[10px] uppercase tracking-wider font-bold text-purple-400 flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" /> Vision AI Scan
+                  </p>
+                  {photos.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={runAiAnalysis}
+                      disabled={isAnalyzing}
+                      className="h-6 px-2 text-[10px] text-purple-400 hover:text-purple-300 hover:bg-purple-500/10"
+                      data-testid="button-run-ai-scan"
+                    >
+                      {isAnalyzing ? <><RefreshCw className="w-3 h-3 mr-1 animate-spin" />Scanning...</> : <><RefreshCw className="w-3 h-3 mr-1" />Re-scan</>}
+                    </Button>
+                  )}
+                </div>
+
+                {photos.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground/60 text-center py-1">No photos — upload from /sell to enable AI scan</p>
+                ) : aiDamageData === null ? (
+                  <div className="text-center py-2">
+                    <p className="text-[11px] text-muted-foreground/60 mb-2">No AI scan yet</p>
+                    <Button variant="outline" size="sm" onClick={runAiAnalysis} disabled={isAnalyzing} className="h-7 text-xs border-purple-500/40 text-purple-400 hover:bg-purple-500/10" data-testid="button-start-ai-scan">
+                      {isAnalyzing ? <><RefreshCw className="w-3 h-3 mr-1 animate-spin" />Scanning...</> : <><Sparkles className="w-3 h-3 mr-1" />Run AI Scan</>}
+                    </Button>
+                  </div>
+                ) : aiDamageData.findings === null ? (
+                  <div className="text-center py-1">
+                    <RefreshCw className="w-4 h-4 mx-auto mb-1 text-purple-400 animate-spin" />
+                    <p className="text-[11px] text-purple-300/80">Analysis in progress...</p>
+                  </div>
+                ) : aiFindings.length === 0 ? (
+                  <div className="text-center py-2">
+                    <ShieldCheck className="w-5 h-5 mx-auto mb-1 text-green-400" />
+                    <p className="text-[11px] text-green-400 font-semibold">No damage detected</p>
+                    {aiDamageData.analyzedAt && <p className="text-[10px] text-muted-foreground/50 mt-0.5">{new Date(aiDamageData.analyzedAt).toLocaleDateString()}</p>}
+                  </div>
+                ) : (
+                  <div className="space-y-3" data-testid="ai-findings-list">
+                    {aiDamageData.analyzedAt && <p className="text-[10px] text-muted-foreground/50">Scanned {new Date(aiDamageData.analyzedAt).toLocaleDateString()}</p>}
+                    {aiFindings.map((finding, fi) => (
+                      <div key={fi}>
+                        <p className="text-[10px] font-bold text-purple-300/70 uppercase tracking-wider mb-1.5">{finding.position}</p>
+                        <div className="space-y-1.5">
+                          {finding.issues.map((issue, ii) => {
+                            const mappedKey = mapIssueToDeductionKey(issue);
+                            const isOverridden = mappedKey ? !!aiOverrides[mappedKey] : false;
+                            return (
+                              <div key={ii} className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${isOverridden ? "opacity-50" : ""}`} style={{ background: "rgba(168,85,247,0.08)", border: "1px solid rgba(168,85,247,0.15)" }} data-testid={`ai-finding-${fi}-${ii}`}>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className={`text-[11px] font-medium truncate ${isOverridden ? "line-through text-muted-foreground" : "text-foreground"}`}>{issue}</span>
+                                  {mappedKey && !isOverridden && (
+                                    <Badge variant="outline" className="text-[9px] px-1 h-4 border-red-500/30 text-red-400 shrink-0">
+                                      -{formatCurrency(DEDUCTION_OPTIONS.find(d => d.key === mappedKey)?.amount)}
+                                    </Badge>
+                                  )}
+                                </div>
+                                {mappedKey && (
+                                  <button
+                                    onClick={() => toggleAiOverride(mappedKey)}
+                                    className={`shrink-0 flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md transition-all ${isOverridden ? "bg-green-500/15 text-green-400 hover:bg-green-500/25" : "bg-slate-500/15 text-muted-foreground hover:bg-orange-500/15 hover:text-orange-400"}`}
+                                    title={isOverridden ? "Remove override" : "Ignore this deduction"}
+                                    data-testid={`button-override-${fi}-${ii}`}
+                                  >
+                                    {isOverridden ? <><Eye className="w-3 h-3" />Active</> : <><EyeOff className="w-3 h-3" />Ignore</>}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="border-t border-purple-500/20 pt-2 mt-2">
+                      <p className="text-[10px] text-muted-foreground/50 text-center">
+                        {aiFindings.reduce((t, f) => t + f.issues.length, 0)} AI-detected issue{aiFindings.reduce((t, f) => t + f.issues.length, 0) !== 1 ? "s" : ""} across {aiFindings.length} photo{aiFindings.length !== 1 ? "s" : ""}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
               <Card className="p-4 space-y-4">
                 <div>
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1">
                     <Wrench className="w-3 h-3" /> Mechanical
                   </p>
                   <div className="space-y-2">
-                    {mechanicalDeductions.map(d => (
-                      <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer group" data-testid={`deduction-${d.key}`}>
-                        <div className="flex items-center gap-2">
-                          <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
-                          <span className={`text-sm transition-colors ${checkedDeductions[d.key] ? "text-red-400 line-through" : "text-foreground"}`}>{d.label}</span>
-                        </div>
-                        <span className="text-xs font-mono text-red-400/80">-${d.amount.toLocaleString()}</span>
-                      </label>
-                    ))}
+                    {mechanicalDeductions.map(d => {
+                      const isAiAutoChecked = checkedDeductions[d.key] && aiFindings.some(f => f.issues.some(i => mapIssueToDeductionKey(i) === d.key));
+                      const isOverridden = !!aiOverrides[d.key];
+                      return (
+                        <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer" data-testid={`deduction-${d.key}`}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
+                            <div className="min-w-0">
+                              <span className={`text-sm transition-colors ${checkedDeductions[d.key] && !isOverridden ? "text-red-400" : checkedDeductions[d.key] && isOverridden ? "text-muted-foreground line-through" : "text-foreground"}`}>{d.label}</span>
+                              {isAiAutoChecked && <span className="ml-1 text-[9px] text-purple-400 font-bold">AI</span>}
+                            </div>
+                          </div>
+                          <span className={`text-xs font-mono shrink-0 ${isOverridden ? "text-muted-foreground/40 line-through" : "text-red-400/80"}`}>-${d.amount.toLocaleString()}</span>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -626,15 +813,22 @@ export default function LeadDetail() {
                     <Paintbrush className="w-3 h-3" /> Cosmetic
                   </p>
                   <div className="space-y-2">
-                    {cosmeticDeductions.map(d => (
-                      <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer group" data-testid={`deduction-${d.key}`}>
-                        <div className="flex items-center gap-2">
-                          <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
-                          <span className={`text-sm transition-colors ${checkedDeductions[d.key] ? "text-red-400 line-through" : "text-foreground"}`}>{d.label}</span>
-                        </div>
-                        <span className="text-xs font-mono text-red-400/80">-${d.amount.toLocaleString()}</span>
-                      </label>
-                    ))}
+                    {cosmeticDeductions.map(d => {
+                      const isAiAutoChecked = checkedDeductions[d.key] && aiFindings.some(f => f.issues.some(i => mapIssueToDeductionKey(i) === d.key));
+                      const isOverridden = !!aiOverrides[d.key];
+                      return (
+                        <label key={d.key} className="flex items-center justify-between gap-2 cursor-pointer" data-testid={`deduction-${d.key}`}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Checkbox checked={!!checkedDeductions[d.key]} onCheckedChange={() => toggleDeduction(d.key)} data-testid={`checkbox-${d.key}`} />
+                            <div className="min-w-0">
+                              <span className={`text-sm transition-colors ${checkedDeductions[d.key] && !isOverridden ? "text-red-400" : checkedDeductions[d.key] && isOverridden ? "text-muted-foreground line-through" : "text-foreground"}`}>{d.label}</span>
+                              {isAiAutoChecked && <span className="ml-1 text-[9px] text-purple-400 font-bold">AI</span>}
+                            </div>
+                          </div>
+                          <span className={`text-xs font-mono shrink-0 ${isOverridden ? "text-muted-foreground/40 line-through" : "text-red-400/80"}`}>-${d.amount.toLocaleString()}</span>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -644,6 +838,9 @@ export default function LeadDetail() {
                       <span className="text-muted-foreground">Total Deductions</span>
                       <span className="font-bold text-red-400" data-testid="text-total-deductions">-{formatCurrency(totalDeductions)}</span>
                     </div>
+                    {Object.values(aiOverrides).some(Boolean) && (
+                      <p className="text-[10px] text-muted-foreground/50 mt-1">{Object.values(aiOverrides).filter(Boolean).length} override(s) active — deduction zeroed</p>
+                    )}
                   </div>
                 )}
               </Card>

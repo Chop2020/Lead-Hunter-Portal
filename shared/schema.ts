@@ -84,6 +84,7 @@ export const leads = pgTable("leads", {
   estimateHigh: integer("estimate_high"),
   estimateLow: integer("estimate_low"),
   deductions: text("deductions"),
+  aiDamageFindings: text("ai_damage_findings"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

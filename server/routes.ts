@@ -3506,6 +3506,94 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== VISION AI DAMAGE DETECTION =====
+
+  app.post("/api/analyze-damage/:leadId", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.leadId as string);
+      if (isNaN(leadId)) return res.status(400).json({ message: "Invalid lead ID" });
+
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const photos = lead.photos || [];
+      if (photos.length === 0) return res.json({ findings: [], message: "No photos to analyze" });
+
+      const photoPositions: string[] = (() => {
+        try {
+          const saved = lead.aiDamageFindings ? JSON.parse(lead.aiDamageFindings) : null;
+          if (saved?.photoPositions) return saved.photoPositions;
+        } catch {}
+        return photos.map((_: any, i: number) => ["Front", "Rear", "Left Side", "Right Side", "Interior"][i] || `Photo ${i + 1}`);
+      })();
+
+      const openaiKey = process.env.OPENAI_API_KEY;
+      if (!openaiKey) return res.status(500).json({ message: "OpenAI not configured" });
+
+      const { OpenAI } = await import("openai");
+      const openai = new OpenAI({ apiKey: openaiKey });
+
+      const findings: { position: string; issues: string[] }[] = [];
+
+      for (let i = 0; i < Math.min(photos.length, 5); i++) {
+        const photoUrl = photos[i];
+        const position = photoPositions[i] || `Photo ${i + 1}`;
+
+        let fullUrl = photoUrl;
+        if (photoUrl.startsWith("/uploads/")) {
+          fullUrl = `http://localhost:5000${photoUrl}`;
+        }
+
+        try {
+          const response = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: `You are a professional vehicle condition inspector. Analyze this ${position} photo of a vehicle. Identify any visible body damage, paint issues, or interior wear. Return ONLY a valid JSON array of strings listing each specific issue found. Be concise and specific. Examples: "Deep Scratch", "Faded Clearcoat", "Dent", "Paint Oxidation", "Cracked Bumper", "Torn Seat", "Stained Carpet", "Worn Tires", "Rust Spot", "Broken Tail Light". If the vehicle looks clean with no issues, return an empty array []. Return ONLY the JSON array, no other text.`,
+                  },
+                  {
+                    type: "image_url",
+                    image_url: { url: fullUrl, detail: "low" },
+                  },
+                ],
+              },
+            ],
+            max_tokens: 200,
+          });
+
+          const raw = response.choices[0]?.message?.content?.trim() || "[]";
+          let issues: string[] = [];
+          const match = raw.match(/\[[\s\S]*\]/);
+          if (match) {
+            issues = JSON.parse(match[0]).filter((s: any) => typeof s === "string");
+          }
+          if (issues.length > 0) {
+            findings.push({ position, issues });
+          }
+        } catch (visionErr: any) {
+          log(`Vision AI error for photo ${i + 1}: ${visionErr.message}`, "vision");
+        }
+      }
+
+      const existingData = (() => {
+        try { return lead.aiDamageFindings ? JSON.parse(lead.aiDamageFindings) : {}; } catch { return {}; }
+      })();
+
+      const newData = { ...existingData, findings, analyzedAt: new Date().toISOString() };
+      await storage.updateLead(leadId, { aiDamageFindings: JSON.stringify(newData) });
+
+      log(`Vision AI analysis complete for lead ${leadId}: ${findings.reduce((t, f) => t + f.issues.length, 0)} issues found across ${photos.length} photos`, "vision");
+      res.json({ findings, analyzedAt: newData.analyzedAt });
+    } catch (error: any) {
+      log(`Vision AI error: ${error.message}`, "vision");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LEAD DEDUCTIONS (PERSISTENT) =====
 
   app.patch("/api/leads/:id/deductions", async (req: Request, res: Response) => {
@@ -5206,7 +5294,7 @@ print(json.dumps(r, default=str))
       cb(new Error("Only image files (JPEG, PNG, WebP, HEIC) are allowed"), false);
     }
   };
-  const upload = multerLib({ storage: uploadStorage, fileFilter, limits: { fileSize: 10 * 1024 * 1024, files: 4 } });
+  const upload = multerLib({ storage: uploadStorage, fileFilter, limits: { fileSize: 10 * 1024 * 1024, files: 5 } });
 
   app.use("/uploads", (await import("express")).default.static(uploadsDir));
 
@@ -5493,6 +5581,14 @@ print(json.dumps(r, default=str))
       const uploadedFiles = (req.files as any[]) || [];
       const photoUrls = uploadedFiles.map((f: any) => `/uploads/${f.filename}`);
 
+      let photoPositionsArr: string[] = [];
+      if (req.body.photoPositions) {
+        try { photoPositionsArr = JSON.parse(req.body.photoPositions as string); } catch {}
+      }
+      if (photoPositionsArr.length !== photoUrls.length) {
+        photoPositionsArr = photoUrls.map((_: any, i: number) => ["Front", "Rear", "Left Side", "Right Side", "Interior"][i] || `Photo ${i + 1}`);
+      }
+
       let scrape;
       const existingScrapes = await storage.getScrapes();
       const streetScrape = existingScrapes.find((s) => s.targetArea === "Street Leads");
@@ -5506,6 +5602,10 @@ print(json.dumps(r, default=str))
           sources: "street",
         });
       }
+
+      const initialAiData = photoUrls.length > 0
+        ? JSON.stringify({ photoPositions: photoPositionsArr, findings: null })
+        : null;
 
       const lead = await storage.createLead({
         scrapeId: scrape.id,
@@ -5527,6 +5627,7 @@ print(json.dumps(r, default=str))
         sellerEmail: (sellerEmail as string) || null,
         estimateHigh,
         estimateLow,
+        aiDamageFindings: initialAiData,
       });
 
       const spread = bestExit > 0 ? estimateLow : 0;
@@ -5561,6 +5662,44 @@ print(json.dumps(r, default=str))
         }
       } catch (e: any) {
         log(`SMS notification failed for street lead: ${e.message}`, "sell");
+      }
+
+      if (photoUrls.length > 0 && process.env.OPENAI_API_KEY) {
+        setImmediate(async () => {
+          try {
+            const { OpenAI } = await import("openai");
+            const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+            const findings: { position: string; issues: string[] }[] = [];
+
+            for (let i = 0; i < Math.min(photoUrls.length, 5); i++) {
+              const pos = photoPositionsArr[i] || `Photo ${i + 1}`;
+              const fullUrl = `http://localhost:5000${photoUrls[i]}`;
+              try {
+                const resp = await openai.chat.completions.create({
+                  model: "gpt-4o-mini",
+                  messages: [{
+                    role: "user",
+                    content: [
+                      { type: "text", text: `Analyze this ${pos} vehicle photo. List visible body damage, paint issues, or interior wear as a JSON array of strings. Examples: "Deep Scratch", "Faded Clearcoat", "Dent", "Worn Tires", "Torn Seat". Return ONLY the JSON array, nothing else. Return [] if no issues.` },
+                      { type: "image_url", image_url: { url: fullUrl, detail: "low" } },
+                    ],
+                  }],
+                  max_tokens: 200,
+                });
+                const raw = resp.choices[0]?.message?.content?.trim() || "[]";
+                const match = raw.match(/\[[\s\S]*\]/);
+                const issues: string[] = match ? JSON.parse(match[0]).filter((s: any) => typeof s === "string") : [];
+                if (issues.length > 0) findings.push({ position: pos, issues });
+              } catch {}
+            }
+
+            const newData = { photoPositions: photoPositionsArr, findings, analyzedAt: new Date().toISOString() };
+            await storage.updateLead(lead.id, { aiDamageFindings: JSON.stringify(newData) });
+            log(`Async Vision AI complete for lead ${lead.id}: ${findings.reduce((t, f) => t + f.issues.length, 0)} issues across ${photoUrls.length} photos`, "vision");
+          } catch (e: any) {
+            log(`Async Vision AI failed for lead ${lead.id}: ${e.message}`, "vision");
+          }
+        });
       }
 
       res.json({

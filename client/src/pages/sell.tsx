@@ -1,6 +1,64 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car, DollarSign, TrendingUp, Timer } from "lucide-react";
+import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car, DollarSign, TrendingUp, Timer, ImagePlus } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+
+const PHOTO_POSITIONS = ["Front", "Rear", "Left Side", "Right Side", "Interior"] as const;
+type PhotoPosition = typeof PHOTO_POSITIONS[number];
+
+function PhotoSlot({
+  position,
+  file,
+  onSelect,
+}: {
+  position: PhotoPosition;
+  file: File | null;
+  onSelect: (f: File) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file) { setPreview(null); return; }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => inputRef.current?.click()}
+      className="relative aspect-square rounded-xl overflow-hidden flex flex-col items-center justify-center gap-1.5 transition-all active:scale-95"
+      style={{
+        background: preview ? "transparent" : "rgba(30,41,59,0.5)",
+        border: preview ? "2px solid #f97316" : "2px dashed rgba(51,65,85,0.6)",
+      }}
+      data-testid={`photo-slot-${position.toLowerCase().replace(/\s/g, "-")}`}
+    >
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) onSelect(f); }}
+      />
+      {preview ? (
+        <img src={preview} alt={position} className="absolute inset-0 w-full h-full object-cover" />
+      ) : (
+        <>
+          <ImagePlus className="w-5 h-5" style={{ color: "rgba(249,115,22,0.6)" }} />
+          <span className="text-[10px] font-bold text-center px-1 leading-tight" style={{ color: "rgba(148,163,184,0.8)" }}>{position}</span>
+        </>
+      )}
+      {preview && (
+        <div className="absolute bottom-0 inset-x-0 py-1 text-center" style={{ background: "rgba(0,0,0,0.6)" }}>
+          <span className="text-[9px] font-bold text-orange-300 uppercase tracking-wider">{position}</span>
+        </div>
+      )}
+    </button>
+  );
+}
 
 function VinScannerInline({ onVinDetected, onClose }: { onVinDetected: (vin: string) => void; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -497,6 +555,7 @@ export default function SellPage() {
   const [showScanner, setShowScanner] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<EstimateResult | null>(null);
+  const [labeledPhotos, setLabeledPhotos] = useState<Partial<Record<PhotoPosition, File>>>({});
   const { toast } = useToast();
 
   const currentYear = new Date().getFullYear();
@@ -568,6 +627,16 @@ export default function SellPage() {
       formData.append("sellerName", "");
       formData.append("sellerEmail", "");
 
+      const photoEntries = Object.entries(labeledPhotos) as [PhotoPosition, File][];
+      const positionsUsed: string[] = [];
+      for (const [position, file] of photoEntries) {
+        formData.append("photos", file);
+        positionsUsed.push(position);
+      }
+      if (positionsUsed.length > 0) {
+        formData.append("photoPositions", JSON.stringify(positionsUsed));
+      }
+
       const res = await fetch("/api/sell/submit", {
         method: "POST",
         body: formData,
@@ -601,7 +670,7 @@ export default function SellPage() {
   }
 
   if (result) {
-    return <ResultsScreen result={result} onReset={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); setPlate(""); setPlateLookupResult(null); setPlateLookupError(""); setYmmYear(""); setYmmMake(""); setYmmModel(""); setYmmTrim(""); setCondition("good"); setCompetitorOffer(""); }} />;
+    return <ResultsScreen result={result} onReset={() => { setResult(null); setStep(1); setVin(""); setMileage(""); setPhone(""); setPlate(""); setPlateLookupResult(null); setPlateLookupError(""); setYmmYear(""); setYmmMake(""); setYmmModel(""); setYmmTrim(""); setCondition("good"); setCompetitorOffer(""); setLabeledPhotos({}); }} />;
   }
 
   const isStep1Valid = (() => {
@@ -893,26 +962,49 @@ export default function SellPage() {
           {step === 3 && (
             <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300" data-testid="step-3-phone">
               <div>
-                <h2 className="text-2xl font-bold text-white mb-1">Your Phone Number</h2>
-                <p className="text-sm text-slate-400">We'll text your guaranteed offer to this number</p>
+                <h2 className="text-2xl font-bold text-white mb-1">Add Vehicle Photos</h2>
+                <p className="text-sm text-slate-400">Tap each slot to add a labeled photo — boosts your offer accuracy</p>
               </div>
 
-              <div className="relative">
-                <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/[^0-9()-\s+]/g, ""))}
-                  placeholder="(555) 123-4567"
-                  className="w-full h-16 rounded-2xl pl-12 pr-5 text-xl font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
-                  style={{ background: "rgba(30,41,59,0.5)", border: phone.length >= 10 ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
-                  data-testid="input-sell-phone"
-                />
+              <div className="grid grid-cols-3 gap-2.5" data-testid="labeled-photo-grid">
+                {PHOTO_POSITIONS.map((pos) => (
+                  <PhotoSlot
+                    key={pos}
+                    position={pos}
+                    file={labeledPhotos[pos] ?? null}
+                    onSelect={(f) => setLabeledPhotos((prev) => ({ ...prev, [pos]: f }))}
+                  />
+                ))}
               </div>
 
-              <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                <Shield className="w-3 h-3" /> Your number is secure and will only be used for your offer
-              </p>
+              {Object.keys(labeledPhotos).length > 0 && (
+                <div className="flex items-center gap-2 text-xs" style={{ color: "rgba(249,115,22,0.8)" }}>
+                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{Object.keys(labeledPhotos).length} photo{Object.keys(labeledPhotos).length !== 1 ? "s" : ""} added — AI will scan for damage</span>
+                </div>
+              )}
+
+              <div className="border-t border-slate-800/60 pt-4">
+                <h3 className="text-lg font-bold text-white mb-1">Your Phone Number</h3>
+                <p className="text-sm text-slate-400 mb-4">We'll text your guaranteed offer to this number</p>
+
+                <div className="relative">
+                  <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value.replace(/[^0-9()-\s+]/g, ""))}
+                    placeholder="(555) 123-4567"
+                    className="w-full h-16 rounded-2xl pl-12 pr-5 text-xl font-bold text-white placeholder:text-slate-600 placeholder:font-normal outline-none transition-all"
+                    style={{ background: "rgba(30,41,59,0.5)", border: phone.length >= 10 ? "2px solid #f97316" : "2px solid rgba(51,65,85,0.5)" }}
+                    data-testid="input-sell-phone"
+                  />
+                </div>
+
+                <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-3">
+                  <Shield className="w-3 h-3" /> Your number is secure and will only be used for your offer
+                </p>
+              </div>
             </div>
           )}
         </div>
