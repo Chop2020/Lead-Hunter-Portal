@@ -643,6 +643,8 @@ export default function Dashboard() {
   const [sortKey, setSortKey] = useState<SortKey>("createdAt");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [nextRefresh, setNextRefresh] = useState(300);
+  type ProfitFilter = "all" | "high" | "medium" | "low" | "street" | "auction" | "valuation";
+  const [profitFilter, setProfitFilter] = useState<ProfitFilter>("all");
 
   const { data, isLoading, dataUpdatedAt } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard/data"],
@@ -707,6 +709,22 @@ export default function Dashboard() {
   const highProfit = allLeads.filter((l) => getProfit(l) >= 3000).length;
   const medProfit = allLeads.filter((l) => getProfit(l) >= 1500 && getProfit(l) < 3000).length;
   const lowProfit = allLeads.filter((l) => getProfit(l) < 1500).length;
+
+  const displayLeads = useMemo(() => {
+    if (profitFilter === "all") return allLeads;
+    if (profitFilter === "high") return allLeads.filter((l) => getProfit(l) >= 3000);
+    if (profitFilter === "medium") return allLeads.filter((l) => getProfit(l) >= 1500 && getProfit(l) < 3000);
+    if (profitFilter === "low") return allLeads.filter((l) => getProfit(l) < 1500);
+    if (profitFilter === "street") return allLeads.filter((l) => l.dataSource === "street");
+    if (profitFilter === "auction") return allLeads.filter((l) => l.dataSource === "auction");
+    if (profitFilter === "valuation") return allLeads.filter((l) => l.dataSource === "valuation");
+    return allLeads;
+  }, [allLeads, profitFilter]);
+
+  function toggleFilter(f: ProfitFilter) {
+    setProfitFilter((prev) => (prev === f ? "all" : f));
+  }
+
   const refreshMin = Math.floor(nextRefresh / 60);
   const refreshSec = nextRefresh % 60;
 
@@ -739,31 +757,59 @@ export default function Dashboard() {
 
         {/* Stat tiles */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3" data-testid="stats-grid">
-          <Card className="p-4 bg-card border-border">
+          <Card
+            onClick={() => toggleFilter("all")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "all" ? "bg-card border-foreground/40 ring-2 ring-foreground/20" : "bg-card border-border hover:border-foreground/20"}`}
+            data-testid="stat-filter-all"
+          >
             <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Total Leads</p>
             <p className="text-2xl font-bold" data-testid="stat-total">{totalLeads}</p>
           </Card>
-          <Card className="p-4 bg-orange-500/10 border-orange-500/20">
+          <Card
+            onClick={() => toggleFilter("street")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "street" ? "bg-orange-500/20 border-orange-500/60 ring-2 ring-orange-500/30" : "bg-orange-500/10 border-orange-500/20 hover:border-orange-500/40"}`}
+            data-testid="stat-filter-street"
+          >
             <p className="text-[10px] uppercase tracking-wider text-orange-400 mb-1 flex items-center gap-1"><Car className="w-3 h-3" /> Street</p>
             <p className="text-2xl font-bold text-orange-400" data-testid="stat-street">{streetLeads.length}</p>
           </Card>
-          <Card className="p-4 bg-blue-500/10 border-blue-500/20">
+          <Card
+            onClick={() => toggleFilter("auction")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "auction" ? "bg-blue-500/20 border-blue-500/60 ring-2 ring-blue-500/30" : "bg-blue-500/10 border-blue-500/20 hover:border-blue-500/40"}`}
+            data-testid="stat-filter-auction"
+          >
             <p className="text-[10px] uppercase tracking-wider text-blue-400 mb-1 flex items-center gap-1"><Gavel className="w-3 h-3" /> Auction</p>
             <p className="text-2xl font-bold text-blue-400" data-testid="stat-auction">{auctionLeads.length}</p>
           </Card>
-          <Card className="p-4 bg-purple-500/10 border-purple-500/20">
+          <Card
+            onClick={() => toggleFilter("valuation")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "valuation" ? "bg-purple-500/20 border-purple-500/60 ring-2 ring-purple-500/30" : "bg-purple-500/10 border-purple-500/20 hover:border-purple-500/40"}`}
+            data-testid="stat-filter-valuation"
+          >
             <p className="text-[10px] uppercase tracking-wider text-purple-400 mb-1 flex items-center gap-1"><Wrench className="w-3 h-3" /> Appraisals</p>
             <p className="text-2xl font-bold text-purple-400" data-testid="stat-appraisals">{valuationLeads.length}</p>
           </Card>
-          <Card className="p-4 bg-green-500/10 border-green-500/20">
+          <Card
+            onClick={() => toggleFilter("high")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "high" ? "bg-green-500/20 border-green-500/60 ring-2 ring-green-500/30" : "bg-green-500/10 border-green-500/20 hover:border-green-500/40"}`}
+            data-testid="stat-filter-high"
+          >
             <p className="text-[10px] uppercase tracking-wider text-green-400 mb-1">Profit &gt; $3K</p>
             <p className="text-2xl font-bold text-green-400" data-testid="stat-high-profit">{highProfit}</p>
           </Card>
-          <Card className="p-4 bg-yellow-500/10 border-yellow-500/20">
+          <Card
+            onClick={() => toggleFilter("medium")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "medium" ? "bg-yellow-500/20 border-yellow-500/60 ring-2 ring-yellow-500/30" : "bg-yellow-500/10 border-yellow-500/20 hover:border-yellow-500/40"}`}
+            data-testid="stat-filter-medium"
+          >
             <p className="text-[10px] uppercase tracking-wider text-yellow-400 mb-1">$1.5K–$3K</p>
             <p className="text-2xl font-bold text-yellow-400" data-testid="stat-med-profit">{medProfit}</p>
           </Card>
-          <Card className="p-4 bg-red-500/10 border-red-500/20">
+          <Card
+            onClick={() => toggleFilter("low")}
+            className={`p-4 cursor-pointer transition-all select-none ${profitFilter === "low" ? "bg-red-500/20 border-red-500/60 ring-2 ring-red-500/30" : "bg-red-500/10 border-red-500/20 hover:border-red-500/40"}`}
+            data-testid="stat-filter-low"
+          >
             <p className="text-[10px] uppercase tracking-wider text-red-400 mb-1">&lt; $1.5K</p>
             <p className="text-2xl font-bold text-red-400" data-testid="stat-low-profit">{lowProfit}</p>
           </Card>
@@ -853,6 +899,11 @@ export default function Dashboard() {
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-green-400" /> Evaluation Grid
+              {profitFilter !== "all" && (
+                <span className="text-xs font-normal text-muted-foreground ml-1">
+                  — showing {displayLeads.length} of {totalLeads}
+                </span>
+              )}
             </h2>
             <div className="flex items-center gap-3 text-[10px]">
               <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-green-500" /> &gt; $3,000</span>
@@ -867,8 +918,13 @@ export default function Dashboard() {
               <p className="text-muted-foreground text-sm">No tracked vehicles yet. Street leads, auction scrapes, and appraisals will appear here.</p>
             </Card>
           )}
+          {!isLoading && allLeads.length > 0 && displayLeads.length === 0 && (
+            <Card className="p-8 text-center">
+              <p className="text-muted-foreground text-sm">No leads match this filter. Click the active tile again to show all.</p>
+            </Card>
+          )}
 
-          {allLeads.length > 0 && (
+          {allLeads.length > 0 && displayLeads.length > 0 && (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-sm" data-testid="table-evaluation-grid">
                 <thead>
@@ -892,7 +948,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {allLeads.map((lead) => {
+                  {displayLeads.map((lead) => {
                     const profit = getProfit(lead);
                     const arbColor = getArbitrageColor(profit);
                     const sourceLabel = lead.dataSource === "street" ? "Street" : lead.dataSource === "auction" ? "Auction" : "Appraisal";
