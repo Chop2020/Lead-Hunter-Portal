@@ -21,7 +21,7 @@ function toE164(number: string): string {
   return "+1" + digits;
 }
 
-export async function sendSms(to: string, body: string): Promise<void> {
+export async function sendSms(to: string, body: string): Promise<{ sid: string; status: string; to: string; from: string }> {
   const client = getClient();
   const rawFrom = process.env.TWILIO_PHONE_NUMBER;
   if (!rawFrom) {
@@ -31,9 +31,30 @@ export async function sendSms(to: string, body: string): Promise<void> {
   const formattedFrom = toE164(rawFrom);
   const formattedTo = toE164(to);
 
-  await client.messages.create({
+  console.log(`[sms] Sending from=${formattedFrom} to=${formattedTo} body="${body.substring(0, 60)}..."`);
+
+  const message = await client.messages.create({
     body,
     from: formattedFrom,
     to: formattedTo,
   });
+
+  console.log(`[sms] Twilio response: sid=${message.sid} status=${message.status} errorCode=${message.errorCode ?? "none"} errorMessage=${message.errorMessage ?? "none"}`);
+
+  if (message.errorCode) {
+    throw new Error(`Twilio error ${message.errorCode}: ${message.errorMessage}`);
+  }
+
+  return { sid: message.sid, status: message.status, to: formattedTo, from: formattedFrom };
+}
+
+export async function checkSmsStatus(sid: string): Promise<{ sid: string; status: string; errorCode: number | null; errorMessage: string | null }> {
+  const client = getClient();
+  const message = await client.messages(sid).fetch();
+  return {
+    sid: message.sid,
+    status: message.status,
+    errorCode: message.errorCode ?? null,
+    errorMessage: message.errorMessage ?? null,
+  };
 }

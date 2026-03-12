@@ -5057,12 +5057,22 @@ print(json.dumps(r, default=str))
       const message = parsed.message;
 
       const { sendSms } = await import("./sms");
-      await sendSms(body.phoneNumber, message);
+      const smsResult = await sendSms(body.phoneNumber, message);
 
-      log(`Appraisal SMS sent to ${body.phoneNumber}: ${message.substring(0, 60)}...`, "report");
-      res.json({ success: true, message });
+      log(`Appraisal SMS sent to ${smsResult.to} from ${smsResult.from} | SID=${smsResult.sid} status=${smsResult.status}`, "report");
+      res.json({ success: true, message, sid: smsResult.sid, status: smsResult.status });
     } catch (error: any) {
       log(`Appraisal SMS error: ${error.message}`, "report");
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/sms/status/:sid", async (req: Request, res: Response) => {
+    try {
+      const { checkSmsStatus } = await import("./sms");
+      const result = await checkSmsStatus(req.params.sid);
+      res.json(result);
+    } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
