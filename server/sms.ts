@@ -14,21 +14,26 @@ function getClient(): twilio.Twilio {
   return twilioClient;
 }
 
+function toE164(number: string): string {
+  const digits = number.replace(/[^0-9+]/g, "");
+  if (digits.startsWith("+")) return digits;
+  if (digits.startsWith("1") && digits.length === 11) return "+" + digits;
+  return "+1" + digits;
+}
+
 export async function sendSms(to: string, body: string): Promise<void> {
   const client = getClient();
-  const from = process.env.TWILIO_PHONE_NUMBER;
-  if (!from) {
+  const rawFrom = process.env.TWILIO_PHONE_NUMBER;
+  if (!rawFrom) {
     throw new Error("Twilio phone number not configured. Set TWILIO_PHONE_NUMBER in environment.");
   }
 
-  let formattedTo = to.replace(/[^0-9+]/g, "");
-  if (!formattedTo.startsWith("+")) {
-    formattedTo = "+1" + formattedTo;
-  }
+  const formattedFrom = toE164(rawFrom);
+  const formattedTo = toE164(to);
 
   await client.messages.create({
     body,
-    from,
+    from: formattedFrom,
     to: formattedTo,
   });
 }
