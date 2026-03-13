@@ -38,6 +38,8 @@ import {
   TrendingUp,
   TrendingDown,
   Target,
+  ShieldAlert,
+  Crosshair,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -281,6 +283,8 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [smsMessage, setSmsMessage] = useState("");
   const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
   const [bulkSmsMessage, setBulkSmsMessage] = useState("");
+  const [promotedIds, setPromotedIds] = useState<Set<number>>(new Set());
+  const [promotingId, setPromotingId] = useState<number | null>(null);
   const { toast } = useToast();
   const [, setLocation] = useLocation();
 
@@ -353,6 +357,28 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     },
     onError: (error: Error) => {
       toast({ title: "Bulk SMS failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const promoteMutation = useMutation({
+    mutationFn: async (leadId: number) => {
+      setPromotingId(leadId);
+      const res = await apiRequest("POST", `/api/leads/${leadId}/promote-to-command`);
+      return res.json();
+    },
+    onSuccess: (_data, leadId) => {
+      setPromotingId(null);
+      setPromotedIds((prev) => new Set([...prev, leadId]));
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/data"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/triage"] });
+      toast({
+        title: "Imported to Command Central",
+        description: "AI motivation scan + NHTSA recall check running in background.",
+      });
+    },
+    onError: (error: Error) => {
+      setPromotingId(null);
+      toast({ title: "Import failed", description: error.message, variant: "destructive" });
     },
   });
 
@@ -736,6 +762,9 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     onClick={() => setDetailLead(lead)}
                     onSendToAppraisal={() => sendToAppraisal(lead)}
                     onTextSeller={() => openSmsDialog(lead)}
+                    onPromote={() => promoteMutation.mutate(lead.id)}
+                    isPromoting={promotingId === lead.id}
+                    isPromoted={promotedIds.has(lead.id)}
                   />
                 ))}
               </div>
@@ -760,6 +789,9 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     onClick={() => setDetailLead(lead)}
                     onSendToAppraisal={() => sendToAppraisal(lead)}
                     onTextSeller={() => openSmsDialog(lead)}
+                    onPromote={() => promoteMutation.mutate(lead.id)}
+                    isPromoting={promotingId === lead.id}
+                    isPromoted={promotedIds.has(lead.id)}
                   />
                 ))}
               </div>
@@ -864,10 +896,26 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   );
 }
 
-function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onTextSeller }: { lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void; onSendToAppraisal: () => void; onTextSeller: () => void }) {
+function sentinelScoreLabel(score: number | null): { label: string; cls: string } {
+  if (score == null) return { label: "—", cls: "bg-zinc-700/40 text-zinc-400 border-zinc-600/30" };
+  if (score >= 75) return { label: "HIGH VALUE", cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" };
+  if (score >= 60) return { label: "STRONG", cls: "bg-blue-500/20 text-blue-300 border-blue-500/30" };
+  if (score >= 45) return { label: "WATCH", cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" };
+  return { label: "WEAK", cls: "bg-red-500/20 text-red-400 border-red-500/30" };
+}
+
+function LeadCard({
+  lead, selected, onToggle, onClick, onSendToAppraisal, onTextSeller, onPromote, isPromoting, isPromoted,
+}: {
+  lead: Lead; selected: boolean; onToggle: () => void; onClick: () => void;
+  onSendToAppraisal: () => void; onTextSeller: () => void;
+  onPromote: () => void; isPromoting: boolean; isPromoted: boolean;
+}) {
+  const sentinel = sentinelScoreLabel(lead.dealScore ?? null);
+
   return (
     <div
-      className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""}`}
+      className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""} ${isPromoted ? "border-emerald-500/40 bg-emerald-500/5" : ""}`}
       data-testid={`lead-card-${lead.id}`}
       onClick={onClick}
     >
@@ -894,9 +942,23 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
                 High Intent
               </Badge>
             )}
-            {lead.source && (
+            <Badge
+              variant="outline"
+              className={`text-[10px] px-1.5 py-0 shrink-0 font-mono font-bold ${sentinel.cls}`}
+              data-testid={`badge-sentinel-score-${lead.id}`}
+              title={`Sentinel Score: ${lead.dealScore ?? "N/A"}`}
+            >
+              <ShieldAlert className="w-2.5 h-2.5 mr-0.5 inline" />
+              {lead.dealScore != null ? `${lead.dealScore} ${sentinel.label}` : "SCORING…"}
+            </Badge>
+            {lead.source && lead.source !== "MANUAL_IMPORT" && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
                 {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source === "hibid" ? "HiBid" : lead.source === "carsandbids" ? "C&B" : lead.source}
+              </Badge>
+            )}
+            {lead.source === "MANUAL_IMPORT" && (
+              <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0 bg-orange-500/20 text-orange-300 border-orange-500/30" data-testid={`badge-source-${lead.id}`}>
+                MANUAL IMPORT
               </Badge>
             )}
           </div>
@@ -997,6 +1059,31 @@ function LeadCard({ lead, selected, onToggle, onClick, onSendToAppraisal, onText
             <MessageSquare className="w-3 h-3" />
             Text Seller
           </button>
+        )}
+      </div>
+
+      <div className="pl-6 pt-1" onClick={(e) => e.stopPropagation()}>
+        {isPromoted ? (
+          <div className="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-medium" data-testid={`text-promoted-${lead.id}`}>
+            <Check className="w-3.5 h-3.5" />
+            In Command Central — AI scanning…
+          </div>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-3 text-xs gap-1.5 border-orange-500/40 text-orange-300 hover:bg-orange-500/15 hover:border-orange-400 hover:text-orange-200 font-semibold"
+            onClick={() => onPromote()}
+            disabled={isPromoting}
+            data-testid={`button-promote-${lead.id}`}
+          >
+            {isPromoting ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Crosshair className="w-3 h-3" />
+            )}
+            {isPromoting ? "Importing…" : "Import to Command Central"}
+          </Button>
         )}
       </div>
     </div>

@@ -3845,6 +3845,72 @@ Return ONLY valid JSON.`;
     }
   });
 
+  app.post("/api/leads/:id/promote-to-command", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const promoted = await storage.updateLead(id, {
+        source: "MANUAL_IMPORT",
+        pipelineStatus: "New",
+      });
+
+      res.json({ success: true, lead: promoted });
+
+      setImmediate(async () => {
+        try {
+          const { analyzeLeadsBatched } = await import("./ai-analysis");
+          const aiResults = await analyzeLeadsBatched([{
+            id: lead.id,
+            title: lead.title,
+            price: lead.price,
+            description: null,
+          }]);
+          if (aiResults[0]) {
+            const r = aiResults[0];
+            await storage.updateLead(id, {
+              motivationScore: r.motivation_score,
+              aiReasoning: r.reasoning,
+              agentStatus: "Completed",
+              isHot: r.motivation_score >= 85 ? 1 : lead.isHot,
+            });
+          }
+        } catch (e) {
+          log(`Command promotion AI analysis failed for lead ${id}: ${(e as Error).message}`, "promote");
+        }
+
+        if (lead.vin && lead.vin.length >= 11) {
+          try {
+            const recallRes = await fetch(
+              `https://api.nhtsa.gov/recalls/recallsByVehicle?make=&model=&modelYear=&vinNumber=${encodeURIComponent(lead.vin)}`
+            );
+            if (recallRes.ok) {
+              const data = await recallRes.json();
+              const count = data?.results?.length || 0;
+              if (count > 0) {
+                await storage.updateLead(id, {
+                  agentStatus: "Flagged",
+                });
+                await storage.createAuditLog({
+                  message: `NHTSA: ${count} recall(s) found for promoted lead ${lead.title}`,
+                  level: "Warning",
+                });
+              }
+            }
+          } catch (e) {
+            log(`NHTSA recall scan failed for lead ${id}: ${(e as Error).message}`, "promote");
+          }
+        }
+
+        broadcastToClients({ type: "lead_promoted", leadId: id });
+      });
+
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.get("/api/triage", async (_req: Request, res: Response) => {
     try {
       const triageLeads = await storage.getTriageLeads();
