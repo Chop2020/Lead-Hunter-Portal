@@ -42,6 +42,7 @@ import {
   MessageCircle,
   Copy,
   Loader2,
+  Truck,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -231,6 +232,125 @@ function getRiskFactor(year: number | null | undefined, mileage: number | null |
   if (mi > 100000 && age > 10) return { label: "ELEVATED", color: "text-amber-400 border-amber-500/40 bg-amber-500/10", isTier3: false };
   if (mi > 75000) return { label: "MODERATE", color: "text-yellow-400 border-yellow-500/30 bg-yellow-500/5", isTier3: false };
   return { label: "LOW", color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/5", isTier3: false };
+}
+
+// ─── Logistics Card ───────────────────────────────────────────────────────────
+
+interface LogisticsData {
+  fromZip: string; fromCity: string; toZip: string; toCity: string;
+  distanceMiles: number; hookupFee: number; mileageCost: number;
+  winchFee: number; towCost: number; isNonRunner: boolean;
+}
+
+function LogisticsCard({ leadLocation, leadId }: { leadLocation: string | null; leadId: number }) {
+  const [zip, setZip] = useState(() => {
+    const m = leadLocation?.match(/\b(\d{5})\b/);
+    return m ? m[1] : "";
+  });
+  const [nonRunner, setNonRunner] = useState(false);
+  const [fetchedZip, setFetchedZip] = useState<string | null>(null);
+  const [fetchedNr, setFetchedNr] = useState(false);
+
+  const { data, isFetching, isError } = useQuery<LogisticsData>({
+    queryKey: ["/api/logistics", fetchedZip, fetchedNr, leadId],
+    queryFn: () =>
+      fetch(`/api/logistics?zip=${fetchedZip}&nonRunner=${fetchedNr}`).then(r => {
+        if (!r.ok) throw new Error("Not found");
+        return r.json();
+      }),
+    enabled: !!fetchedZip && fetchedZip.length === 5,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+
+  const handleCalculate = () => {
+    if (zip.length === 5) { setFetchedZip(zip); setFetchedNr(nonRunner); }
+  };
+
+  return (
+    <div className="rounded-md border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 space-y-2" data-testid={`card-logistics-${leadId}`}>
+      <div className="flex items-center gap-1.5">
+        <Truck className="w-3.5 h-3.5 text-blue-400" />
+        <span className="text-[10px] uppercase tracking-widest text-blue-400 font-semibold">Logistics — Pickup Cost (from Dundee)</span>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={5}
+          placeholder="Lead ZIP (e.g. 33601)"
+          value={zip}
+          onChange={(e) => setZip(e.target.value.replace(/\D/g, "").slice(0, 5))}
+          onKeyDown={(e) => e.key === "Enter" && handleCalculate()}
+          className="flex-1 rounded border border-border bg-background text-xs px-2 py-1.5 font-mono focus:outline-none focus:ring-1 focus:ring-blue-500/50"
+          data-testid={`input-logistics-zip-${leadId}`}
+        />
+        <label className="flex items-center gap-1 text-[10px] text-muted-foreground cursor-pointer select-none whitespace-nowrap">
+          <input
+            type="checkbox"
+            checked={nonRunner}
+            onChange={(e) => setNonRunner(e.target.checked)}
+            className="rounded"
+            data-testid={`checkbox-logistics-nonrunner-${leadId}`}
+          />
+          Non-Runner (+$100)
+        </label>
+        <button
+          onClick={handleCalculate}
+          disabled={zip.length !== 5 || isFetching}
+          className="text-[10px] px-2 py-1 rounded border border-blue-500/40 text-blue-400 hover:bg-blue-500/10 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap font-semibold"
+          data-testid={`button-logistics-calc-${leadId}`}
+        >
+          {isFetching ? "…" : "Calculate"}
+        </button>
+      </div>
+
+      {isError && (
+        <div className="text-[10px] text-red-400">Zip code not found. Enter a valid US zip.</div>
+      )}
+
+      {data && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+            <span>{data.fromCity} → {data.toCity}</span>
+            <span className="font-mono font-bold text-blue-400">{data.distanceMiles} miles</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 text-[10px]">
+            <div className="rounded bg-muted/40 px-2 py-1 text-center">
+              <div className="text-muted-foreground">Hook-up</div>
+              <div className="font-bold font-mono">${data.hookupFee}</div>
+            </div>
+            <div className="rounded bg-muted/40 px-2 py-1 text-center">
+              <div className="text-muted-foreground">Mileage</div>
+              <div className="font-bold font-mono">${data.mileageCost}</div>
+            </div>
+            {data.isNonRunner ? (
+              <div className="rounded bg-orange-500/10 border border-orange-500/30 px-2 py-1 text-center">
+                <div className="text-orange-400">Winch</div>
+                <div className="font-bold font-mono text-orange-400">+${data.winchFee}</div>
+              </div>
+            ) : (
+              <div className="rounded bg-muted/40 px-2 py-1 text-center">
+                <div className="text-muted-foreground">Winch</div>
+                <div className="font-bold font-mono text-muted-foreground/40">—</div>
+              </div>
+            )}
+          </div>
+          <div
+            className="flex items-center justify-between rounded border border-blue-500/30 bg-blue-500/10 px-2 py-1.5"
+            title={`Estimated Logistics Cost: $${data.towCost} (based on ${data.distanceMiles} miles from Dundee)`}
+            data-testid={`badge-logistics-cost-${leadId}`}
+          >
+            <span className="flex items-center gap-1 text-[10px] text-blue-400 font-semibold">
+              <Truck className="w-3 h-3" /> Total Tow Cost
+            </span>
+            <span className="font-bold text-sm text-blue-400 font-mono">${data.towCost.toLocaleString()}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── Scrap Guard Badge ────────────────────────────────────────────────────────
@@ -1357,8 +1477,17 @@ export default function Dashboard() {
                             </span>
                           </td>
                           <td className="px-4 py-3 text-center font-mono text-muted-foreground">{lead.year || "—"}</td>
-                          <td className="px-4 py-3 text-right text-muted-foreground">
-                            {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
+                          <td className="px-4 py-3 text-right text-muted-foreground" data-testid={`cell-cost-${lead.id}`}>
+                            <div className="flex items-center justify-end gap-1">
+                              {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
+                              <span
+                                title="Expand row to calculate estimated pickup logistics cost from Dundee"
+                                className="text-blue-400/60 hover:text-blue-400 cursor-help"
+                                data-testid={`icon-truck-${lead.id}`}
+                              >
+                                <Truck className="w-3 h-3" />
+                              </span>
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="flex flex-col items-end gap-0.5">
@@ -1429,6 +1558,9 @@ export default function Dashboard() {
                                   )}
                                   <div className="mt-2">
                                     <ScrapFloorBadge model={lead.model} safeBuy={cost} />
+                                  </div>
+                                  <div className="mt-2">
+                                    <LogisticsCard leadLocation={lead.location} leadId={lead.id} />
                                   </div>
                                 </div>
                                 {/* Contact & status */}

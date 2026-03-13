@@ -57,6 +57,7 @@ export default function Settings() {
   const [targetProfit, setTargetProfit] = useState("2500");
   const [minGap, setMinGap] = useState("3000");
   const [scrapPricePerTon, setScrapPricePerTon] = useState("210");
+  const [hqZip, setHqZip] = useState("33838");
 
   const { data: vinDecoderSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "vin_decoder_webhook_url"],
@@ -87,6 +88,9 @@ export default function Settings() {
   const { data: scrapPricePerTonSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "scrap_price_per_ton"],
   });
+  const { data: hqZipSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "headquarters_zip"],
+  });
 
   const { data: dealerProfiles } = useQuery<DealerProfile[]>({
     queryKey: ["/api/dealer-profiles"],
@@ -107,6 +111,7 @@ export default function Settings() {
   useEffect(() => { if (targetProfitSetting?.value) setTargetProfit(targetProfitSetting.value); }, [targetProfitSetting]);
   useEffect(() => { if (minGapSetting?.value) setMinGap(minGapSetting.value); }, [minGapSetting]);
   useEffect(() => { if (scrapPricePerTonSetting?.value) setScrapPricePerTon(scrapPricePerTonSetting.value); }, [scrapPricePerTonSetting]);
+  useEffect(() => { if (hqZipSetting?.value) setHqZip(hqZipSetting.value); }, [hqZipSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -217,6 +222,7 @@ export default function Settings() {
       { key: "target_profit_spread", value: targetProfit || "2500" },
       { key: "min_gap", value: minGap || "3000" },
       { key: "scrap_price_per_ton", value: scrapPricePerTon || "210" },
+      { key: "headquarters_zip", value: hqZip || "33838" },
     ];
     for (const entry of entries) {
       await apiRequest("PUT", `/api/settings/${entry.key}`, { value: entry.value });
@@ -400,6 +406,38 @@ export default function Settings() {
                     <Input type="number" value="200" disabled className="pl-7 opacity-50 cursor-not-allowed" />
                   </div>
                   <p className="text-[11px] text-muted-foreground">Fixed $200 above Scrap Floor — covers time &amp; tow.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-blue-500/20 bg-blue-500/5 px-3 py-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-blue-400">🚛 Logistics Manager — Pickup Cost Calculator</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Your HQ base location used to estimate towing distance and pickup cost for each lead.
+                Formula: <span className="font-mono text-xs">$85 hook-up + (miles × $4.00) + $100 winch fee if Non-Runner</span>
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">HQ Zip Code</label>
+                  <Input
+                    data-testid="input-hq-zip"
+                    type="text"
+                    maxLength={5}
+                    placeholder="33838"
+                    value={hqZip}
+                    onChange={(e) => setHqZip(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                  />
+                  <p className="text-[11px] text-muted-foreground">Default 33838 (Dundee, FL)</p>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Rate</label>
+                  <div className="text-sm text-muted-foreground pt-1 space-y-0.5">
+                    <div className="flex justify-between"><span>Hook-up</span><span className="font-mono text-foreground">$85 flat</span></div>
+                    <div className="flex justify-between"><span>Per mile</span><span className="font-mono text-foreground">$4.00</span></div>
+                    <div className="flex justify-between"><span>Winch (Non-Runner)</span><span className="font-mono text-foreground">+$100</span></div>
+                  </div>
                 </div>
               </div>
             </div>

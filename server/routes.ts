@@ -4235,6 +4235,34 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== LOGISTICS MANAGER — PICKUP COST CALCULATOR =====
+
+  app.get("/api/logistics", async (req: Request, res: Response) => {
+    try {
+      const { zip, nonRunner } = req.query as { zip?: string; nonRunner?: string };
+      if (!zip) return res.status(400).json({ message: "zip parameter is required" });
+
+      const { calculateLogistics } = await import("./logistics.js");
+
+      const hqZipSetting = await storage.getSetting("headquarters_zip");
+      const hqZip = hqZipSetting || "33838";
+      const isNonRunner = nonRunner === "true";
+
+      const result = await calculateLogistics(zip.trim(), isNonRunner, hqZip);
+      if (!result) {
+        return res.status(404).json({
+          message: "Could not resolve one or both zip codes. Verify the zip code is a valid US zip.",
+          zip,
+          hqZip,
+        });
+      }
+
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== SCRAP GUARD — ZERO-RISK FLOOR PROTECTION =====
 
   app.get("/api/scrap-floor", async (req: Request, res: Response) => {
