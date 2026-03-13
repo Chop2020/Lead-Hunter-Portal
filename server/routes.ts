@@ -4168,6 +4168,73 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== POUNCE SMS CLOSER — HOT CASH LEAD TAGGER =====
+
+  app.post("/api/leads/:id/pounce-sms", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const phone = lead.sellerPhone;
+      if (!phone) return res.status(400).json({ message: "Lead has no phone number on file" });
+
+      const sellerFirstName = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+      const yearModel = [lead.year, lead.model].filter(Boolean).join(" ") || lead.title || "vehicle";
+
+      const messageText = `Hi ${sellerFirstName}, I'm a local buyer in Dundee. I saw your ${yearModel}. Because of the high mileage, most dealers will turn this down, but I can do a $1,100 Cash Buy today. I'll bring the paperwork and a tow truck, no inspection needed. Interested?`;
+
+      let smsStatus = "sent";
+      let errorMsg = "";
+      try {
+        const { sendSms } = await import("./sms.js");
+        await sendSms(phone, messageText);
+      } catch (err: any) {
+        smsStatus = "failed";
+        errorMsg = err.message;
+      }
+
+      await storage.createSmsMessage({
+        leadId,
+        leadType: "regular",
+        phoneNumber: phone,
+        message: messageText,
+        status: smsStatus,
+        direction: "outbound",
+      });
+
+      await storage.updateLead(leadId, {
+        pipelineStatus: "HotCashLead" as any,
+        cashOfferSentAt: new Date(),
+        cashOfferFollowUpAt: new Date(Date.now() + 12 * 60 * 60 * 1000),
+      } as any);
+
+      if (smsStatus === "failed") {
+        return res.status(500).json({ message: `SMS failed: ${errorMsg}`, messageText });
+      }
+      res.json({ message: "Pounce SMS sent — lead tagged HOT CASH LEAD", messageText });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/leads/:id/pounce-preview", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const sellerFirstName = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+      const yearModel = [lead.year, lead.model].filter(Boolean).join(" ") || lead.title || "vehicle";
+
+      const messageText = `Hi ${sellerFirstName}, I'm a local buyer in Dundee. I saw your ${yearModel}. Because of the high mileage, most dealers will turn this down, but I can do a $1,100 Cash Buy today. I'll bring the paperwork and a tow truck, no inspection needed. Interested?`;
+
+      res.json({ messageText, phone: lead.sellerPhone, pipelineStatus: lead.pipelineStatus });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LOCAL PULSE — CENTRAL FL REGIONAL REALITY CHECK =====
 
   app.get("/api/local-pulse", async (req: Request, res: Response) => {

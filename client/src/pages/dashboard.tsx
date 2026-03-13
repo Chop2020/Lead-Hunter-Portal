@@ -787,6 +787,23 @@ export default function Dashboard() {
     },
   });
 
+  const [pounceLead, setPounceLead] = useState<DashboardLead | null>(null);
+  const [pounceMsg, setPounceMsg] = useState("");
+  const [pounceSentIds, setPounceSentIds] = useState<Set<number>>(new Set());
+
+  const pounceMutation = useMutation({
+    mutationFn: (leadId: number) => apiRequest("POST", `/api/leads/${leadId}/pounce-sms`, {}),
+    onSuccess: (_data: any, leadId: number) => {
+      setPounceSentIds(prev => new Set([...prev, leadId]));
+      setPounceLead(null);
+      toast({ title: "🦅 Pounced!", description: "Message sent — lead tagged HOT CASH LEAD." });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/data"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Pounce failed", description: error.message, variant: "destructive" });
+    },
+  });
+
   const { data, isLoading, dataUpdatedAt, refetch, isFetching } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard/data"],
     refetchInterval: 300000,
@@ -1427,6 +1444,36 @@ export default function Dashboard() {
                                         </Button>
                                       );
                                     })()}
+
+                                    {/* ─── Pounce Button ───────────────────── */}
+                                    {(() => {
+                                      const alreadyPounced = pounceSentIds.has(lead.id) || lead.pipelineStatus === "HotCashLead";
+                                      const sellerFirst = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+                                      const yearModel = [lead.year, lead.model].filter(Boolean).join(" ") || lead.title || "vehicle";
+                                      const pouncePreview = `Hi ${sellerFirst}, I'm a local buyer in Dundee. I saw your ${yearModel}. Because of the high mileage, most dealers will turn this down, but I can do a $1,100 Cash Buy today. I'll bring the paperwork and a tow truck, no inspection needed. Interested?`;
+                                      if (alreadyPounced) {
+                                        return (
+                                          <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-2 py-1.5 text-[10px] text-orange-400 font-bold flex items-center gap-1" data-testid={`badge-pounce-sent-${lead.id}`}>
+                                            🦅 HOT CASH LEAD
+                                          </div>
+                                        );
+                                      }
+                                      return (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="w-full text-xs border-orange-500/50 text-orange-400 hover:bg-orange-500/10 font-bold"
+                                          data-testid={`button-pounce-${lead.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setPounceLead(lead);
+                                            setPounceMsg(pouncePreview);
+                                          }}
+                                        >
+                                          🦅 Pounce — $1,100 Cash
+                                        </Button>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </div>
@@ -1542,6 +1589,101 @@ export default function Dashboard() {
               {fastCashMutation.isPending
                 ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Sending…</>
                 : <><Send className="w-3.5 h-3.5 mr-1.5" /> Send via Twilio</>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── Pounce SMS Dialog ───────────────────────────────────────────────── */}
+      <Dialog open={!!pounceLead} onOpenChange={(open) => { if (!open) setPounceLead(null); }}>
+        <DialogContent className="max-w-lg" data-testid="dialog-pounce">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-orange-400">
+              🦅 Pounce — Simple & Urgent Cash Offer
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground text-xs">
+              Local buyer angle · $1,100 flat cash · Tow truck included · No inspection
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {pounceLead && (
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-semibold text-foreground">
+                  {[pounceLead.year, pounceLead.make, pounceLead.model].filter(Boolean).join(" ")}
+                  {pounceLead.mileage ? ` · ${pounceLead.mileage.toLocaleString()} mi` : ""}
+                </span>
+                <span className="text-muted-foreground text-xs">{pounceLead.sellerPhone || "No phone"}</span>
+              </div>
+            )}
+
+            <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-xs text-orange-300 space-y-0.5">
+              <div className="font-bold text-orange-400">Tone: Simple & Urgent — Local Buyer</div>
+              <div>Flat $1,100 cash · Paperwork + tow truck on arrival · No inspection</div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Message</p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => { navigator.clipboard.writeText(pounceMsg); toast({ title: "Copied!" }); }}
+                  data-testid="button-copy-pounce-msg"
+                >
+                  Copy
+                </Button>
+              </div>
+              <textarea
+                className="w-full rounded-md border border-border bg-background text-sm p-2.5 min-h-[100px] resize-none font-medium focus:outline-none focus:ring-1 focus:ring-orange-500/50"
+                value={pounceMsg}
+                onChange={(e) => setPounceMsg(e.target.value)}
+                data-testid="textarea-pounce-msg"
+              />
+              <p className="text-[10px] text-muted-foreground">Edit before sending if needed.</p>
+            </div>
+
+            {pounceLead && !pounceLead.sellerPhone && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+                ⚠️ No phone number on file. Use WhatsApp or iMessage links.
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            {pounceLead?.sellerPhone && (
+              <>
+                <a
+                  href={`https://wa.me/${pounceLead.sellerPhone.replace(/\D/g, "")}?text=${encodeURIComponent(pounceMsg)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button size="sm" variant="outline" className="border-green-500/40 text-green-400 hover:bg-green-500/10 w-full" data-testid="button-whatsapp-pounce">
+                    <MessageCircle className="w-3.5 h-3.5 mr-1.5" /> WhatsApp
+                  </Button>
+                </a>
+                <a
+                  href={`sms:${pounceLead.sellerPhone}&body=${encodeURIComponent(pounceMsg)}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button size="sm" variant="outline" className="border-blue-500/40 text-blue-400 hover:bg-blue-500/10 w-full" data-testid="button-imessage-pounce">
+                    <MessageCircle className="w-3.5 h-3.5 mr-1.5" /> iMessage / SMS
+                  </Button>
+                </a>
+              </>
+            )}
+            <Button
+              size="sm"
+              className="bg-orange-600 hover:bg-orange-500 text-white w-full sm:w-auto font-bold"
+              disabled={pounceMutation.isPending || !pounceLead?.sellerPhone}
+              onClick={() => pounceLead && pounceMutation.mutate(pounceLead.id)}
+              data-testid="button-send-twilio-pounce"
+            >
+              {pounceMutation.isPending
+                ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Sending…</>
+                : <><Send className="w-3.5 h-3.5 mr-1.5" /> 🦅 Pounce via Twilio</>}
             </Button>
           </DialogFooter>
         </DialogContent>
