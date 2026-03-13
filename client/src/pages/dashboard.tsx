@@ -233,6 +233,86 @@ function getRiskFactor(year: number | null | undefined, mileage: number | null |
   return { label: "LOW", color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/5", isTier3: false };
 }
 
+// ─── Local Pulse Badge ────────────────────────────────────────────────────────
+
+function LocalPulseBadge({ make, model, year, mileage, compact = false }: {
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  mileage: number | null;
+  compact?: boolean;
+}) {
+  const isTier3 = (mileage && mileage > 150000) || (year && (new Date().getFullYear() - year) > 15);
+  const params = new URLSearchParams();
+  if (make) params.set("make", make);
+  if (model) params.set("model", model);
+  if (year) params.set("year", String(year));
+
+  const { data, isLoading, isError } = useQuery<{
+    localAnchor: number | null;
+    avgSoldPrice: number | null;
+    sampleSize: number;
+    priceMin?: number;
+    priceMax?: number;
+    message?: string;
+  }>({
+    queryKey: ["/api/local-pulse", make, model, year],
+    queryFn: () => fetch(`/api/local-pulse?${params.toString()}`).then(r => r.json()),
+    enabled: !!(make && model && isTier3),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  if (!isTier3) return null;
+  if (isLoading) return (
+    <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/50 border border-border rounded px-1.5 py-0.5">
+      <Loader2 className="w-2.5 h-2.5 animate-spin" /> Local Pulse…
+    </span>
+  );
+  if (isError || !data?.localAnchor) return (
+    <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/40 border border-border/40 rounded px-1.5 py-0.5" title="No local sales data available">
+      📍 No local data
+    </span>
+  );
+
+  if (compact) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 cursor-default"
+        title={`Central FL Backyard Reality: Avg sold $${data.avgSoldPrice?.toLocaleString()} (${data.sampleSize} sales, >150K mi). Local Cash Anchor: $${data.localAnchor.toLocaleString()} (avg − $500 inconvenience fee)`}
+        data-testid="badge-local-pulse-compact"
+      >
+        📍 ${data.localAnchor.toLocaleString()}
+      </span>
+    );
+  }
+
+  return (
+    <div className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-3 py-2.5 space-y-1" data-testid="card-local-pulse">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] uppercase tracking-widest text-cyan-400 font-semibold">📍 Backyard Reality (Central FL)</span>
+        <span className="text-[10px] text-muted-foreground">{data.sampleSize} sales · &gt;150K mi</span>
+      </div>
+      <div className="flex items-end gap-4">
+        <div>
+          <div className="text-[10px] text-muted-foreground">Avg Sold Price</div>
+          <div className="font-bold text-cyan-400 text-base">${data.avgSoldPrice?.toLocaleString()}</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">Local Cash Anchor</div>
+          <div className="font-bold text-emerald-400 text-base">${data.localAnchor.toLocaleString()}</div>
+          <div className="text-[10px] text-muted-foreground">avg − $500 inconvenience fee</div>
+        </div>
+        {data.priceMin && data.priceMax && (
+          <div className="ml-auto text-right">
+            <div className="text-[10px] text-muted-foreground">Range</div>
+            <div className="text-xs text-muted-foreground font-mono">${data.priceMin.toLocaleString()} – ${data.priceMax.toLocaleString()}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Photo lightbox ───────────────────────────────────────────────────────────
 
 function PhotoLightbox({ photos, positions, initialIndex, onClose }: {
@@ -1204,7 +1284,12 @@ export default function Dashboard() {
                           <td className="px-4 py-3 text-right text-muted-foreground">
                             {lead.price ? formatCurrency(lead.price) : lead.estimateLow ? formatCurrency(lead.estimateLow) : "—"}
                           </td>
-                          <td className="px-4 py-3 text-right">{formatCurrency(bestExit)}</td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>{formatCurrency(bestExit)}</span>
+                              <LocalPulseBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} compact />
+                            </div>
+                          </td>
                           <td className="px-4 py-3 text-right">
                             <span className={`inline-flex items-center gap-1 font-bold ${arbColor.text}`} data-testid={`text-eval-profit-${lead.id}`}>
                               {profit >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
@@ -1261,6 +1346,11 @@ export default function Dashboard() {
                                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${arbColor.bg} ${arbColor.border} ${arbColor.text}`}>{arbColor.label}</span>
                                     </div>
                                   </div>
+                                  {risk.isTier3 && (
+                                    <div className="mt-2">
+                                      <LocalPulseBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} />
+                                    </div>
+                                  )}
                                 </div>
                                 {/* Contact & status */}
                                 <div className="space-y-2">

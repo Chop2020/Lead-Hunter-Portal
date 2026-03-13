@@ -4168,6 +4168,97 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== LOCAL PULSE — CENTRAL FL REGIONAL REALITY CHECK =====
+
+  app.get("/api/local-pulse", async (req: Request, res: Response) => {
+    try {
+      const { make, model, year } = req.query as { make?: string; model?: string; year?: string };
+      const apiKey = process.env.MARKETCHECK_API_KEY;
+
+      if (!apiKey) {
+        return res.status(503).json({ message: "MARKETCHECK_API_KEY not configured", localAnchor: null });
+      }
+
+      const FL_ZIPS = ["33801", "32801", "33602"];
+      const mileageMin = 150000;
+
+      const params = new URLSearchParams({
+        api_key: apiKey,
+        zip: FL_ZIPS.join(","),
+        radius: "75",
+        mileage_min: String(mileageMin),
+        rows: "50",
+        start: "0",
+        stats: "price",
+      });
+
+      if (make) params.set("make", make);
+      if (model) params.set("model", model);
+      if (year) {
+        const y = parseInt(year);
+        if (!isNaN(y)) {
+          params.set("year_min", String(y - 2));
+          params.set("year_max", String(y + 2));
+        }
+      }
+
+      const mcUrl = `https://mc-api.marketcheck.com/v2/sales/car?${params.toString()}`;
+
+      let data: any;
+      try {
+        const resp = await fetch(mcUrl, {
+          headers: { "Accept": "application/json" },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`MarketCheck ${resp.status}: ${errText.slice(0, 200)}`);
+        }
+        data = await resp.json();
+      } catch (fetchErr: any) {
+        return res.status(502).json({ message: `MarketCheck API error: ${fetchErr.message}`, localAnchor: null });
+      }
+
+      const listings: any[] = data?.listings || [];
+      const prices = listings
+        .map((l: any) => {
+          const p = l.price || l.sold_price || l.asking_price;
+          return typeof p === "number" ? p : null;
+        })
+        .filter((p): p is number => p !== null && p > 500 && p < 250000);
+
+      if (prices.length === 0) {
+        return res.json({
+          localAnchor: null,
+          avgSoldPrice: null,
+          sampleSize: 0,
+          zips: FL_ZIPS,
+          mileageMin,
+          message: "No local sales data found for this vehicle in Central FL",
+        });
+      }
+
+      prices.sort((a, b) => a - b);
+      const avgSoldPrice = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
+      const localAnchor = Math.max(0, avgSoldPrice - 500);
+
+      res.json({
+        localAnchor,
+        avgSoldPrice,
+        sampleSize: prices.length,
+        priceMin: prices[0],
+        priceMax: prices[prices.length - 1],
+        zips: FL_ZIPS,
+        mileageMin,
+        make: make || null,
+        model: model || null,
+        year: year || null,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message, localAnchor: null });
+    }
+  });
+
   app.post("/api/quick-scan", async (req: Request, res: Response) => {
     try {
       const { vin } = req.body;
