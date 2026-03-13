@@ -59,6 +59,8 @@ interface DashboardLead {
   sellerName: string | null;
   sellerPhone: string | null;
   isHot: number;
+  imageUrl: string | null;
+  listingPhotos: string[] | null;
   createdAt: string;
 }
 
@@ -1106,6 +1108,16 @@ export default function Dashboard() {
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
                               <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground/50 transition-transform shrink-0 ${isExpanded ? "rotate-180" : ""}`} />
+                              {(lead.imageUrl || (lead.listingPhotos && lead.listingPhotos[0])) && (
+                                <img
+                                  src={lead.imageUrl || lead.listingPhotos![0]}
+                                  alt="thumb"
+                                  loading="lazy"
+                                  className="w-10 h-10 rounded object-cover shrink-0 border border-border/40"
+                                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                                  data-testid={`img-eval-thumb-${lead.id}`}
+                                />
+                              )}
                               <div>
                                 <div className="font-semibold text-orange-400" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
                                 <div className="text-[10px] text-muted-foreground">

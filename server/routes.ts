@@ -11,6 +11,29 @@ import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 
 const connectedClients = new Set<WebSocket>();
 
+// ─── Listing photo extraction helper ─────────────────────────────────────────
+// Pulls all image URLs out of whatever field name the Apify actor used.
+function extractListingPhotos(item: any): string[] {
+  const candidates = [
+    item.images, item.imageUrls, item.photos, item.galleryImages,
+    item.allImages, item.pictureUrls, item.thumbnails, item.imageList,
+  ];
+  for (const arr of candidates) {
+    if (Array.isArray(arr) && arr.length > 0) {
+      const urls = arr
+        .map((u: any) => (typeof u === "string" ? u : u?.url || u?.src || null))
+        .filter((u: any): u is string => typeof u === "string" && u.startsWith("http"))
+        .slice(0, 20);
+      if (urls.length > 0) return urls;
+    }
+  }
+  // Fallback: wrap the single primary image so the array is never empty
+  const single =
+    item.image || item.imageUrl || item.thumbnail || item.primaryImage ||
+    item.mainImage || item.thumbnailUrl || item.image_url || null;
+  return single ? [single] : [];
+}
+
 async function fetchNhtsaHistory(year: string, make: string, model: string) {
   let recalls: any[] = [];
   let complaints: any[] = [];
@@ -435,6 +458,7 @@ async function processIncomingLeads(
       dealerAddress: item.dealer_address || item.dealerAddress || null,
       listingUrl: item.listing_url || item.listingUrl || item.url || null,
       imageUrl: item.image_url || item.imageUrl || null,
+      listingPhotos: (item.listing_photos as string[] | undefined) || extractListingPhotos(item) || [],
       source: item.source || sourceName || null,
       isHot: isHot ? 1 : 0,
       motivationScore: null as number | null,
@@ -632,6 +656,7 @@ async function runDirectApifyScrape(
           url: item.url || item.link || null,
           listing_url: item.url || item.link || null,
           image_url: item.image || item.imageUrl || item.thumbnail || null,
+          listing_photos: extractListingPhotos(item),
           location: item.location || item.sellerLocation || area,
           source: "facebook",
         }));
@@ -704,6 +729,7 @@ async function runDirectApifyScrape(
               url: postUrl,
               listing_url: postUrl,
               image_url: item.thumbnail && item.thumbnail !== "self" && item.thumbnail !== "default" ? item.thumbnail : null,
+              listing_photos: extractListingPhotos(item),
               location: item.subreddit ? `r/${item.subreddit}` : area,
               source: "reddit",
             };
@@ -761,6 +787,7 @@ async function runDirectApifyScrape(
           url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
           listing_url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
           image_url: item.image || item.imageUrl || item.photo || (item.images && item.images[0]) || null,
+          listing_photos: extractListingPhotos(item),
           location: item.location || item.locationName || area,
           source: "offerup",
         }));
@@ -820,6 +847,7 @@ async function runDirectApifyScrape(
             url: item.url || item.lotUrl || item.link || null,
             listing_url: item.url || item.lotUrl || item.link || null,
             image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
             source: "hibid",
             dealerName: item.companyName || item.auctioneerName || (item.auctionInfo && item.auctionInfo.Auctioneer) || null,
@@ -910,6 +938,7 @@ async function runDirectApifyScrape(
             url: item.url || item.auctionUrl || item.link || null,
             listing_url: item.url || item.auctionUrl || item.link || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.sellerLocation || area,
             source: "carsandbids",
           }));
@@ -2412,6 +2441,7 @@ Respond ONLY with valid JSON (no markdown):
             url: item.url || item.link || null,
             listing_url: item.url || item.link || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.sellerLocation || area,
             source: "facebook",
           }));
@@ -2463,6 +2493,7 @@ Respond ONLY with valid JSON (no markdown):
             url: item.url || item.link || item.detailUrl || null,
             listing_url: item.url || item.link || item.detailUrl || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.sellerLocation || item.dealerLocation || area,
             source: "hemmings",
             year: item.year || null,
@@ -2519,6 +2550,7 @@ Respond ONLY with valid JSON (no markdown):
             url: item.url || item.link || item.detailUrl || null,
             listing_url: item.url || item.link || item.detailUrl || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.dealerLocation || item.sellerLocation || area,
             source: "classiccars",
             year: item.year || null,
@@ -2575,6 +2607,7 @@ Respond ONLY with valid JSON (no markdown):
             url: item.url || item.lotUrl || item.link || null,
             listing_url: item.url || item.lotUrl || item.link || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.lotImage || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.yardName || item.yardCity || area,
             source: "copart",
             year: item.year || null,
@@ -2632,6 +2665,7 @@ Respond ONLY with valid JSON (no markdown):
             url: item.listingUrl || item.url || item.auctionUrl || item.link || null,
             listing_url: item.listingUrl || item.url || item.auctionUrl || item.link || null,
             image_url: item.imagePreviewUrl || item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+            listing_photos: extractListingPhotos(item),
             location: item.location || item.sellerLocation || "",
             source: "bat",
             year: item.modelYear || item.year || null,
@@ -2691,6 +2725,7 @@ Respond ONLY with valid JSON (no markdown):
               url: item.url || item.auctionUrl || item.link || null,
               listing_url: item.url || item.auctionUrl || item.link || null,
               image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
+              listing_photos: extractListingPhotos(item),
               location: item.location || item.sellerLocation || "",
               source: "carsandbids",
               year: item.year || null,
@@ -2781,6 +2816,7 @@ Respond ONLY with valid JSON (no markdown):
               url: item.url || item.lotUrl || item.link || null,
               listing_url: item.url || item.lotUrl || item.link || null,
               image_url: item.image || item.imageUrl || item.primaryImage || item.thumbnailUrl || null,
+              listing_photos: extractListingPhotos(item),
               location: item.location || item.auctionLocation || (item.auctionInfo && item.auctionInfo.Location) || area,
               source: "hibid",
               year: item.year || null,
@@ -4254,6 +4290,48 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  // ─── Image Proxy (bypass hotlink protection on scraped listing images) ────────
+  app.get("/api/proxy-image", async (req: Request, res: Response) => {
+    const rawUrl = req.query.url as string | undefined;
+    if (!rawUrl) return res.status(400).send("Missing url parameter");
+
+    let targetUrl: string;
+    try {
+      targetUrl = decodeURIComponent(rawUrl);
+      new URL(targetUrl); // validate
+    } catch {
+      return res.status(400).send("Invalid URL");
+    }
+
+    try {
+      const origin = new URL(targetUrl).origin;
+      const fetchRes = await fetch(targetUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+          "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+          "Accept-Encoding": "gzip, deflate, br",
+          "Referer": origin + "/",
+          "sec-fetch-dest": "image",
+          "sec-fetch-mode": "no-cors",
+          "sec-fetch-site": "same-site",
+        },
+      });
+
+      if (!fetchRes.ok) {
+        return res.status(fetchRes.status).send(`Upstream error: ${fetchRes.status}`);
+      }
+
+      const contentType = fetchRes.headers.get("content-type") || "image/jpeg";
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+
+      const buffer = await fetchRes.arrayBuffer();
+      res.send(Buffer.from(buffer));
+    } catch (err: any) {
+      res.status(502).send(`Proxy error: ${err.message}`);
+    }
+  });
+
   app.get("/api/dashboard/data", async (_req: Request, res: Response) => {
     try {
       const allScrapes = await storage.getScrapes();
@@ -4286,6 +4364,8 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
             sellerName: lead.sellerName,
             sellerPhone: lead.sellerPhone,
             isHot: lead.isHot,
+            imageUrl: lead.imageUrl,
+            listingPhotos: lead.listingPhotos,
             createdAt: lead.createdAt,
           };
           if (lead.source === "street") {

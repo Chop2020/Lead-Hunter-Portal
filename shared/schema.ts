@@ -78,6 +78,7 @@ export const leads = pgTable("leads", {
   adjMmrManual: integer("adj_mmr_manual"),
   mmrConditionGrade: real("mmr_condition_grade"),
   photos: text("photos").array(),
+  listingPhotos: text("listing_photos").array(),
   sellerName: text("seller_name"),
   sellerPhone: text("seller_phone"),
   sellerEmail: text("seller_email"),

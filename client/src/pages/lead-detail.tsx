@@ -65,6 +65,9 @@ interface LeadData {
   isHot: number;
   deductions: string | null;
   aiDamageFindings: string | null;
+  imageUrl: string | null;
+  listingPhotos: string[] | null;
+  listingUrl: string | null;
   createdAt: string;
 }
 
@@ -586,6 +589,48 @@ export default function LeadDetail() {
                 </Card>
               </section>
             </div>
+
+            {/* ─── Listing Image Wall ─────────────────────────────────────────────── */}
+            {lead.listingPhotos && lead.listingPhotos.length > 0 && (
+              <section data-testid="section-listing-image-wall">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                  <Camera className="w-4 h-4" /> Listing Photos
+                  <span className="text-xs font-normal normal-case text-muted-foreground/70">
+                    ({lead.listingPhotos.length} scraped from {lead.source || "marketplace"})
+                  </span>
+                  {lead.listingUrl && (
+                    <a href={lead.listingUrl} target="_blank" rel="noopener noreferrer" className="ml-auto text-xs text-orange-400 hover:underline flex items-center gap-1">
+                      View original listing →
+                    </a>
+                  )}
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2" data-testid="listing-image-wall-grid">
+                  {lead.listingPhotos.map((photo, i) => (
+                    <a
+                      key={i}
+                      href={photo}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="aspect-[4/3] rounded-lg overflow-hidden block border border-border bg-muted/20 hover:border-orange-400/40 transition-colors"
+                      data-testid={`img-listing-${i}`}
+                    >
+                      <img
+                        src={photo}
+                        alt={`Listing photo ${i + 1}`}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (!img.src.includes("/api/proxy-image")) {
+                            img.src = `/api/proxy-image?url=${encodeURIComponent(photo)}`;
+                          }
+                        }}
+                      />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <section data-testid="section-red-flag-scanner">
               <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
