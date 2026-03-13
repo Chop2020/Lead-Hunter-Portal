@@ -1806,6 +1806,42 @@ export default function AppraisalTool() {
     return { low: prices[0], high: prices[prices.length - 1], avg, count: prices.length };
   }, [comparables]);
 
+  const guardrail = useMemo(() => {
+    if (!decoded?.year) return null;
+    const currentYear = new Date().getFullYear();
+    const vehicleYear = parseInt(decoded.year);
+    const vehicleAge = currentYear - vehicleYear;
+    const mileageNum = parseInt(mileageInput.replace(/,/g, "")) || 0;
+
+    const isHighMileage = mileageNum > 150000;
+    const isOld = vehicleAge > 15;
+    const isTier3 = isHighMileage || isOld;
+
+    const baseWholesale = effectiveValues.wholesale || 0;
+    const roughTradeIn = baseWholesale > 0 ? Math.round(baseWholesale * 0.78) : null;
+
+    const mmr = spreadCalcs.adjMmr || effectiveValues.wholesale || 0;
+    const dataDiscrepancy = roughTradeIn !== null && roughTradeIn > 0 && mmr > 0 && mmr > roughTradeIn * 2;
+
+    let riskFactor: "CRITICAL" | "HIGH" | "ELEVATED" | "MODERATE" | "LOW" = "LOW";
+    if (isHighMileage && isOld) riskFactor = "CRITICAL";
+    else if (isHighMileage || isOld) riskFactor = "HIGH";
+    else if (mileageNum > 100000 && vehicleAge > 10) riskFactor = "ELEVATED";
+    else if (mileageNum > 75000) riskFactor = "MODERATE";
+
+    return {
+      vehicleAge,
+      mileageNum,
+      isHighMileage,
+      isOld,
+      isTier3,
+      roughTradeIn,
+      mmr,
+      dataDiscrepancy,
+      riskFactor,
+    };
+  }, [decoded?.year, mileageInput, effectiveValues.wholesale, spreadCalcs.adjMmr]);
+
   const primaryFields = [
     { label: "Year", value: decoded?.year || "" },
     { label: "Make", value: decoded?.make || "" },
@@ -1926,6 +1962,82 @@ export default function AppraisalTool() {
             <Button size="sm" variant="ghost" className="text-xs shrink-0" onClick={() => { setPrefillApplied(false); setLeadAskingPrice(null); setLeadListingUrl(null); setLeadTitle(null); }}>
               <X className="w-3 h-3 mr-1" /> Dismiss
             </Button>
+          </div>
+        )}
+
+        {guardrail && guardrail.riskFactor !== "LOW" && (
+          <div data-testid="guardrail-banner" className={`rounded-lg border p-4 space-y-3 ${
+            guardrail.riskFactor === "CRITICAL" ? "border-red-500/60 bg-red-500/10" :
+            guardrail.riskFactor === "HIGH" ? "border-orange-500/60 bg-orange-500/10" :
+            guardrail.riskFactor === "ELEVATED" ? "border-amber-500/60 bg-amber-500/10" :
+            "border-yellow-500/40 bg-yellow-500/5"
+          }`}>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className={`w-5 h-5 shrink-0 ${
+                  guardrail.riskFactor === "CRITICAL" ? "text-red-400" :
+                  guardrail.riskFactor === "HIGH" ? "text-orange-400" :
+                  "text-amber-400"
+                }`} />
+                <span className="font-bold text-sm tracking-wide">
+                  {guardrail.isTier3 ? "TIER 3 — CASH / WHOLESALE ONLY" : "HIGH-MILEAGE ADVISORY"}
+                </span>
+              </div>
+              <span className={`text-xs font-bold px-2.5 py-1 rounded-full uppercase tracking-widest ${
+                guardrail.riskFactor === "CRITICAL" ? "bg-red-500/20 text-red-400 border border-red-500/40" :
+                guardrail.riskFactor === "HIGH" ? "bg-orange-500/20 text-orange-400 border border-orange-500/40" :
+                guardrail.riskFactor === "ELEVATED" ? "bg-amber-500/20 text-amber-400 border border-amber-500/40" :
+                "bg-yellow-500/20 text-yellow-400 border border-yellow-500/40"
+              }`} data-testid="badge-risk-factor">
+                ⚡ RISK: {guardrail.riskFactor}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+              {guardrail.isHighMileage && (
+                <span className="flex items-center gap-1 text-red-400">
+                  <Gauge className="w-3.5 h-3.5" />
+                  {guardrail.mileageNum.toLocaleString()} mi — exceeds 150K threshold
+                </span>
+              )}
+              {guardrail.isOld && (
+                <span className="flex items-center gap-1 text-orange-400">
+                  <Calendar className="w-3.5 h-3.5" />
+                  {guardrail.vehicleAge} years old — exceeds 15-year threshold
+                </span>
+              )}
+            </div>
+
+            {guardrail.roughTradeIn !== null && guardrail.roughTradeIn > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5">
+                  <div className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold mb-0.5">Primary Safe Buy</div>
+                  <div className="font-bold text-emerald-400 text-lg" data-testid="text-rough-trade-in">
+                    ${guardrail.roughTradeIn.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">Rough Trade-In Value — use as acquisition ceiling</div>
+                </div>
+                {guardrail.mmr > 0 && (
+                  <div className="rounded-md border border-muted/40 bg-muted/20 px-3 py-2.5">
+                    <div className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold mb-0.5">Optimistic Ceiling (MMR)</div>
+                    <div className="font-bold text-muted-foreground text-lg" data-testid="text-guardrail-mmr">
+                      ${guardrail.mmr.toLocaleString()}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">Do not anchor offers to this number on aged/high-mile units</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {guardrail.dataDiscrepancy && (
+              <div className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-xs text-red-400">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">⚠️ DATA DISCREPANCY — </span>
+                  MMR (${guardrail.mmr.toLocaleString()}) is more than 2× the Rough Trade-In (${guardrail.roughTradeIn?.toLocaleString()}). MMR may reflect low-mileage auction comps that do not represent this vehicle. Use the Trade-In value as your acquisition guide.
+                </div>
+              </div>
+            )}
           </div>
         )}
 

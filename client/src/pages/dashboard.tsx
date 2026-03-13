@@ -33,6 +33,7 @@ import {
   ZoomOut,
   Flame,
   Gem,
+  ShieldAlert,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -204,6 +205,24 @@ function getArbitrageColor(profit: number) {
   if (profit >= 3000) return { bg: "bg-green-500/10", border: "border-green-500/30", text: "text-green-400", label: "High" };
   if (profit >= 1500) return { bg: "bg-yellow-500/10", border: "border-yellow-500/30", text: "text-yellow-400", label: "Medium" };
   return { bg: "bg-red-500/10", border: "border-red-500/30", text: "text-red-400", label: "Low" };
+}
+
+function getRiskFactor(year: number | null | undefined, mileage: number | null | undefined): {
+  label: "CRITICAL" | "HIGH" | "ELEVATED" | "MODERATE" | "LOW";
+  color: string;
+  isTier3: boolean;
+} {
+  const currentYear = new Date().getFullYear();
+  const age = year ? currentYear - year : 0;
+  const mi = mileage || 0;
+  const isHighMileage = mi > 150000;
+  const isOld = age > 15;
+  const isTier3 = isHighMileage || isOld;
+  if (isHighMileage && isOld) return { label: "CRITICAL", color: "text-red-400 border-red-500/40 bg-red-500/10", isTier3 };
+  if (isHighMileage || isOld) return { label: "HIGH", color: "text-orange-400 border-orange-500/40 bg-orange-500/10", isTier3 };
+  if (mi > 100000 && age > 10) return { label: "ELEVATED", color: "text-amber-400 border-amber-500/40 bg-amber-500/10", isTier3: false };
+  if (mi > 75000) return { label: "MODERATE", color: "text-yellow-400 border-yellow-500/30 bg-yellow-500/5", isTier3: false };
+  return { label: "LOW", color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/5", isTier3: false };
 }
 
 // ─── Photo lightbox ───────────────────────────────────────────────────────────
@@ -1102,6 +1121,9 @@ export default function Dashboard() {
                     <th className="text-center px-4 py-3 font-semibold cursor-pointer hover:text-foreground" onClick={() => toggleSort("createdAt")} data-testid="sort-date">
                       <span className="inline-flex items-center gap-1">Added <SortIcon column="createdAt" /></span>
                     </th>
+                    <th className="text-center px-4 py-3 font-semibold">
+                      <span className="inline-flex items-center gap-1"><ShieldAlert className="w-3.5 h-3.5" />Risk</span>
+                    </th>
                     <th className="text-center px-4 py-3 font-semibold">Contact</th>
                   </tr>
                 </thead>
@@ -1114,6 +1136,7 @@ export default function Dashboard() {
                     const isExpanded = expandedLeadId === lead.id;
                     const bestExit = getBestValue(lead);
                     const cost = lead.price || lead.estimateLow || 0;
+                    const risk = getRiskFactor(lead.year, lead.mileage);
                     return (
                       <Fragment key={`${lead.dataSource}-${lead.id}`}>
                         <tr
@@ -1161,6 +1184,12 @@ export default function Dashboard() {
                           </td>
                           <td className="px-4 py-3 text-center text-muted-foreground whitespace-nowrap">{timeAgo(lead.createdAt)}</td>
                           <td className="px-4 py-3 text-center">
+                            <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border uppercase tracking-wider ${risk.color}`} data-testid={`badge-risk-${lead.id}`}>
+                              {risk.isTier3 && <ShieldAlert className="w-2.5 h-2.5" />}
+                              {risk.label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center">
                             {lead.sellerPhone ? (
                               <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-text-eval-${lead.id}`}>
                                 <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-green-400 hover:bg-green-500/10">
@@ -1174,7 +1203,7 @@ export default function Dashboard() {
                         </tr>
                         {isExpanded && (
                           <tr key={`expand-${lead.id}`} className="border-t border-orange-500/20 bg-muted/10">
-                            <td colSpan={8} className="px-6 py-5">
+                            <td colSpan={9} className="px-6 py-5">
                               <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                                 {/* Vehicle info */}
                                 <div className="space-y-2">
