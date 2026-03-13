@@ -198,54 +198,105 @@ function timeAgo(dateStr: string): string {
 
 function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehicleYear: number }) {
   const maxVal = data.msrp;
-  const graphHeight = 200;
+  const graphHeight = 220;
   const graphWidth = 500;
-  const padding = { top: 20, right: 20, bottom: 40, left: 60 };
+  const padding = { top: 28, right: 20, bottom: 44, left: 60 };
   const plotW = graphWidth - padding.left - padding.right;
   const plotH = graphHeight - padding.top - padding.bottom;
 
+  // Remap years: age=0 → vehicleYear (birth), age=N → vehicleYear+N (future)
+  // This makes time flow left→right naturally from production year onward
   const points = data.curve.map((pt, i) => {
+    const displayYear = vehicleYear + pt.age;
     const x = padding.left + (i / (data.curve.length - 1)) * plotW;
     const y = padding.top + (1 - pt.value / maxVal) * plotH;
-    return { x, y, ...pt };
+    return { x, y, age: pt.age, year: displayYear, value: pt.value };
   });
 
+  // "Today" = the point where age === vehicleAge (vehicleYear + vehicleAge = currentYear)
+  const todayPoint = points.find(p => p.age === data.vehicleAge);
+  const todayIndex = data.vehicleAge;
+
   const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
-  const vehiclePoint = points.find(p => p.year === vehicleYear);
+
+  // Solid line up to today, dashed after
+  const historyD = points.slice(0, todayIndex + 1).map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  const futureD = todayPoint
+    ? points.slice(todayIndex).map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ")
+    : "";
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(frac => ({
     value: Math.round(maxVal * frac),
     y: padding.top + (1 - frac) * plotH,
   }));
 
+  // Show x-axis labels every 3 years, always include first and todayPoint's year
+  const labelPoints = points.filter((p, i) => i === 0 || i % 3 === 0 || p.age === data.vehicleAge || i === points.length - 1);
+
   return (
     <svg viewBox={`0 0 ${graphWidth} ${graphHeight}`} className="w-full h-auto" data-testid="svg-depreciation-graph">
+      <defs>
+        <linearGradient id="depGradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#22c55e" />
+          <stop offset="40%" stopColor="#eab308" />
+          <stop offset="100%" stopColor="#ef4444" />
+        </linearGradient>
+      </defs>
+
+      {/* Grid lines + Y labels */}
       {yTicks.map(tick => (
         <g key={tick.value}>
-          <line x1={padding.left} y1={tick.y} x2={graphWidth - padding.right} y2={tick.y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3,3" />
+          <line x1={padding.left} y1={tick.y} x2={graphWidth - padding.right} y2={tick.y} stroke="currentColor" strokeOpacity={0.08} strokeDasharray="3,3" />
           <text x={padding.left - 6} y={tick.y + 4} textAnchor="end" className="fill-muted-foreground" fontSize="9">
             ${(tick.value / 1000).toFixed(0)}K
           </text>
         </g>
       ))}
-      {points.filter((_, i) => i % 3 === 0 || i === points.length - 1).map(p => (
-        <text key={p.year} x={p.x} y={graphHeight - 8} textAnchor="middle" className="fill-muted-foreground" fontSize="9">{p.year}</text>
+
+      {/* X-axis year labels */}
+      {labelPoints.map(p => (
+        <text key={p.year} x={p.x} y={graphHeight - 6} textAnchor="middle" className="fill-muted-foreground" fontSize="9">{p.year}</text>
       ))}
-      <path d={pathD} fill="none" stroke="url(#depGradient)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-      <defs>
-        <linearGradient id="depGradient" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#22c55e" />
-          <stop offset="50%" stopColor="#eab308" />
-          <stop offset="100%" stopColor="#ef4444" />
-        </linearGradient>
-      </defs>
-      {vehiclePoint && (
+
+      {/* "PROJECTED" label over future portion */}
+      {todayPoint && todayIndex < points.length - 1 && (
+        <text
+          x={(todayPoint.x + (graphWidth - padding.right)) / 2}
+          y={padding.top - 10}
+          textAnchor="middle"
+          fontSize="8"
+          fill="#6b7280"
+          fontStyle="italic"
+        >
+          ← projected →
+        </text>
+      )}
+
+      {/* Historical curve (solid) */}
+      {historyD && (
+        <path d={historyD} fill="none" stroke="url(#depGradient)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+
+      {/* Future projection (dashed) */}
+      {futureD && (
+        <path d={futureD} fill="none" stroke="#ef4444" strokeOpacity={0.4} strokeWidth="1.5" strokeDasharray="5,4" strokeLinecap="round" />
+      )}
+
+      {/* "NEW" label at production year (left) */}
+      <text x={padding.left + 2} y={padding.top - 10} textAnchor="start" fontSize="8" fill="#22c55e" fontWeight="bold">NEW</text>
+
+      {/* TODAY marker */}
+      {todayPoint && (
         <>
-          <line x1={vehiclePoint.x} y1={padding.top} x2={vehiclePoint.x} y2={padding.top + plotH} stroke="#f97316" strokeWidth="1" strokeDasharray="4,4" strokeOpacity={0.6} />
-          <circle cx={vehiclePoint.x} cy={vehiclePoint.y} r="6" fill="#f97316" stroke="white" strokeWidth="2" />
-          <rect x={vehiclePoint.x - 30} y={vehiclePoint.y - 22} width="60" height="16" rx="3" fill="#f97316" />
-          <text x={vehiclePoint.x} y={vehiclePoint.y - 11} textAnchor="middle" fill="white" fontSize="9" fontWeight="bold">
-            ${(vehiclePoint.value / 1000).toFixed(1)}K
+          <line
+            x1={todayPoint.x} y1={padding.top}
+            x2={todayPoint.x} y2={padding.top + plotH}
+            stroke="#f97316" strokeWidth="1" strokeDasharray="4,3" strokeOpacity={0.5}
+          />
+          <circle cx={todayPoint.x} cy={todayPoint.y} r="6" fill="#f97316" stroke="white" strokeWidth="2" />
+          <rect x={todayPoint.x - 34} y={todayPoint.y - 24} width="68" height="16" rx="3" fill="#f97316" />
+          <text x={todayPoint.x} y={todayPoint.y - 13} textAnchor="middle" fill="white" fontSize="9" fontWeight="bold">
+            TODAY · ${(todayPoint.value / 1000).toFixed(1)}K
           </text>
         </>
       )}
