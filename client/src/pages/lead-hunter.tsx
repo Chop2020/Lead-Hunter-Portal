@@ -20,7 +20,7 @@ import { AiActivityFeed } from "@/components/ai-activity-feed";
 import { AuditFeed } from "@/components/audit-feed";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Crosshair, Loader2, MapPin, Radius, Settings, Car, Star, LayoutGrid, Bookmark, Trash2, Play, ScanLine, LayoutDashboard, Tag } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Radius, Settings, Car, Star, LayoutGrid, Bookmark, Trash2, Play, ScanLine, LayoutDashboard, Tag, AlertTriangle } from "lucide-react";
 import { Link } from "wouter";
 import type { Scrape, SavedSearch } from "@shared/schema";
 
@@ -307,6 +307,11 @@ export default function LeadHunter() {
             <Link href="/dashboard">
               <Button size="sm" variant="ghost" data-testid="button-dashboard">
                 <LayoutDashboard className="w-4 h-4 mr-1" /> Dashboard
+              </Button>
+            </Link>
+            <Link href="/triage">
+              <Button size="sm" variant="ghost" className="text-yellow-400 hover:text-yellow-300" data-testid="button-triage">
+                <AlertTriangle className="w-4 h-4 mr-1" /> Triage
               </Button>
             </Link>
             <Link href="/sentinel">

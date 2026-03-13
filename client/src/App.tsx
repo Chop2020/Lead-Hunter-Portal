@@ -16,6 +16,7 @@ import Dashboard from "@/pages/dashboard";
 import CommandCenter from "@/pages/command-center";
 import SellPage from "@/pages/sell";
 import LeadDetail from "@/pages/lead-detail";
+import TriagePage from "@/pages/triage";
 import { useEffect } from "react";
 
 function Router() {
@@ -33,6 +34,7 @@ function Router() {
       <Route path="/sentinel" component={CommandCenter} />
       <Route path="/sell" component={SellPage} />
       <Route path="/lead/:id" component={LeadDetail} />
+      <Route path="/triage" component={TriagePage} />
       <Route component={NotFound} />
     </Switch>
   );

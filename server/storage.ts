@@ -54,6 +54,7 @@ export interface IStorage {
   getSavedSearches(): Promise<SavedSearch[]>;
   deleteSavedSearch(id: number): Promise<void>;
   getAllLeadsForPipeline(): Promise<Lead[]>;
+  getTriageLeads(): Promise<Lead[]>;
   getAllClassicLeadsForPipeline(): Promise<ClassicLead[]>;
   createAuctionComps(comps: InsertAuctionComp[]): Promise<AuctionComp[]>;
   getAuctionComps(make: string, model: string, yearRange?: { min: number; max: number }): Promise<AuctionComp[]>;
@@ -267,6 +268,13 @@ export class DatabaseStorage implements IStorage {
 
   async getAllLeadsForPipeline(): Promise<Lead[]> {
     return db.select().from(leads).orderBy(desc(leads.createdAt)).limit(200);
+  }
+
+  async getTriageLeads(): Promise<Lead[]> {
+    return db.select().from(leads)
+      .where(eq(leads.pipelineStatus, "Triage"))
+      .orderBy(desc(leads.createdAt))
+      .limit(500);
   }
 
   async getAllClassicLeadsForPipeline(): Promise<ClassicLead[]> {

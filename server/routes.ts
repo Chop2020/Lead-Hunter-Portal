@@ -461,6 +461,7 @@ async function processIncomingLeads(
       listingPhotos: (item.listing_photos as string[] | undefined) || extractListingPhotos(item) || [],
       source: item.source || sourceName || null,
       isHot: isHot ? 1 : 0,
+      pipelineStatus: (isHot ? "New" : "Triage") as "New" | "Triage",
       motivationScore: null as number | null,
       aiReasoning: null as string | null,
       agentStatus: "Analyzing" as "Analyzing" | "Completed" | "Flagged",
@@ -3828,7 +3829,7 @@ Return ONLY valid JSON.`;
     try {
       const id = parseInt(req.params.id as string);
       const { pipelineStatus, leadType } = req.body;
-      const validStatuses = ["New", "Contacted", "Negotiating", "Purchased", "Passed"];
+      const validStatuses = ["New", "Contacted", "Negotiating", "Purchased", "Passed", "Triage"];
       if (!validStatuses.includes(pipelineStatus)) {
         return res.status(400).json({ message: "Invalid pipeline status" });
       }
@@ -3839,6 +3840,26 @@ Return ONLY valid JSON.`;
         const updated = await storage.updateLead(id, { pipelineStatus });
         res.json(updated);
       }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/triage", async (_req: Request, res: Response) => {
+    try {
+      const triageLeads = await storage.getTriageLeads();
+      res.json(triageLeads);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/leads/:id/push-to-dashboard", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      const updated = await storage.updateLead(id, { pipelineStatus: "New" });
+      if (!updated) return res.status(404).json({ message: "Lead not found" });
+      res.json(updated);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -4343,6 +4364,7 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
       for (const scrape of allScrapes) {
         const leads = await storage.getLeadsByScrapeId(scrape.id);
         for (const lead of leads) {
+          if (lead.pipelineStatus === "Triage") continue;
           const entry = {
             id: lead.id,
             scrapeId: lead.scrapeId,

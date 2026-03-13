@@ -4,7 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
 export const agentStatusEnum = pgEnum("agent_status", ["Analyzing", "Completed", "Flagged"]);
-export const pipelineStatusEnum = pgEnum("pipeline_status", ["New", "Contacted", "Negotiating", "Purchased", "Passed", "Street Lead"]);
+export const pipelineStatusEnum = pgEnum("pipeline_status", ["New", "Contacted", "Negotiating", "Purchased", "Passed", "Street Lead", "Triage"]);
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
