@@ -4074,6 +4074,100 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== FAST-CASH SMS (TIER 3 LEADS) =====
+
+  app.post("/api/leads/:id/fast-cash-sms", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const phone = lead.sellerPhone;
+      if (!phone) return res.status(400).json({ message: "Lead has no phone number on file" });
+
+      const mmr = lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh || 0;
+      const roughTradeIn = mmr > 0 ? Math.round(mmr * 0.20) : 0;
+      const safeBuyPrice = roughTradeIn + 500;
+
+      const modelLabel = [lead.year, lead.make, lead.model].filter(Boolean).join(" ") || lead.title;
+      const sellerFirstName = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+
+      const messageText = `Hi ${sellerFirstName}, this is Alex with FLCarbuys. I've reviewed the mileage/age of your ${modelLabel}. Based on local Central FL cash-buy rates, I can offer $${safeBuyPrice.toLocaleString()} cash and pick it up today. No inspection, no hassle. Does that work for you?`;
+
+      let smsStatus = "sent";
+      let errorMsg = "";
+      try {
+        const { sendSms } = await import("./sms.js");
+        await sendSms(phone, messageText);
+      } catch (err: any) {
+        smsStatus = "failed";
+        errorMsg = err.message;
+      }
+
+      await storage.createSmsMessage({
+        leadId,
+        leadType: "regular",
+        phoneNumber: phone,
+        message: messageText,
+        status: smsStatus,
+        direction: "outbound",
+      });
+
+      const now = new Date();
+      const followUpAt = new Date(now.getTime() + 12 * 60 * 60 * 1000);
+
+      await storage.updateLead(leadId, {
+        pipelineStatus: "CashOfferSent" as any,
+        cashOfferSentAt: now,
+        cashOfferFollowUpAt: followUpAt,
+      } as any);
+
+      if (smsStatus === "failed") {
+        return res.status(500).json({ message: `SMS failed: ${errorMsg}`, messageText, safeBuyPrice });
+      }
+      res.json({ message: "Cash offer SMS sent", messageText, safeBuyPrice, followUpAt });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/leads/:id/fast-cash-preview", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const currentYear = new Date().getFullYear();
+      const vehicleAge = lead.year ? currentYear - lead.year : 0;
+      const isTier3 = (lead.mileage && lead.mileage > 150000) || vehicleAge > 15;
+
+      const mmr = lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh || 0;
+      const roughTradeIn = mmr > 0 ? Math.round(mmr * 0.20) : 0;
+      const safeBuyPrice = roughTradeIn + 500;
+
+      const modelLabel = [lead.year, lead.make, lead.model].filter(Boolean).join(" ") || lead.title;
+      const sellerFirstName = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+
+      const messageText = `Hi ${sellerFirstName}, this is Alex with FLCarbuys. I've reviewed the mileage/age of your ${modelLabel}. Based on local Central FL cash-buy rates, I can offer $${safeBuyPrice.toLocaleString()} cash and pick it up today. No inspection, no hassle. Does that work for you?`;
+
+      res.json({
+        isTier3,
+        vehicleAge,
+        mileage: lead.mileage,
+        mmr,
+        roughTradeIn,
+        safeBuyPrice,
+        messageText,
+        phone: lead.sellerPhone,
+        cashOfferSentAt: lead.cashOfferSentAt,
+        cashOfferFollowUpAt: lead.cashOfferFollowUpAt,
+        pipelineStatus: lead.pipelineStatus,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/quick-scan", async (req: Request, res: Response) => {
     try {
       const { vin } = req.body;

@@ -4,6 +4,9 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
 import {
   LayoutDashboard,
   ArrowLeft,
@@ -34,6 +37,11 @@ import {
   Flame,
   Gem,
   ShieldAlert,
+  Banknote,
+  Send,
+  MessageCircle,
+  Copy,
+  Loader2,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -671,12 +679,33 @@ type ProfitFilter = "all" | "high" | "medium" | "low" | "street" | "auction" | "
 
 export default function Dashboard() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [sortKey, setSortKey] = useState<SortKey>("createdAt");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [nextRefresh, setNextRefresh] = useState(300);
   const [profitFilter, setProfitFilter] = useState<ProfitFilter>("all");
   const [expandedLeadId, setExpandedLeadId] = useState<number | null>(null);
   const gridRef = useRef<HTMLElement>(null);
+
+  const [fastCashLead, setFastCashLead] = useState<DashboardLead | null>(null);
+  const [fastCashMsg, setFastCashMsg] = useState("");
+  const [fastCashSafeBuy, setFastCashSafeBuy] = useState(0);
+  const [sentLeadIds, setSentLeadIds] = useState<Record<number, { sentAt: Date; followUpAt: Date }>>({});
+
+  const fastCashMutation = useMutation({
+    mutationFn: (leadId: number) => apiRequest("POST", `/api/leads/${leadId}/fast-cash-sms`, {}),
+    onSuccess: (data: any, leadId: number) => {
+      const now = new Date();
+      const followUpAt = new Date(now.getTime() + 12 * 60 * 60 * 1000);
+      setSentLeadIds(prev => ({ ...prev, [leadId]: { sentAt: now, followUpAt } }));
+      setFastCashLead(null);
+      toast({ title: "Cash offer sent!", description: `Message sent. Follow-up in 12 hours.` });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/data"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "SMS failed", description: error.message, variant: "destructive" });
+    },
+  });
 
   const { data, isLoading, dataUpdatedAt, refetch, isFetching } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard/data"],
@@ -1269,6 +1298,45 @@ export default function Dashboard() {
                                         </Button>
                                       </a>
                                     )}
+                                    {risk.isTier3 && (() => {
+                                      const alreadySent = sentLeadIds[lead.id] || lead.pipelineStatus === "CashOfferSent";
+                                      const followUpTime = sentLeadIds[lead.id]?.followUpAt;
+                                      const mmr = lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh || 0;
+                                      const roughTi = mmr > 0 ? Math.round(mmr * 0.20) : 0;
+                                      const safeBuy = roughTi + 500;
+                                      const modelLabel = [lead.year, lead.make, lead.model].filter(Boolean).join(" ") || lead.title;
+                                      const sellerFirst = lead.sellerName ? lead.sellerName.split(" ")[0] : "there";
+                                      const previewMsg = `Hi ${sellerFirst}, this is Alex with FLCarbuys. I've reviewed the mileage/age of your ${modelLabel}. Based on local Central FL cash-buy rates, I can offer $${safeBuy.toLocaleString()} cash and pick it up today. No inspection, no hassle. Does that work for you?`;
+                                      if (alreadySent) {
+                                        return (
+                                          <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[10px] text-emerald-400 space-y-0.5" data-testid={`badge-cash-sent-${lead.id}`}>
+                                            <div className="flex items-center gap-1 font-bold"><Banknote className="w-3 h-3" /> CASH OFFER SENT</div>
+                                            {followUpTime && (
+                                              <div className="flex items-center gap-1 text-muted-foreground">
+                                                <Clock className="w-2.5 h-2.5" />
+                                                Follow-up by {followUpTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      }
+                                      return (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="w-full text-xs border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10 font-bold"
+                                          data-testid={`button-fast-cash-${lead.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setFastCashLead(lead);
+                                            setFastCashMsg(previewMsg);
+                                            setFastCashSafeBuy(safeBuy);
+                                          }}
+                                        >
+                                          <Banknote className="w-3 h-3 mr-1" /> ⚡ Fast-Cash Offer
+                                        </Button>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </div>
@@ -1288,6 +1356,106 @@ export default function Dashboard() {
           Green = Profit &gt; $3,000 | Yellow = $1,500 – $3,000 | Red = &lt; $1,500 | Auto-refreshes every 5 minutes
         </footer>
       </main>
+
+      {/* ─── Fast-Cash Offer Dialog ─────────────────────────────────────────── */}
+      <Dialog open={!!fastCashLead} onOpenChange={(open) => { if (!open) setFastCashLead(null); }}>
+        <DialogContent className="max-w-lg" data-testid="dialog-fast-cash">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-emerald-400">
+              <Banknote className="w-5 h-5" />
+              ⚡ Fast-Cash Offer — Tier 3 Lead
+            </DialogTitle>
+            <DialogDescription>
+              {fastCashLead && (
+                <span>
+                  {[fastCashLead.year, fastCashLead.make, fastCashLead.model].filter(Boolean).join(" ")}
+                  {fastCashLead.mileage ? ` · ${fastCashLead.mileage.toLocaleString()} mi` : ""}
+                  {fastCashLead.sellerPhone ? ` · ${fastCashLead.sellerPhone}` : " · No phone on file"}
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-md border border-muted/40 bg-muted/20 px-3 py-2 text-center">
+                <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1">Rough Trade-In</div>
+                <div className="font-bold text-muted-foreground">${(fastCashSafeBuy - 500).toLocaleString()}</div>
+                <div className="text-[10px] text-muted-foreground">MMR × 20%</div>
+              </div>
+              <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-center">
+                <div className="text-[10px] uppercase tracking-widest text-emerald-400 mb-1">✅ Safe Buy / Offer Price</div>
+                <div className="font-bold text-emerald-400 text-lg">${fastCashSafeBuy.toLocaleString()}</div>
+                <div className="text-[10px] text-muted-foreground">Trade-In + $500</div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SMS Message Preview</label>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 text-xs text-muted-foreground"
+                  onClick={() => { navigator.clipboard.writeText(fastCashMsg); toast({ title: "Copied!" }); }}
+                  data-testid="button-copy-fast-cash-msg"
+                >
+                  <Copy className="w-3 h-3 mr-1" /> Copy
+                </Button>
+              </div>
+              <Textarea
+                value={fastCashMsg}
+                onChange={(e) => setFastCashMsg(e.target.value)}
+                className="text-sm min-h-[100px] resize-none font-medium"
+                data-testid="textarea-fast-cash-msg"
+              />
+              <p className="text-[10px] text-muted-foreground">Edit the message above before sending if needed.</p>
+            </div>
+
+            {fastCashLead && !fastCashLead.sellerPhone && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+                ⚠️ No phone number on file for this lead. Use the WhatsApp or iMessage links below.
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            {fastCashLead?.sellerPhone && (
+              <>
+                <a
+                  href={`https://wa.me/${fastCashLead.sellerPhone.replace(/\D/g, "")}?text=${encodeURIComponent(fastCashMsg)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button size="sm" variant="outline" className="border-green-500/40 text-green-400 hover:bg-green-500/10 w-full" data-testid="button-whatsapp-fast-cash">
+                    <MessageCircle className="w-3.5 h-3.5 mr-1.5" /> WhatsApp
+                  </Button>
+                </a>
+                <a
+                  href={`sms:${fastCashLead.sellerPhone}&body=${encodeURIComponent(fastCashMsg)}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button size="sm" variant="outline" className="border-blue-500/40 text-blue-400 hover:bg-blue-500/10 w-full" data-testid="button-imessage-fast-cash">
+                    <MessageCircle className="w-3.5 h-3.5 mr-1.5" /> iMessage / SMS
+                  </Button>
+                </a>
+              </>
+            )}
+            <Button
+              size="sm"
+              className="bg-emerald-600 hover:bg-emerald-500 text-white w-full sm:w-auto"
+              disabled={fastCashMutation.isPending || !fastCashLead?.sellerPhone}
+              onClick={() => fastCashLead && fastCashMutation.mutate(fastCashLead.id)}
+              data-testid="button-send-twilio-fast-cash"
+            >
+              {fastCashMutation.isPending
+                ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Sending…</>
+                : <><Send className="w-3.5 h-3.5 mr-1.5" /> Send via Twilio</>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
