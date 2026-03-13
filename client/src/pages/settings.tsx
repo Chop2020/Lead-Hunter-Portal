@@ -55,6 +55,7 @@ export default function Settings() {
   const [deductDetail, setDeductDetail] = useState("150");
   const [deductMechanical, setDeductMechanical] = useState("1000");
   const [targetProfit, setTargetProfit] = useState("2500");
+  const [minGap, setMinGap] = useState("3000");
 
   const { data: vinDecoderSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "vin_decoder_webhook_url"],
@@ -79,6 +80,9 @@ export default function Settings() {
   const { data: targetProfitSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "target_profit_spread"],
   });
+  const { data: minGapSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "min_gap"],
+  });
 
   const { data: dealerProfiles } = useQuery<DealerProfile[]>({
     queryKey: ["/api/dealer-profiles"],
@@ -97,6 +101,7 @@ export default function Settings() {
   useEffect(() => { if (deductDetailSetting?.value) setDeductDetail(deductDetailSetting.value); }, [deductDetailSetting]);
   useEffect(() => { if (deductMechanicalSetting?.value) setDeductMechanical(deductMechanicalSetting.value); }, [deductMechanicalSetting]);
   useEffect(() => { if (targetProfitSetting?.value) setTargetProfit(targetProfitSetting.value); }, [targetProfitSetting]);
+  useEffect(() => { if (minGapSetting?.value) setMinGap(minGapSetting.value); }, [minGapSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -205,6 +210,7 @@ export default function Settings() {
       { key: "deduction_detail", value: deductDetail || "150" },
       { key: "deduction_mechanical", value: deductMechanical || "1000" },
       { key: "target_profit_spread", value: targetProfit || "2500" },
+      { key: "min_gap", value: minGap || "3000" },
     ];
     for (const entry of entries) {
       await apiRequest("PUT", `/api/settings/${entry.key}`, { value: entry.value });
@@ -321,20 +327,38 @@ export default function Settings() {
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Target Profit Spread</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
-                <Input
-                  data-testid="input-target-profit"
-                  type="number"
-                  min="0"
-                  value={targetProfit}
-                  onChange={(e) => setTargetProfit(e.target.value)}
-                  className="pl-7"
-                />
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Target Profit Spread</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-target-profit"
+                    type="number"
+                    min="0"
+                    value={targetProfit}
+                    onChange={(e) => setTargetProfit(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $2,500 — minimum net profit per deal.</p>
               </div>
-              <p className="text-[11px] text-muted-foreground">Default $2,500 — applied as minimum net profit in offer calculations.</p>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">🔥 Arbitrage MIN_GAP</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-min-gap"
+                    type="number"
+                    min="0"
+                    value={minGap}
+                    onChange={(e) => setMinGap(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $3,000 — spread threshold for 🔥 GOLDEN GAP tag.</p>
+              </div>
             </div>
 
             <Button

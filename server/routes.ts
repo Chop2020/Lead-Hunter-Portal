@@ -4195,6 +4195,65 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
+  // ─── Arbitrage Engine: Golden Gap & Unicorn detection ────────────────────────
+  app.get("/api/arbitrage/golden-gaps", async (_req: Request, res: Response) => {
+    try {
+      const minGapRaw = await storage.getSetting("min_gap");
+      const minGap = parseInt(minGapRaw || "3000", 10);
+      const RECON_BUFFER = 1200;
+      const TRANSPORT = 500;
+
+      const allLeads = await storage.getAllLeadsForPipeline();
+      const tagged: any[] = [];
+
+      for (const lead of allLeads) {
+        const retailReality =
+          lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh;
+        const landedCost = lead.estimateLow || lead.price;
+        if (!retailReality || !landedCost) continue;
+
+        const spread = retailReality - (landedCost + RECON_BUFFER + TRANSPORT);
+        if (spread <= minGap) continue;
+
+        // UNICORN: AI market value is also above what we'd pay (confirms intrinsic premium)
+        const aiValue = lead.marketValue;
+        const wholesaleFloor = landedCost;
+        const isUnicorn = !!(aiValue && aiValue > wholesaleFloor);
+
+        tagged.push({
+          id: lead.id,
+          title: lead.title,
+          year: lead.year,
+          make: lead.make,
+          model: lead.model,
+          vin: lead.vin,
+          mileage: lead.mileage,
+          source: lead.source,
+          sellerPhone: lead.sellerPhone,
+          sellerName: lead.sellerName,
+          pipelineStatus: lead.pipelineStatus,
+          estimateLow: lead.estimateLow,
+          estimateHigh: lead.estimateHigh,
+          adjMmrManual: lead.adjMmrManual,
+          marketValue: lead.marketValue,
+          retailCeiling: lead.retailCeiling,
+          createdAt: lead.createdAt,
+          spread,
+          retailReality,
+          landedCost,
+          reconBuffer: RECON_BUFFER,
+          transport: TRANSPORT,
+          tag: isUnicorn ? "UNICORN" : "GOLDEN_GAP",
+        });
+      }
+
+      tagged.sort((a, b) => b.spread - a.spread);
+      res.json({ leads: tagged, minGap, count: tagged.length });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.get("/api/dashboard/data", async (_req: Request, res: Response) => {
     try {
       const allScrapes = await storage.getScrapes();

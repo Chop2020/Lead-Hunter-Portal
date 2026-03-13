@@ -31,6 +31,8 @@ import {
   Square,
   ZoomIn,
   ZoomOut,
+  Flame,
+  Gem,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -660,6 +662,21 @@ export default function Dashboard() {
     refetchInterval: 300000,
   });
 
+  const [showGoldenGap, setShowGoldenGap] = useState(true);
+  const { data: arbitrageData } = useQuery<{
+    leads: Array<{
+      id: number; title: string; year?: number; make?: string; model?: string;
+      spread: number; retailReality: number; landedCost: number;
+      tag: "GOLDEN_GAP" | "UNICORN"; sellerPhone?: string; sellerName?: string;
+      source?: string; marketValue?: number; pipelineStatus?: string;
+    }>;
+    minGap: number;
+    count: number;
+  }>({
+    queryKey: ["/api/arbitrage/golden-gaps"],
+    refetchInterval: 300000,
+  });
+
   useEffect(() => {
     setNextRefresh(300);
     const interval = setInterval(() => setNextRefresh((p) => Math.max(0, p - 1)), 1000);
@@ -827,6 +844,116 @@ export default function Dashboard() {
             <p className="text-2xl font-bold text-red-400" data-testid="stat-low-profit">{lowProfit}</p>
           </Card>
         </div>
+
+        {/* ─── Arbitrage Engine: High-Value Deals ──────────────────────────────── */}
+        {arbitrageData && arbitrageData.count > 0 && (
+          <section data-testid="section-golden-gap">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <Flame className="w-5 h-5 text-amber-400" />
+                High-Value Deals
+                <span className="text-xs font-normal text-muted-foreground ml-1">
+                  Spread &gt; ${arbitrageData.minGap.toLocaleString()} MIN_GAP
+                </span>
+              </h2>
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="text-amber-400 border-amber-400/40 text-xs">
+                  {arbitrageData.count} deal{arbitrageData.count !== 1 ? "s" : ""}
+                </Badge>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowGoldenGap((v) => !v)}
+                  data-testid="button-toggle-golden-gap"
+                  className="text-xs text-muted-foreground h-7 px-2"
+                >
+                  {showGoldenGap ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </Button>
+              </div>
+            </div>
+
+            {showGoldenGap && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {arbitrageData.leads.map((lead) => {
+                  const isUnicorn = lead.tag === "UNICORN";
+                  return (
+                    <Link key={lead.id} href={`/lead/${lead.id}`}>
+                      <Card
+                        className={`p-4 cursor-pointer transition-all hover:border-amber-400/50 ${
+                          isUnicorn
+                            ? "border-purple-500/40 bg-purple-500/5"
+                            : "border-amber-400/30 bg-amber-400/5"
+                        }`}
+                        data-testid={`card-golden-gap-${lead.id}`}
+                      >
+                        {/* Tag badge */}
+                        <div className="flex items-center justify-between mb-2">
+                          {isUnicorn ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 flex items-center gap-1">
+                              <Gem className="w-3 h-3" /> UNICORN ARBITRAGE
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 flex items-center gap-1">
+                              <Flame className="w-3 h-3" /> GOLDEN GAP
+                            </span>
+                          )}
+                          <span className="text-[10px] text-muted-foreground uppercase">
+                            {lead.source || "—"}
+                          </span>
+                        </div>
+
+                        {/* Title */}
+                        <p className="text-sm font-semibold leading-snug mb-2 line-clamp-2">
+                          {lead.title || `${lead.year} ${lead.make} ${lead.model}`}
+                        </p>
+
+                        {/* Spread */}
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[11px] text-muted-foreground">Spread</span>
+                          <span className={`text-base font-bold ${isUnicorn ? "text-purple-300" : "text-amber-300"}`}>
+                            +${lead.spread.toLocaleString()}
+                          </span>
+                        </div>
+
+                        {/* Math breakdown */}
+                        <div className="space-y-0.5 text-[11px] text-muted-foreground border-t border-border/50 pt-2 mt-1">
+                          <div className="flex justify-between">
+                            <span>Retail Reality</span>
+                            <span className="text-foreground">${lead.retailReality.toLocaleString()}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Landed Cost</span>
+                            <span className="text-foreground">${lead.landedCost.toLocaleString()}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Recon + Transport</span>
+                            <span className="text-foreground">$1,700</span>
+                          </div>
+                          {lead.marketValue && (
+                            <div className="flex justify-between text-blue-400/80">
+                              <span>AI Value</span>
+                              <span>${lead.marketValue.toLocaleString()}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Seller */}
+                        {lead.sellerName && (
+                          <p className="text-[11px] text-muted-foreground mt-2">
+                            Seller: {lead.sellerName}
+                            {lead.sellerPhone && (
+                              <span className="text-green-400 ml-1">· {lead.sellerPhone}</span>
+                            )}
+                          </p>
+                        )}
+                      </Card>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Recent Offers table */}
         <section data-testid="section-recent-offers">
