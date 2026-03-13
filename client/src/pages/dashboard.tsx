@@ -233,6 +233,65 @@ function getRiskFactor(year: number | null | undefined, mileage: number | null |
   return { label: "LOW", color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/5", isTier3: false };
 }
 
+// ─── Scrap Guard Badge ────────────────────────────────────────────────────────
+
+function ScrapFloorBadge({ model, safeBuy }: { model: string | null; safeBuy: number }) {
+  const params = new URLSearchParams();
+  if (model) params.set("model", model);
+  if (safeBuy) params.set("safeBuy", String(safeBuy));
+
+  const { data, isLoading } = useQuery<{
+    found: boolean;
+    curbWeight?: number;
+    scrapFloor?: number;
+    minimumOffer?: number;
+    guardedSafeBuy?: number;
+    wasGuarded?: boolean;
+    scrapPricePerTon?: number;
+    message?: string;
+  }>({
+    queryKey: ["/api/scrap-floor", model, safeBuy],
+    queryFn: () => fetch(`/api/scrap-floor?${params.toString()}`).then(r => r.json()),
+    enabled: !!model,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  if (!model || isLoading) return null;
+  if (!data?.found) return null;
+
+  const { scrapFloor, minimumOffer, guardedSafeBuy, wasGuarded, curbWeight, scrapPricePerTon } = data;
+
+  return (
+    <div className="rounded-md border border-zinc-500/30 bg-zinc-500/8 px-3 py-2 space-y-1.5" data-testid="card-scrap-floor">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">🔩 Scrap Floor (Zero-Risk Guard)</span>
+        <span className="text-[10px] text-muted-foreground font-mono">{curbWeight?.toLocaleString()} lbs · ${scrapPricePerTon}/ton</span>
+      </div>
+      <div className="flex items-end gap-4 flex-wrap">
+        <div>
+          <div className="text-[10px] text-muted-foreground">Scrap Value</div>
+          <div className="font-bold text-zinc-300 text-base">${scrapFloor?.toLocaleString()}</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">Min Offer (+$200 buffer)</div>
+          <div className="font-bold text-amber-400 text-base">${minimumOffer?.toLocaleString()}</div>
+        </div>
+        {wasGuarded && (
+          <div className="ml-auto">
+            <div className="text-[10px] text-muted-foreground">Guarded Offer</div>
+            <div className="font-bold text-orange-400 text-base">${guardedSafeBuy?.toLocaleString()}</div>
+          </div>
+        )}
+      </div>
+      {wasGuarded && (
+        <div className="flex items-center gap-1.5 rounded px-2 py-1 bg-orange-500/10 border border-orange-500/30 text-[10px] text-orange-400 font-semibold" data-testid="badge-scrap-guard-triggered">
+          ⚠️ GUARD TRIGGERED — Safe Buy raised to ${guardedSafeBuy?.toLocaleString()} (was below scrap min + $200)
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Local Pulse Badge ────────────────────────────────────────────────────────
 
 function LocalPulseBadge({ make, model, year, mileage, compact = false }: {
@@ -1368,6 +1427,9 @@ export default function Dashboard() {
                                       <LocalPulseBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} />
                                     </div>
                                   )}
+                                  <div className="mt-2">
+                                    <ScrapFloorBadge model={lead.model} safeBuy={cost} />
+                                  </div>
                                 </div>
                                 {/* Contact & status */}
                                 <div className="space-y-2">

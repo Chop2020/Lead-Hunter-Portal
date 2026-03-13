@@ -4235,6 +4235,48 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== SCRAP GUARD — ZERO-RISK FLOOR PROTECTION =====
+
+  app.get("/api/scrap-floor", async (req: Request, res: Response) => {
+    try {
+      const { model, safeBuy } = req.query as { model?: string; safeBuy?: string };
+      const { computeScrapFloor, guardSafeBuy, SCRAP_GUARD_BUFFER } = await import("./scrap-guard.js");
+
+      const scrapPricePerTonSetting = await storage.getSetting("scrap_price_per_ton");
+      const scrapPricePerTon = scrapPricePerTonSetting ? parseFloat(scrapPricePerTonSetting) : 210;
+
+      const result = computeScrapFloor(model, scrapPricePerTon);
+      if (!result) {
+        return res.json({
+          found: false,
+          model: model || null,
+          message: "Model not found in curb weight database",
+          scrapPricePerTon,
+        });
+      }
+
+      const { scrapFloor, curbWeight } = result;
+      const safeBuyNum = safeBuy ? parseFloat(safeBuy) : null;
+      const guardedSafeBuy = safeBuyNum !== null ? guardSafeBuy(safeBuyNum, scrapFloor) : null;
+      const wasGuarded = guardedSafeBuy !== null && guardedSafeBuy > (safeBuyNum ?? 0);
+
+      res.json({
+        found: true,
+        model,
+        curbWeight,
+        scrapPricePerTon,
+        scrapFloor,
+        buffer: SCRAP_GUARD_BUFFER,
+        minimumOffer: scrapFloor + SCRAP_GUARD_BUFFER,
+        safeBuy: safeBuyNum,
+        guardedSafeBuy,
+        wasGuarded,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LOCAL PULSE — CENTRAL FL REGIONAL REALITY CHECK =====
 
   app.get("/api/local-pulse", async (req: Request, res: Response) => {

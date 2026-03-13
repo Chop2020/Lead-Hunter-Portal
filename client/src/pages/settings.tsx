@@ -56,6 +56,7 @@ export default function Settings() {
   const [deductMechanical, setDeductMechanical] = useState("1000");
   const [targetProfit, setTargetProfit] = useState("2500");
   const [minGap, setMinGap] = useState("3000");
+  const [scrapPricePerTon, setScrapPricePerTon] = useState("210");
 
   const { data: vinDecoderSetting, isLoading } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "vin_decoder_webhook_url"],
@@ -83,6 +84,9 @@ export default function Settings() {
   const { data: minGapSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "min_gap"],
   });
+  const { data: scrapPricePerTonSetting } = useQuery<{ key: string; value: string | null }>({
+    queryKey: ["/api/settings", "scrap_price_per_ton"],
+  });
 
   const { data: dealerProfiles } = useQuery<DealerProfile[]>({
     queryKey: ["/api/dealer-profiles"],
@@ -102,6 +106,7 @@ export default function Settings() {
   useEffect(() => { if (deductMechanicalSetting?.value) setDeductMechanical(deductMechanicalSetting.value); }, [deductMechanicalSetting]);
   useEffect(() => { if (targetProfitSetting?.value) setTargetProfit(targetProfitSetting.value); }, [targetProfitSetting]);
   useEffect(() => { if (minGapSetting?.value) setMinGap(minGapSetting.value); }, [minGapSetting]);
+  useEffect(() => { if (scrapPricePerTonSetting?.value) setScrapPricePerTon(scrapPricePerTonSetting.value); }, [scrapPricePerTonSetting]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
@@ -211,6 +216,7 @@ export default function Settings() {
       { key: "deduction_mechanical", value: deductMechanical || "1000" },
       { key: "target_profit_spread", value: targetProfit || "2500" },
       { key: "min_gap", value: minGap || "3000" },
+      { key: "scrap_price_per_ton", value: scrapPricePerTon || "210" },
     ];
     for (const entry of entries) {
       await apiRequest("PUT", `/api/settings/${entry.key}`, { value: entry.value });
@@ -358,6 +364,43 @@ export default function Settings() {
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground">Default $3,000 — spread threshold for 🔥 GOLDEN GAP tag.</p>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-zinc-500/20 bg-zinc-500/5 px-3 py-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-zinc-400">🔩 ScrapGuard — Live Scrap Feed</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Sets the steel scrap price used to calculate each vehicle's <strong>Scrap Floor</strong>. Your Safe Buy offer is always
+                at least $200 above this floor so you're covered for time &amp; towing.
+                Formula: <span className="font-mono text-xs">(Curb Weight ÷ 2000) × $/ton = Scrap Floor</span>
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Scrap Price / Ton</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                    <Input
+                      data-testid="input-scrap-price-per-ton"
+                      type="number"
+                      min="0"
+                      step="5"
+                      value={scrapPricePerTon}
+                      onChange={(e) => setScrapPricePerTon(e.target.value)}
+                      className="pl-7"
+                    />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">Default $210/ton · Check iScrap App for live rates.</p>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Zero-Risk Buffer</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                    <Input type="number" value="200" disabled className="pl-7 opacity-50 cursor-not-allowed" />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">Fixed $200 above Scrap Floor — covers time &amp; tow.</p>
+                </div>
               </div>
             </div>
 
