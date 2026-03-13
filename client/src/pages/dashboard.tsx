@@ -659,7 +659,7 @@ export default function Dashboard() {
   const [expandedLeadId, setExpandedLeadId] = useState<number | null>(null);
   const gridRef = useRef<HTMLElement>(null);
 
-  const { data, isLoading, dataUpdatedAt } = useQuery<DashboardData>({
+  const { data, isLoading, dataUpdatedAt, refetch, isFetching } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard/data"],
     refetchInterval: 300000,
   });
@@ -773,14 +773,30 @@ export default function Dashboard() {
             <LayoutDashboard className="h-5 w-5 text-primary" />
             <h1 className="text-lg font-bold" data-testid="text-page-title">Dealer Command Dashboard</h1>
           </div>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground">
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span data-testid="text-refresh-timer">Refresh in {refreshMin}:{String(refreshSec).padStart(2, "0")}</span>
+          <div className="flex items-center gap-3">
             {data?.generatedAt && (
-              <span className="flex items-center gap-1">
+              <span className="text-xs text-muted-foreground flex items-center gap-1 hidden sm:flex">
                 <Clock className="h-3.5 w-3.5" /> Updated {timeAgo(data.generatedAt)}
               </span>
             )}
+            <span className="text-xs text-muted-foreground hidden sm:block" data-testid="text-refresh-timer">
+              Auto in {refreshMin}:{String(refreshSec).padStart(2, "0")}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 px-3 text-xs gap-1.5 border-orange-500/30 text-orange-400 hover:bg-orange-500/10 hover:border-orange-500/50"
+              onClick={() => {
+                refetch();
+                queryClient.invalidateQueries({ queryKey: ["/api/arbitrage/golden-gaps"] });
+                setNextRefresh(300);
+              }}
+              disabled={isFetching}
+              data-testid="button-refresh-now"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              {isFetching ? "Importing…" : "Refresh Now"}
+            </Button>
           </div>
         </div>
       </header>
