@@ -3846,7 +3846,12 @@ Return ONLY valid JSON.`;
     try {
       const id = parseInt(req.params.id as string);
       if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
-      const allowedFields = ["vin", "adjMmrManual", "mmrConditionGrade", "pipelineStatus"];
+      const allowedFields = [
+        "vin", "adjMmrManual", "mmrConditionGrade", "pipelineStatus",
+        "year", "make", "model", "trim", "mileage", "price",
+        "exteriorColor", "interiorColor", "sellerName", "sellerPhone",
+        "marketValue", "retailCeiling",
+      ];
       const updates: Record<string, any> = {};
       for (const key of allowedFields) {
         if (req.body[key] !== undefined) {
