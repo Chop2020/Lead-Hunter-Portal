@@ -4235,6 +4235,145 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== INSPECTION TOOL & LEGAL ENGINE (Bill of Sale / HSMV 82050) =====
+
+  // GET lead + deduction settings for the inspection tool
+  app.get("/api/leads/:id/inspection", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const [mechRaw, interiorRaw, titleRaw, targetProfitRaw, dealerProfilesRaw] = await Promise.all([
+        storage.getSetting("deduction_mechanical"),
+        storage.getSetting("deduction_detail"),
+        storage.getSetting("deduction_title"),
+        storage.getSetting("target_profit_spread"),
+        storage.getDealerProfiles(),
+      ]);
+
+      const defaultProfile = (dealerProfilesRaw || []).find((p: any) => p.isDefault) || (dealerProfilesRaw || [])[0] || null;
+
+      res.json({
+        lead,
+        deductionSettings: {
+          mechanical: parseInt(mechRaw || "1000"),
+          interior: parseInt(interiorRaw || "150"),
+          title: parseInt(titleRaw || "500"),
+        },
+        targetProfit: parseInt(targetProfitRaw || "2500"),
+        dealerProfile: defaultProfile,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST complete inspection — generate PDF, email seller, update lead status
+  app.post("/api/leads/:id/inspection-complete", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const { finalOfferPrice, signatureDataUrl, deductions, sellerNameOverride, emailSeller } = req.body as {
+        finalOfferPrice: number;
+        signatureDataUrl?: string;
+        deductions?: { label: string; amount: number }[];
+        sellerNameOverride?: string;
+        emailSeller?: boolean;
+      };
+
+      const { generateBillOfSalePDF, emailBillOfSale } = await import("./inspection.js");
+
+      const [dealerProfiles] = await Promise.all([storage.getDealerProfiles()]);
+      const defaultProfile = (dealerProfiles || []).find((p: any) => p.isDefault) || (dealerProfiles || [])[0] || null;
+
+      const sellerName = sellerNameOverride || lead.sellerName || "Seller";
+      const vehicleDesc = `${lead.year || ""} ${lead.make || ""} ${lead.model || ""}`.trim() || "Vehicle";
+
+      const billData = {
+        sellerName,
+        sellerAddress: lead.location || "",
+        sellerEmail: lead.sellerEmail || "",
+        sellerPhone: lead.sellerPhone || "",
+        buyerName: defaultProfile?.businessName || "FLCarbuys, LLC",
+        buyerAddress: defaultProfile?.address || "Dundee, FL 33838",
+        vin: lead.vin || "",
+        year: lead.year,
+        make: lead.make,
+        model: lead.model,
+        color: "",
+        odometer: lead.mileage || undefined,
+        salePrice: finalOfferPrice,
+        saleDate: new Date().toLocaleDateString("en-US"),
+        signatureDataUrl: signatureDataUrl || null,
+        deductions: deductions || [],
+      };
+
+      const pdfBuffer = await generateBillOfSalePDF(billData);
+
+      // Store PDF as base64 and update lead
+      const pdfBase64 = pdfBuffer.toString("base64");
+      await storage.updateLead(id, {
+        pipelineStatus: "BoughtInventory" as any,
+        finalOfferPrice,
+        signatureDataUrl: signatureDataUrl || null,
+        purchasedAt: new Date(),
+        price: finalOfferPrice,
+      });
+
+      // Try to email seller if requested and email is configured
+      let emailSent = false;
+      let emailError: string | null = null;
+
+      if (emailSeller && lead.sellerEmail) {
+        const [smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom] = await Promise.all([
+          storage.getSetting("smtp_host"),
+          storage.getSetting("smtp_port"),
+          storage.getSetting("smtp_user"),
+          storage.getSetting("smtp_pass"),
+          storage.getSetting("smtp_from"),
+        ]);
+
+        if (smtpHost && smtpUser && smtpPass) {
+          try {
+            await emailBillOfSale(
+              lead.sellerEmail,
+              sellerName,
+              vehicleDesc,
+              pdfBuffer,
+              {
+                host: smtpHost,
+                port: parseInt(smtpPort || "587"),
+                secure: (smtpPort || "587") === "465",
+                user: smtpUser,
+                pass: smtpPass,
+                from: smtpFrom || smtpUser,
+              }
+            );
+            emailSent = true;
+          } catch (err: any) {
+            emailError = err.message;
+          }
+        } else {
+          emailError = "SMTP not configured. Add SMTP settings in the Settings page to enable automatic email delivery.";
+        }
+      }
+
+      res.json({
+        success: true,
+        pdfBase64,
+        filename: `FLCarbuys_BillOfSale_${vehicleDesc.replace(/\s+/g, "_")}_${id}.pdf`,
+        emailSent,
+        emailError,
+        lead: await storage.getLeadById(id),
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== LOGISTICS MANAGER — PICKUP COST CALCULATOR =====
 
   app.get("/api/logistics", async (req: Request, res: Response) => {

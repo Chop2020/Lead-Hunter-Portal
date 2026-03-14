@@ -26,6 +26,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles all persistent storage, i
 -   **Local Pulse**: Provides a regional reality check by fetching local sold-price data to establish a `Local Cash Anchor`.
 -   **High-Mileage Guardrail**: Identifies "TIER 3: CASH/WHOLESALE ONLY" vehicles (over 150K miles or 15 years old) and calculates a Safe Buy ceiling, flagging potential valuation model discrepancies.
 -   **Fast-Cash Offer (SMS Closer)**: Automates personalized cash offers for Tier 3 leads via SMS, updating lead status upon sending.
+-   **Live Inspection Tool & Legal Engine**: Mobile-optimized page at `/inspect/:leadId` (reach via green "Live Inspect" button on Lead Detail). Real-time tap-to-deduct buttons (Mechanical/Interior/Title), live Net Offer counter, HTML5 Canvas finger-signature pad, and a "Generate Bill of Sale & Complete Purchase" button. Generates a Florida HSMV 82050 Notice of Sale PDF (`server/inspection.ts` using `pdf-lib`), moves lead to `BoughtInventory` status, and emails a signed copy via SMTP (configurable in Settings). Completion screen shows "DEAL CLOSED!" with PDF download.
 -   **Logistics Manager**: Calculates estimated vehicle pickup costs based on distance and vehicle condition (runner/non-runner).
 -   **ScrapGuard**: Establishes a **Minimum Offer** based on vehicle curb weight and scrap price to provide a zero-risk floor for acquisitions.
 -   **Pounce SMS Closer**: Provides a specialized, urgent cash offer SMS option for leads.

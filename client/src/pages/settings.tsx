@@ -54,6 +54,12 @@ export default function Settings() {
   const [deductTires, setDeductTires] = useState("800");
   const [deductDetail, setDeductDetail] = useState("150");
   const [deductMechanical, setDeductMechanical] = useState("1000");
+  const [deductTitle, setDeductTitle] = useState("500");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpPass, setSmtpPass] = useState("");
+  const [smtpFrom, setSmtpFrom] = useState("");
   const [targetProfit, setTargetProfit] = useState("2500");
   const [minGap, setMinGap] = useState("3000");
   const [scrapPricePerTon, setScrapPricePerTon] = useState("210");
@@ -79,6 +85,12 @@ export default function Settings() {
   const { data: deductMechanicalSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "deduction_mechanical"],
   });
+  const { data: deductTitleSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "deduction_title"] });
+  const { data: smtpHostSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "smtp_host"] });
+  const { data: smtpPortSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "smtp_port"] });
+  const { data: smtpUserSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "smtp_user"] });
+  const { data: smtpPassSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "smtp_pass"] });
+  const { data: smtpFromSetting } = useQuery<{ key: string; value: string | null }>({ queryKey: ["/api/settings", "smtp_from"] });
   const { data: targetProfitSetting } = useQuery<{ key: string; value: string | null }>({
     queryKey: ["/api/settings", "target_profit_spread"],
   });
@@ -108,6 +120,12 @@ export default function Settings() {
   useEffect(() => { if (deductTiresSetting?.value) setDeductTires(deductTiresSetting.value); }, [deductTiresSetting]);
   useEffect(() => { if (deductDetailSetting?.value) setDeductDetail(deductDetailSetting.value); }, [deductDetailSetting]);
   useEffect(() => { if (deductMechanicalSetting?.value) setDeductMechanical(deductMechanicalSetting.value); }, [deductMechanicalSetting]);
+  useEffect(() => { if (deductTitleSetting?.value) setDeductTitle(deductTitleSetting.value); }, [deductTitleSetting]);
+  useEffect(() => { if (smtpHostSetting?.value) setSmtpHost(smtpHostSetting.value); }, [smtpHostSetting]);
+  useEffect(() => { if (smtpPortSetting?.value) setSmtpPort(smtpPortSetting.value); }, [smtpPortSetting]);
+  useEffect(() => { if (smtpUserSetting?.value) setSmtpUser(smtpUserSetting.value); }, [smtpUserSetting]);
+  useEffect(() => { if (smtpPassSetting?.value) setSmtpPass(smtpPassSetting.value); }, [smtpPassSetting]);
+  useEffect(() => { if (smtpFromSetting?.value) setSmtpFrom(smtpFromSetting.value); }, [smtpFromSetting]);
   useEffect(() => { if (targetProfitSetting?.value) setTargetProfit(targetProfitSetting.value); }, [targetProfitSetting]);
   useEffect(() => { if (minGapSetting?.value) setMinGap(minGapSetting.value); }, [minGapSetting]);
   useEffect(() => { if (scrapPricePerTonSetting?.value) setScrapPricePerTon(scrapPricePerTonSetting.value); }, [scrapPricePerTonSetting]);
@@ -219,6 +237,12 @@ export default function Settings() {
       { key: "deduction_tires", value: deductTires || "800" },
       { key: "deduction_detail", value: deductDetail || "150" },
       { key: "deduction_mechanical", value: deductMechanical || "1000" },
+      { key: "deduction_title", value: deductTitle || "500" },
+      { key: "smtp_host", value: smtpHost },
+      { key: "smtp_port", value: smtpPort || "587" },
+      { key: "smtp_user", value: smtpUser },
+      { key: "smtp_pass", value: smtpPass },
+      { key: "smtp_from", value: smtpFrom },
       { key: "target_profit_spread", value: targetProfit || "2500" },
       { key: "min_gap", value: minGap || "3000" },
       { key: "scrap_price_per_ton", value: scrapPricePerTon || "210" },
@@ -327,6 +351,22 @@ export default function Settings() {
                 </div>
                 <p className="text-[11px] text-muted-foreground">Default $1,000</p>
               </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Title Issue</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                  <Input
+                    data-testid="input-deduct-title"
+                    type="number"
+                    min="0"
+                    value={deductTitle}
+                    onChange={(e) => setDeductTitle(e.target.value)}
+                    className="pl-7"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Default $500 — salvage, rebuilt, lien, duplicate</p>
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -406,6 +446,39 @@ export default function Settings() {
                     <Input type="number" value="200" disabled className="pl-7 opacity-50 cursor-not-allowed" />
                   </div>
                   <p className="text-[11px] text-muted-foreground">Fixed $200 above Scrap Floor — covers time &amp; tow.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-emerald-400">📧 Email Delivery — Bill of Sale</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                SMTP credentials for automatically emailing signed Bills of Sale to sellers after purchase.
+                Use Gmail App Password or any SMTP provider (Mailgun, SendGrid, etc.).
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SMTP Host</label>
+                  <Input data-testid="input-smtp-host" placeholder="smtp.gmail.com" value={smtpHost} onChange={e => setSmtpHost(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Port</label>
+                  <Input data-testid="input-smtp-port" placeholder="587" value={smtpPort} onChange={e => setSmtpPort(e.target.value)} />
+                  <p className="text-[11px] text-muted-foreground">587 (TLS) or 465 (SSL)</p>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Username / Email</label>
+                  <Input data-testid="input-smtp-user" placeholder="you@gmail.com" value={smtpUser} onChange={e => setSmtpUser(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Password / App Password</label>
+                  <Input data-testid="input-smtp-pass" type="password" placeholder="••••••••••••••••" value={smtpPass} onChange={e => setSmtpPass(e.target.value)} />
+                </div>
+                <div className="space-y-1.5 col-span-2">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">From Address (optional)</label>
+                  <Input data-testid="input-smtp-from" placeholder="FLCarbuys <deals@flcarbuys.com>" value={smtpFrom} onChange={e => setSmtpFrom(e.target.value)} />
                 </div>
               </div>
             </div>

@@ -513,9 +513,20 @@ export default function LeadDetail() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Clock className="w-3.5 h-3.5" />
-            <span data-testid="text-lead-age">{timeAgo(lead.createdAt)}</span>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Clock className="w-3.5 h-3.5" />
+              <span data-testid="text-lead-age">{timeAgo(lead.createdAt)}</span>
+            </div>
+            <Link href={`/inspect/${lead.id}`}>
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5 text-xs font-bold px-3"
+                data-testid="button-open-inspect"
+              >
+                <Wrench className="w-3.5 h-3.5" /> Live Inspect
+              </Button>
+            </Link>
           </div>
         </div>
       </header>
