@@ -199,30 +199,34 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehicleYear: number }) {
+function DepreciationGraph({
+  data, vehicleYear, retailValue, wholesaleValue, adjustedBuy,
+}: {
+  data: DepreciationData;
+  vehicleYear: number;
+  retailValue?: number;
+  wholesaleValue?: number;
+  adjustedBuy?: number;
+}) {
   const maxVal = data.msrp;
-  const graphHeight = 220;
+  const graphHeight = 240;
   const graphWidth = 500;
   const padding = { top: 28, right: 20, bottom: 44, left: 60 };
   const plotW = graphWidth - padding.left - padding.right;
   const plotH = graphHeight - padding.top - padding.bottom;
 
-  // Remap years: age=0 → vehicleYear (birth), age=N → vehicleYear+N (future)
-  // This makes time flow left→right naturally from production year onward
+  const valToY = (val: number) => padding.top + (1 - Math.min(val, maxVal) / maxVal) * plotH;
+
   const points = data.curve.map((pt, i) => {
     const displayYear = vehicleYear + pt.age;
     const x = padding.left + (i / (data.curve.length - 1)) * plotW;
-    const y = padding.top + (1 - pt.value / maxVal) * plotH;
+    const y = valToY(pt.value);
     return { x, y, age: pt.age, year: displayYear, value: pt.value };
   });
 
-  // "Today" = the point where age === vehicleAge (vehicleYear + vehicleAge = currentYear)
   const todayPoint = points.find(p => p.age === data.vehicleAge);
   const todayIndex = data.vehicleAge;
 
-  const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
-
-  // Solid line up to today, dashed after
   const historyD = points.slice(0, todayIndex + 1).map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
   const futureD = todayPoint
     ? points.slice(todayIndex).map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ")
@@ -233,8 +237,34 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
     y: padding.top + (1 - frac) * plotH,
   }));
 
-  // Show x-axis labels every 3 years, always include first and todayPoint's year
   const labelPoints = points.filter((p, i) => i === 0 || i % 3 === 0 || p.age === data.vehicleAge || i === points.length - 1);
+
+  const xLeft = padding.left;
+  const xRight = graphWidth - padding.right;
+
+  const refLine = (val: number | undefined, color: string, label: string, labelAnchor: "start" | "end" = "end") => {
+    if (!val || val <= 0 || val > maxVal) return null;
+    const y = valToY(val);
+    return (
+      <g key={label}>
+        <line x1={xLeft} y1={y} x2={xRight} y2={y} stroke={color} strokeWidth="1.5" strokeDasharray="6,4" strokeOpacity={0.85} />
+        <rect
+          x={labelAnchor === "end" ? xLeft : xRight - 52}
+          y={y - 9}
+          width={52} height={14} rx="2"
+          fill={color} fillOpacity={0.15}
+        />
+        <text
+          x={labelAnchor === "end" ? xLeft + 3 : xRight - 2}
+          y={y + 1}
+          textAnchor={labelAnchor === "end" ? "start" : "end"}
+          fontSize="8" fill={color} fontWeight="bold"
+        >
+          {label} ${(val / 1000).toFixed(1)}K
+        </text>
+      </g>
+    );
+  };
 
   return (
     <svg viewBox={`0 0 ${graphWidth} ${graphHeight}`} className="w-full h-auto" data-testid="svg-depreciation-graph">
@@ -261,41 +291,28 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
         <text key={p.year} x={p.x} y={graphHeight - 6} textAnchor="middle" className="fill-muted-foreground" fontSize="9">{p.year}</text>
       ))}
 
-      {/* "PROJECTED" label over future portion */}
+      {/* PROJECTED label */}
       {todayPoint && todayIndex < points.length - 1 && (
-        <text
-          x={(todayPoint.x + (graphWidth - padding.right)) / 2}
-          y={padding.top - 10}
-          textAnchor="middle"
-          fontSize="8"
-          fill="#6b7280"
-          fontStyle="italic"
-        >
-          ← projected →
-        </text>
+        <text x={(todayPoint.x + xRight) / 2} y={padding.top - 10} textAnchor="middle" fontSize="8" fill="#6b7280" fontStyle="italic">← projected →</text>
       )}
 
-      {/* Historical curve (solid) */}
-      {historyD && (
-        <path d={historyD} fill="none" stroke="url(#depGradient)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-      )}
+      {/* Reference lines: retail, wholesale, adjusted buy */}
+      {refLine(retailValue, "#22c55e", "RETAIL", "start")}
+      {refLine(wholesaleValue, "#60a5fa", "WHOLESALE", "end")}
+      {refLine(adjustedBuy, "#f97316", "BUY MAX", "start")}
 
-      {/* Future projection (dashed) */}
-      {futureD && (
-        <path d={futureD} fill="none" stroke="#ef4444" strokeOpacity={0.4} strokeWidth="1.5" strokeDasharray="5,4" strokeLinecap="round" />
-      )}
+      {/* Historical curve */}
+      {historyD && <path d={historyD} fill="none" stroke="url(#depGradient)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
 
-      {/* "NEW" label at production year (left) */}
+      {/* Future projection */}
+      {futureD && <path d={futureD} fill="none" stroke="#ef4444" strokeOpacity={0.4} strokeWidth="1.5" strokeDasharray="5,4" strokeLinecap="round" />}
+
       <text x={padding.left + 2} y={padding.top - 10} textAnchor="start" fontSize="8" fill="#22c55e" fontWeight="bold">NEW</text>
 
       {/* TODAY marker */}
       {todayPoint && (
         <>
-          <line
-            x1={todayPoint.x} y1={padding.top}
-            x2={todayPoint.x} y2={padding.top + plotH}
-            stroke="#f97316" strokeWidth="1" strokeDasharray="4,3" strokeOpacity={0.5}
-          />
+          <line x1={todayPoint.x} y1={padding.top} x2={todayPoint.x} y2={padding.top + plotH} stroke="#f97316" strokeWidth="1" strokeDasharray="4,3" strokeOpacity={0.5} />
           <circle cx={todayPoint.x} cy={todayPoint.y} r="6" fill="#f97316" stroke="white" strokeWidth="2" />
           <rect x={todayPoint.x - 34} y={todayPoint.y - 24} width="68" height="16" rx="3" fill="#f97316" />
           <text x={todayPoint.x} y={todayPoint.y - 13} textAnchor="middle" fill="white" fontSize="9" fontWeight="bold">
@@ -304,6 +321,137 @@ function DepreciationGraph({ data, vehicleYear }: { data: DepreciationData; vehi
         </>
       )}
     </svg>
+  );
+}
+
+function InteractiveStrategySyncSection({
+  depreciation, profitGuard, vehicleYear,
+}: {
+  depreciation: DepreciationData;
+  profitGuard: ProfitGuard;
+  vehicleYear: number;
+}) {
+  const retailValue = profitGuard.bestInstantExit || depreciation.currentValue;
+  const baseCosts = profitGuard.reconBuffer + profitGuard.transportFee;
+
+  const [deductions, setDeductions] = useState({
+    mechanical: profitGuard.reconBuffer,
+    body: 0,
+    interior: 0,
+    tires: 0,
+    transport: profitGuard.transportFee,
+    other: 0,
+  });
+
+  const setField = (key: keyof typeof deductions, raw: string) => {
+    const val = parseFloat(raw) || 0;
+    setDeductions(prev => ({ ...prev, [key]: val }));
+  };
+
+  const totalDeductions = Object.values(deductions).reduce((a, b) => a + b, 0);
+  const wholesaleValue = Math.round(retailValue * 0.82);
+  const adjustedBuy = Math.max(0, profitGuard.purchasePrice + baseCosts - totalDeductions);
+  const projectedProfit = retailValue - totalDeductions - adjustedBuy;
+
+  const deductionRows: { key: keyof typeof deductions; label: string; icon: string }[] = [
+    { key: "mechanical", label: "Mechanical / Recon", icon: "🔧" },
+    { key: "body",       label: "Body & Paint",        icon: "🎨" },
+    { key: "interior",   label: "Interior",             icon: "🪑" },
+    { key: "tires",      label: "Tires & Wheels",       icon: "⚙️" },
+    { key: "transport",  label: "Transport / Tow",       icon: "🚛" },
+    { key: "other",      label: "Other",                icon: "📋" },
+  ];
+
+  return (
+    <Card className="p-5 space-y-5">
+      {/* Header stats */}
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-xs text-muted-foreground">Original MSRP</p>
+          <p className="text-lg font-bold" data-testid="text-msrp">{formatCurrency(depreciation.msrp)}</p>
+        </div>
+        <div className="text-center">
+          <p className="text-xs text-muted-foreground">Depreciated Value</p>
+          <p className="text-lg font-bold text-orange-400" data-testid="text-current-dep-value">{formatCurrency(depreciation.currentValue)}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-muted-foreground">Vehicle Age</p>
+          <p className="text-lg font-bold" data-testid="text-vehicle-age">{depreciation.vehicleAge} yrs</p>
+        </div>
+      </div>
+
+      {/* Enhanced graph */}
+      <DepreciationGraph
+        data={depreciation}
+        vehicleYear={vehicleYear}
+        retailValue={retailValue}
+        wholesaleValue={wholesaleValue}
+        adjustedBuy={adjustedBuy}
+      />
+
+      {/* Legend */}
+      <div className="flex flex-wrap items-center justify-center gap-4 text-[10px] text-muted-foreground">
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" /> Low Dep.</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-yellow-500" /> Moderate</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> High Dep.</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-6 border-t-2 border-dashed border-green-500" /> Retail</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-6 border-t-2 border-dashed border-blue-400" /> Wholesale</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-6 border-t-2 border-dashed border-orange-400" /> Buy Max</span>
+      </div>
+
+      {/* Interactive deductions */}
+      <div className="border-t border-border/50 pt-4 space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+          <span>⚖️</span> Deal Calculator — Enter Costs &amp; Deductions
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {deductionRows.map(row => (
+            <div key={row.key} className="flex items-center gap-2 bg-muted/30 rounded-lg px-3 py-2">
+              <span className="text-base w-5 shrink-0">{row.icon}</span>
+              <label className="text-xs text-muted-foreground flex-1 min-w-0 truncate">{row.label}</label>
+              <div className="relative shrink-0">
+                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground text-xs">$</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={deductions[row.key] || ""}
+                  onChange={e => setField(row.key, e.target.value)}
+                  placeholder="0"
+                  data-testid={`input-deduction-${row.key}`}
+                  className="w-24 pl-5 pr-2 py-1 text-sm text-right rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-orange-500/50"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Summary row */}
+        <div className="rounded-xl border border-border bg-card p-4 mt-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Retail Value</p>
+              <p className="text-base font-bold text-green-400" data-testid="text-retail-value">{formatCurrency(retailValue)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Wholesale Value</p>
+              <p className="text-base font-bold text-blue-400" data-testid="text-wholesale-value">{formatCurrency(wholesaleValue)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Total Deductions</p>
+              <p className="text-base font-bold text-red-400" data-testid="text-total-deductions">{formatCurrency(totalDeductions)}</p>
+            </div>
+            <div className="bg-orange-500/10 rounded-lg px-2 py-1 border border-orange-500/30">
+              <p className="text-[10px] uppercase tracking-wider text-orange-400 mb-1 font-bold">Max Buy Price</p>
+              <p className="text-xl font-bold text-orange-400" data-testid="text-adjusted-buy">{formatCurrency(adjustedBuy)}</p>
+              <p className="text-[9px] text-muted-foreground mt-0.5">
+                {projectedProfit >= 0 ? `~${formatCurrency(projectedProfit)} projected profit` : "⚠️ Deal underwater"}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -768,31 +916,13 @@ export default function LeadDetail() {
 
             <section data-testid="section-strategy-sync">
               <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                <TrendingDown className="w-4 h-4" /> Strategy Sync — MSRP Depreciation Curve
+                <TrendingDown className="w-4 h-4" /> Strategy Sync — MSRP Depreciation &amp; Deal Calculator
               </h2>
-              <Card className="p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <p className="text-xs text-muted-foreground">Original MSRP</p>
-                    <p className="text-lg font-bold" data-testid="text-msrp">{formatCurrency(depreciation.msrp)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-muted-foreground">Current Depreciated Value</p>
-                    <p className="text-lg font-bold text-orange-400" data-testid="text-current-dep-value">{formatCurrency(depreciation.currentValue)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-muted-foreground">Vehicle Age</p>
-                    <p className="text-lg font-bold" data-testid="text-vehicle-age">{depreciation.vehicleAge} years</p>
-                  </div>
-                </div>
-                <DepreciationGraph data={depreciation} vehicleYear={lead.year} />
-                <div className="flex items-center justify-center gap-4 mt-3 text-[10px] text-muted-foreground">
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" /> Low Dep.</span>
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-yellow-500" /> Moderate</span>
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> High Dep.</span>
-                  <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500" /> This Vehicle</span>
-                </div>
-              </Card>
+              <InteractiveStrategySyncSection
+                depreciation={depreciation}
+                profitGuard={profitGuard}
+                vehicleYear={lead.year ?? new Date().getFullYear()}
+              />
             </section>
 
             <section data-testid="section-profit-guard">
