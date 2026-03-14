@@ -43,6 +43,7 @@ import {
   Copy,
   Loader2,
   Truck,
+  Search,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -966,6 +967,9 @@ export default function Dashboard() {
   const [fastCashSafeBuy, setFastCashSafeBuy] = useState(0);
   const [sentLeadIds, setSentLeadIds] = useState<Record<number, { sentAt: Date; followUpAt: Date }>>({});
 
+  // ── Search ──────────────────────────────────────────────────────────────────
+  const [searchQuery, setSearchQuery] = useState("");
+
   // ── Multi-select state ──────────────────────────────────────────────────────
   const [selectMode, setSelectMode] = useState(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
@@ -1092,12 +1096,20 @@ export default function Dashboard() {
   const auctionLeads = data?.auctionLeads ?? [];
   const valuationLeads = data?.valuationLeads ?? [];
 
+  const matchesSearch = (lead: { title?: string; make?: string | null; model?: string | null; trim?: string | null; vin?: string | null; source?: string; location?: string | null; year?: number | null }) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase().trim();
+    return [lead.title, lead.make, lead.model, lead.trim, lead.vin, lead.source, lead.location, lead.year?.toString()]
+      .some((field) => field?.toLowerCase().includes(q));
+  };
+
   const recentOffers = useMemo(() =>
     streetLeads
       .filter((l) => l.estimateHigh || l.estimateLow)
+      .filter(matchesSearch)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 20),
-    [streetLeads]
+    [streetLeads, searchQuery]
   );
 
   const allLeads = useMemo(() => {
@@ -1142,15 +1154,15 @@ export default function Dashboard() {
   const lowProfit = allLeads.filter((l) => getProfit(l) < 1500).length;
 
   const displayLeads = useMemo(() => {
-    if (profitFilter === "all") return allLeads;
-    if (profitFilter === "high") return allLeads.filter((l) => getProfit(l) >= 3000);
-    if (profitFilter === "medium") return allLeads.filter((l) => getProfit(l) >= 1500 && getProfit(l) < 3000);
-    if (profitFilter === "low") return allLeads.filter((l) => getProfit(l) < 1500);
-    if (profitFilter === "street") return allLeads.filter((l) => l.dataSource === "street");
-    if (profitFilter === "auction") return allLeads.filter((l) => l.dataSource === "auction");
-    if (profitFilter === "valuation") return allLeads.filter((l) => l.dataSource === "valuation");
-    return allLeads;
-  }, [allLeads, profitFilter]);
+    let filtered = allLeads;
+    if (profitFilter === "high") filtered = filtered.filter((l) => getProfit(l) >= 3000);
+    else if (profitFilter === "medium") filtered = filtered.filter((l) => getProfit(l) >= 1500 && getProfit(l) < 3000);
+    else if (profitFilter === "low") filtered = filtered.filter((l) => getProfit(l) < 1500);
+    else if (profitFilter === "street") filtered = filtered.filter((l) => l.dataSource === "street");
+    else if (profitFilter === "auction") filtered = filtered.filter((l) => l.dataSource === "auction");
+    else if (profitFilter === "valuation") filtered = filtered.filter((l) => l.dataSource === "valuation");
+    return filtered.filter(matchesSearch);
+  }, [allLeads, profitFilter, searchQuery]);
 
   function toggleFilter(f: ProfitFilter) {
     setProfitFilter((prev) => (prev === f ? "all" : f));
@@ -1205,6 +1217,28 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6 space-y-8">
+
+        {/* ─── Page Search ──────────────────────────────────────────────────────── */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search all listings… (make, model, trim, VIN, location)"
+            data-testid="input-page-search"
+            className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-border bg-card text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500/60 transition-colors"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery("")}
+              data-testid="button-clear-search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
 
         {/* Stat tiles */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3" data-testid="stats-grid">
