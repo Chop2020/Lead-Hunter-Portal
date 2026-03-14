@@ -29,7 +29,13 @@ import {
   EyeOff,
   Sparkles,
   RefreshCw,
+  Pencil,
+  Check,
+  X,
+  MapPin,
+  BarChart2,
 } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -136,6 +142,124 @@ interface AiDamageData {
   photoPositions?: string[];
   findings?: AiFinding[] | null;
   analyzedAt?: string;
+}
+
+interface CityPricePoint {
+  city: string;
+  avgPrice: number;
+  count: number;
+  minPrice: number;
+  maxPrice: number;
+}
+
+interface LocalPulseData {
+  localAnchor: number | null;
+  avgSoldPrice: number | null;
+  sampleSize: number;
+  byCity: CityPricePoint[];
+  priceMin?: number;
+  priceMax?: number;
+  message?: string;
+}
+
+function RegionalHeatMap({ data, vehicleName }: { data: LocalPulseData; vehicleName: string }) {
+  if (!data.avgSoldPrice || data.sampleSize === 0) {
+    return (
+      <Card className="p-5 border-dashed">
+        <div className="flex items-center gap-2 mb-1">
+          <MapPin className="w-4 h-4 text-muted-foreground/50" />
+          <span className="text-sm font-semibold text-muted-foreground">Regional Market — No Data</span>
+        </div>
+        <p className="text-xs text-muted-foreground/60 ml-6">
+          {data.message || "No local sales found for this vehicle in the FL region."}
+        </p>
+      </Card>
+    );
+  }
+
+  const maxBar = Math.max(...(data.byCity.length > 0 ? data.byCity.map(c => c.avgPrice) : [data.avgSoldPrice]));
+  const overallAvg = data.avgSoldPrice;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          <BarChart2 className="w-4 h-4 text-blue-400" />
+          <span className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+            Regional Price Heat Map
+          </span>
+        </div>
+        <div className="text-right">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">FL Avg</p>
+          <p className="text-base font-bold text-blue-400">{formatCurrency(overallAvg)}</p>
+          <p className="text-[10px] text-muted-foreground/60">{data.sampleSize} sale{data.sampleSize !== 1 ? "s" : ""}</p>
+        </div>
+      </div>
+
+      {data.byCity.length > 0 ? (
+        <div className="space-y-2.5">
+          {data.byCity.map((c, i) => {
+            const barPct = Math.round((c.avgPrice / maxBar) * 100);
+            const isAboveAvg = c.avgPrice >= overallAvg;
+            const barColor = isAboveAvg ? "bg-green-500/70" : "bg-orange-500/60";
+            const textColor = isAboveAvg ? "text-green-400" : "text-orange-400";
+            return (
+              <div key={c.city} className="group" data-testid={`heatmap-city-${i}`}>
+                <div className="flex items-center justify-between mb-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <MapPin className="w-3 h-3 text-muted-foreground/50 shrink-0" />
+                    <span className="text-xs font-medium text-foreground/90 truncate max-w-[120px]">{c.city}</span>
+                    <span className="text-[10px] text-muted-foreground/50">({c.count})</span>
+                  </div>
+                  <div className="text-right">
+                    <span className={`text-xs font-bold ${textColor}`}>{formatCurrency(c.avgPrice)}</span>
+                    {c.minPrice !== c.maxPrice && (
+                      <span className="text-[9px] text-muted-foreground/50 ml-1">
+                        {formatCurrency(c.minPrice)}–{formatCurrency(c.maxPrice)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="w-full bg-muted/30 rounded-full h-2 relative">
+                  <div
+                    className={`${barColor} h-2 rounded-full transition-all duration-500`}
+                    style={{ width: `${barPct}%` }}
+                  />
+                  <div
+                    className="absolute top-0 h-2 border-r-2 border-blue-400/60 border-dashed"
+                    style={{ left: `${Math.round((overallAvg / maxBar) * 100)}%` }}
+                    title={`FL Avg: ${formatCurrency(overallAvg)}`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          <p className="text-[10px] text-muted-foreground/50 pt-1 flex items-center gap-1">
+            <span className="inline-block w-4 border-t-2 border-dashed border-blue-400/60" /> = FL Average
+            · <span className="inline-block w-3 h-2 rounded bg-green-500/70" /> Above avg
+            · <span className="inline-block w-3 h-2 rounded bg-orange-500/60" /> Below avg
+          </p>
+        </div>
+      ) : (
+        <div className="text-center py-3">
+          <p className="text-sm font-bold text-blue-400">{formatCurrency(overallAvg)}</p>
+          <p className="text-xs text-muted-foreground/60">avg across {data.sampleSize} FL sales</p>
+          {data.priceMin && data.priceMax && (
+            <p className="text-[10px] text-muted-foreground/50 mt-0.5">
+              Range: {formatCurrency(data.priceMin)} – {formatCurrency(data.priceMax)}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="mt-3 pt-3 border-t border-border/50 flex items-center justify-between">
+        <p className="text-[10px] text-muted-foreground/60">
+          <span className="font-semibold text-muted-foreground">Local Cash Anchor:</span> {formatCurrency(data.localAnchor)}
+        </p>
+        <p className="text-[10px] text-muted-foreground/50">MarketCheck · Central FL</p>
+      </div>
+    </Card>
+  );
 }
 
 const DEDUCTION_OPTIONS: DeductionItem[] = [
@@ -500,6 +624,70 @@ export default function LeadDetail() {
     enabled: !!vin && vin.length >= 11,
   });
 
+  const lead0 = data?.lead;
+  const { data: localPulse, isLoading: pulseLoading } = useQuery<LocalPulseData>({
+    queryKey: ["/api/local-pulse", lead0?.make, lead0?.model, lead0?.year],
+    enabled: !!(lead0?.make && lead0?.model),
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (lead0?.make) params.set("make", lead0.make);
+      if (lead0?.model) params.set("model", lead0.model);
+      if (lead0?.year) params.set("year", String(lead0.year));
+      const res = await fetch(`/api/local-pulse?${params.toString()}`);
+      return res.json();
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const [editMode, setEditMode] = useState(false);
+  const [editFields, setEditFields] = useState<{
+    year: string; make: string; model: string; trim: string;
+    mileage: string; vin: string; price: string;
+    exteriorColor: string; interiorColor: string;
+  }>({ year: "", make: "", model: "", trim: "", mileage: "", vin: "", price: "", exteriorColor: "", interiorColor: "" });
+
+  const openEditMode = useCallback(() => {
+    const l = data?.lead;
+    if (!l) return;
+    setEditFields({
+      year: l.year ? String(l.year) : "",
+      make: l.make || "",
+      model: l.model || "",
+      trim: l.trim || "",
+      mileage: l.mileage ? String(l.mileage) : "",
+      vin: l.vin || "",
+      price: l.price ? String(l.price) : "",
+      exteriorColor: l.exteriorColor || "",
+      interiorColor: l.interiorColor || "",
+    });
+    setEditMode(true);
+  }, [data?.lead]);
+
+  const saveLeadMutation = useMutation({
+    mutationFn: async (fields: typeof editFields) => {
+      const payload: Record<string, any> = {};
+      if (fields.year) payload.year = parseInt(fields.year);
+      if (fields.make) payload.make = fields.make.trim();
+      if (fields.model) payload.model = fields.model.trim();
+      payload.trim = fields.trim.trim() || null;
+      payload.mileage = fields.mileage ? parseInt(fields.mileage) : null;
+      payload.vin = fields.vin.trim() || null;
+      payload.price = fields.price ? parseFloat(fields.price) : null;
+      payload.exteriorColor = fields.exteriorColor.trim() || null;
+      payload.interiorColor = fields.interiorColor.trim() || null;
+      return apiRequest("PATCH", `/api/leads/${leadId}`, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/local-pulse"] });
+      setEditMode(false);
+      toast({ title: "Vehicle details updated", description: "All values have been recalculated." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   const vinDecodeAttempted = useRef(false);
   useEffect(() => {
     const lead = data?.lead;
@@ -732,23 +920,72 @@ export default function LeadDetail() {
               <section data-testid="section-vehicle-info">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
                   <FileText className="w-4 h-4" /> Vehicle Details
+                  <button
+                    onClick={editMode ? () => setEditMode(false) : openEditMode}
+                    className="ml-auto flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-md transition-colors text-muted-foreground hover:text-orange-400 hover:bg-orange-500/10"
+                    data-testid="button-edit-vehicle-details"
+                  >
+                    {editMode ? <><X className="w-3 h-3" />Cancel</> : <><Pencil className="w-3 h-3" />Edit</>}
+                  </button>
                 </h2>
                 <Card className="p-4 space-y-3">
-                  <div className="grid grid-cols-2 gap-3 text-sm">
-                    {[
-                      ["Year", lead.year], ["Make", lead.make], ["Model", lead.model], ["Trim", lead.trim],
-                      ["Mileage", lead.mileage ? `${lead.mileage.toLocaleString()} mi` : null],
-                      ["Ext. Color", lead.exteriorColor], ["Int. Color", lead.interiorColor],
-                      ["Engine", lead.engine], ["Transmission", lead.transmission],
-                      ["Drivetrain", lead.driveType], ["Fuel", lead.fuelType], ["VIN", lead.vin],
-                    ].map(([label, value]) => (
-                      <div key={label as string} className="flex justify-between">
-                        <span className="text-muted-foreground">{label}</span>
-                        <span className="font-medium text-right" data-testid={`text-detail-${(label as string).toLowerCase().replace(/[^a-z]/g, "")}`}>{value || "—"}</span>
+                  {editMode ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2 text-sm">
+                        {([
+                          ["Year", "year", "number"],
+                          ["Make", "make", "text"],
+                          ["Model", "model", "text"],
+                          ["Trim", "trim", "text"],
+                          ["Mileage", "mileage", "number"],
+                          ["VIN", "vin", "text"],
+                          ["Ask Price", "price", "number"],
+                          ["Ext. Color", "exteriorColor", "text"],
+                          ["Int. Color", "interiorColor", "text"],
+                        ] as [string, keyof typeof editFields, string][]).map(([label, field, type]) => (
+                          <div key={field} className="space-y-1">
+                            <label className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</label>
+                            <Input
+                              type={type}
+                              value={editFields[field]}
+                              onChange={e => setEditFields(prev => ({ ...prev, [field]: e.target.value }))}
+                              placeholder={label}
+                              className="h-7 text-xs"
+                              data-testid={`input-edit-${field}`}
+                            />
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                  {(lead.sellerName || lead.sellerPhone) && (
+                      <div className="flex gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          onClick={() => saveLeadMutation.mutate(editFields)}
+                          disabled={saveLeadMutation.isPending}
+                          className="flex-1 bg-orange-600 hover:bg-orange-700 text-white h-8 text-xs"
+                          data-testid="button-save-vehicle-details"
+                        >
+                          <Check className="w-3 h-3 mr-1" />
+                          {saveLeadMutation.isPending ? "Saving…" : "Save & Recalculate"}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 text-sm">
+                      {[
+                        ["Year", lead.year], ["Make", lead.make], ["Model", lead.model], ["Trim", lead.trim],
+                        ["Mileage", lead.mileage ? `${lead.mileage.toLocaleString()} mi` : null],
+                        ["Ext. Color", lead.exteriorColor], ["Int. Color", lead.interiorColor],
+                        ["Engine", lead.engine], ["Transmission", lead.transmission],
+                        ["Drivetrain", lead.driveType], ["Fuel", lead.fuelType], ["VIN", lead.vin],
+                      ].map(([label, value]) => (
+                        <div key={label as string} className="flex justify-between">
+                          <span className="text-muted-foreground">{label}</span>
+                          <span className={`font-medium text-right ${!value ? "text-muted-foreground/40 italic text-xs" : ""}`} data-testid={`text-detail-${(label as string).toLowerCase().replace(/[^a-z]/g, "")}`}>{value || "—"}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {!editMode && (lead.sellerName || lead.sellerPhone) && (
                     <div className="border-t border-border pt-3 mt-3">
                       <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">Seller</p>
                       <div className="flex items-center justify-between text-sm">
@@ -759,9 +996,40 @@ export default function LeadDetail() {
                       </div>
                     </div>
                   )}
+                  {!editMode && !lead.year && !lead.mileage && !lead.vin && (
+                    <div className="pt-2 border-t border-border/50">
+                      <p className="text-xs text-muted-foreground/60 text-center">
+                        Some details are missing.{" "}
+                        <button onClick={openEditMode} className="text-orange-400 hover:underline font-semibold" data-testid="button-fill-details">
+                          Click Edit to fill them in
+                        </button>
+                      </p>
+                    </div>
+                  )}
                 </Card>
               </section>
             </div>
+
+            {/* ─── Regional Price Heat Map ─────────────────────────────────────── */}
+            <section data-testid="section-regional-heatmap">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-blue-400" /> Regional Market — {lead.year} {lead.make} {lead.model}
+              </h2>
+              {pulseLoading ? (
+                <Card className="p-5">
+                  <div className="flex items-center gap-2 text-muted-foreground/60">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span className="text-sm">Fetching regional price data…</span>
+                  </div>
+                </Card>
+              ) : localPulse ? (
+                <RegionalHeatMap data={localPulse} vehicleName={`${lead.year} ${lead.make} ${lead.model}`} />
+              ) : (
+                <Card className="p-5 border-dashed">
+                  <p className="text-sm text-muted-foreground/60">No make/model data available to search regional prices.</p>
+                </Card>
+              )}
+            </section>
 
             {/* ─── Listing Image Wall ─────────────────────────────────────────────── */}
             {(lead.listingPhotos?.length > 0 || lead.listingUrl) && (

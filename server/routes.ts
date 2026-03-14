@@ -4734,12 +4734,22 @@ Return ONLY valid JSON.`;
       }
 
       const listings: any[] = data?.listings || [];
-      const prices = listings
-        .map((l: any) => {
-          const p = l.price || l.sold_price || l.asking_price;
-          return typeof p === "number" ? p : null;
-        })
-        .filter((p): p is number => p !== null && p > 500 && p < 250000);
+
+      const cityMap: Record<string, number[]> = {};
+      const prices: number[] = [];
+
+      for (const l of listings) {
+        const p = l.price || l.sold_price || l.asking_price;
+        if (typeof p !== "number" || p <= 500 || p >= 250000) continue;
+        prices.push(p);
+        const rawCity: string =
+          l.city || l.dealer_city || l.location?.city || l.seller_info?.dealer_city || "";
+        const city = rawCity
+          ? rawCity.trim().replace(/\b\w/g, (c: string) => c.toUpperCase())
+          : "Other FL";
+        if (!cityMap[city]) cityMap[city] = [];
+        cityMap[city].push(p);
+      }
 
       if (prices.length === 0) {
         return res.json({
@@ -4748,6 +4758,7 @@ Return ONLY valid JSON.`;
           sampleSize: 0,
           zips: FL_ZIPS,
           mileageMin,
+          byCity: [],
           message: "No local sales data found for this vehicle in Central FL",
         });
       }
@@ -4756,12 +4767,24 @@ Return ONLY valid JSON.`;
       const avgSoldPrice = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
       const localAnchor = Math.max(0, avgSoldPrice - 500);
 
+      const byCity = Object.entries(cityMap)
+        .map(([city, cityPrices]) => ({
+          city,
+          avgPrice: Math.round(cityPrices.reduce((s, p) => s + p, 0) / cityPrices.length),
+          count: cityPrices.length,
+          minPrice: Math.min(...cityPrices),
+          maxPrice: Math.max(...cityPrices),
+        }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
+
       res.json({
         localAnchor,
         avgSoldPrice,
         sampleSize: prices.length,
         priceMin: prices[0],
         priceMax: prices[prices.length - 1],
+        byCity,
         zips: FL_ZIPS,
         mileageMin,
         make: make || null,
