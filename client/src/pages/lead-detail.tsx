@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -351,6 +351,20 @@ export default function LeadDetail() {
     queryKey: ["/api/recalls", vin],
     enabled: !!vin && vin.length >= 11,
   });
+
+  const vinDecodeAttempted = useRef(false);
+  useEffect(() => {
+    const lead = data?.lead;
+    if (!lead || vinDecodeAttempted.current) return;
+    const hasVin = lead.vin && /^[A-HJ-NPR-Z0-9]{17}$/.test(lead.vin.trim());
+    const missingSpec = !lead.engine && !lead.transmission && !lead.driveType && !lead.fuelType;
+    if (hasVin && missingSpec) {
+      vinDecodeAttempted.current = true;
+      fetch(`/api/leads/${leadId}/decode-vin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) })
+        .then(r => r.ok ? refetchLead() : null)
+        .catch(() => null);
+    }
+  }, [data?.lead?.id, data?.lead?.vin]);
 
   const aiDamageData: AiDamageData | null = useMemo(() => {
     try {

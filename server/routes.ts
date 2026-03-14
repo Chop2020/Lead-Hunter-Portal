@@ -3859,6 +3859,76 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== VIN DECODE → SAVE SPEC TO LEAD =====
+  app.post("/api/leads/:id/decode-vin", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const vin = (req.body.vin || lead.vin || "").trim().toUpperCase();
+      const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
+      if (!vinRegex.test(vin)) return res.status(400).json({ message: "No valid 17-character VIN on this lead" });
+
+      const pick = (...vals: any[]): string | null => {
+        for (const v of vals) {
+          if (v != null && String(v).trim() !== "" && String(v).trim() !== "0") return String(v).trim();
+        }
+        return null;
+      };
+
+      let data: any = null;
+      try {
+        const nhtsaUrl = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
+        const nhtsaRes = await fetch(nhtsaUrl, { signal: AbortSignal.timeout(8000) });
+        if (nhtsaRes.ok) {
+          const nhtsaJson = await nhtsaRes.json();
+          if (nhtsaJson.Results?.[0]) data = nhtsaJson.Results[0];
+        }
+      } catch (nhtsaErr: any) {
+        log(`NHTSA vPIC failed for lead ${id}: ${nhtsaErr.message}`, "vin");
+      }
+
+      if (!data) return res.status(502).json({ message: "NHTSA VIN decode unavailable, try again later" });
+
+      const engineCyl = pick(data.EngineCylinders);
+      const engineDisp = pick(data.DisplacementL);
+      const engineModel = pick(data.EngineModel);
+      const engineStr = [
+        engineDisp ? `${engineDisp}L` : null,
+        engineCyl ? `${engineCyl}-Cyl` : null,
+        engineModel || null,
+      ].filter(Boolean).join(" ") || pick(data.FuelTypePrimary) || null;
+
+      const updates: Record<string, any> = {
+        engine: engineStr,
+        transmission: pick(data.TransmissionStyle, data.TransmissionSpeeds),
+        driveType: pick(data.DriveType),
+        fuelType: pick(data.FuelTypePrimary),
+        bodyStyle: pick(data.BodyClass, data.VehicleType),
+      };
+
+      if (!lead.year && pick(data.ModelYear)) updates.year = parseInt(pick(data.ModelYear)!);
+      if (!lead.make && pick(data.Make)) updates.make = pick(data.Make);
+      if (!lead.model && pick(data.Model)) updates.model = pick(data.Model);
+      if (!lead.trim && pick(data.Trim)) updates.trim = pick(data.Trim);
+
+      const nonNullUpdates = Object.fromEntries(Object.entries(updates).filter(([_, v]) => v != null));
+      if (Object.keys(nonNullUpdates).length === 0) {
+        return res.json({ message: "VIN decoded but no new spec data returned by NHTSA", lead });
+      }
+
+      const updated = await storage.updateLead(id, nonNullUpdates);
+      log(`VIN decode spec saved for lead ${id}: ${JSON.stringify(nonNullUpdates)}`, "vin");
+      res.json({ message: "Vehicle spec updated", updated: nonNullUpdates, lead: updated });
+    } catch (error: any) {
+      log(`decode-vin error for lead: ${error.message}`, "vin");
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.patch("/api/leads/:id/pipeline", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id as string);
