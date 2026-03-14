@@ -3487,56 +3487,90 @@ Return ONLY valid JSON.`;
       const vin = req.params.vin as string;
       if (!vin || vin.length < 11) return res.status(400).json({ message: "Valid VIN required" });
 
-      const recallRes = await fetch(
-        `https://api.nhtsa.gov/recalls/recallsByVehicle?make=&model=&modelYear=&vinNumber=${encodeURIComponent(vin)}`
-      );
+      // Step 1: Decode the VIN to extract make / model / year via NHTSA vPIC
+      let make = (req.query.make as string) || "";
+      let model = (req.query.model as string) || "";
+      let year = (req.query.year as string) || "";
 
-      let recalls: any[] = [];
-      if (recallRes.ok) {
-        const data = await recallRes.json();
-        if (data?.results) {
-          recalls = data.results.map((r: any) => {
-            const component = (r.Component || "").toUpperCase();
-            const consequence = (r.Consequence || "").toLowerCase();
-            let severity: "Critical" | "Standard" | "Information" = "Standard";
-            if (
-              consequence.includes("crash") ||
-              consequence.includes("fire") ||
-              consequence.includes("injury") ||
-              consequence.includes("death") ||
-              component.includes("AIR BAG") ||
-              component.includes("FUEL") ||
-              component.includes("STEERING") ||
-              component.includes("BRAKE")
-            ) {
-              severity = "Critical";
-            } else if (
-              consequence.includes("warning") ||
-              consequence.includes("information") ||
-              component.includes("LABEL") ||
-              component.includes("COMPLIANCE")
-            ) {
-              severity = "Information";
+      if (!make || !model || !year) {
+        try {
+          const vinRes = await fetch(
+            `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${encodeURIComponent(vin.trim())}?format=json`,
+            { signal: AbortSignal.timeout(6000) }
+          );
+          if (vinRes.ok) {
+            const vinData = await vinRes.json();
+            const r = vinData?.Results?.[0];
+            if (r) {
+              make = make || r.Make || "";
+              model = model || r.Model || "";
+              year = year || r.ModelYear || "";
             }
-            return {
-              campaignNumber: r.NHTSACampaignNumber || null,
-              component: r.Component || null,
-              summary: r.Summary || null,
-              consequence: r.Consequence || null,
-              remedy: r.Remedy || null,
-              reportDate: r.ReportReceivedDate || null,
-              manufacturer: r.Manufacturer || null,
-              severity,
-            };
-          });
+          }
+        } catch (vinErr) {
+          log(`VIN decode for recall lookup failed: ${(vinErr as Error).message}`, "nhtsa");
         }
       }
 
+      // Step 2: Fetch recalls using make/model/year (correct NHTSA endpoint)
+      let recalls: any[] = [];
+
+      if (make && model && year) {
+        try {
+          const recallRes = await fetch(
+            `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`,
+            { signal: AbortSignal.timeout(8000) }
+          );
+          if (recallRes.ok) {
+            const data = await recallRes.json();
+            if (data?.results) {
+              recalls = data.results.map((r: any) => {
+                const component = (r.Component || "").toUpperCase();
+                const consequence = (r.Consequence || "").toLowerCase();
+                let severity: "Critical" | "Standard" | "Information" = "Standard";
+                if (
+                  consequence.includes("crash") ||
+                  consequence.includes("fire") ||
+                  consequence.includes("injury") ||
+                  consequence.includes("death") ||
+                  component.includes("AIR BAG") ||
+                  component.includes("FUEL") ||
+                  component.includes("STEERING") ||
+                  component.includes("BRAKE")
+                ) {
+                  severity = "Critical";
+                } else if (
+                  consequence.includes("warning") ||
+                  consequence.includes("information") ||
+                  component.includes("LABEL") ||
+                  component.includes("COMPLIANCE")
+                ) {
+                  severity = "Information";
+                }
+                return {
+                  campaignNumber: r.NHTSACampaignNumber || null,
+                  component: r.Component || null,
+                  summary: r.Summary || null,
+                  consequence: r.Consequence || null,
+                  remedy: r.Remedy || null,
+                  reportDate: r.ReportReceivedDate || null,
+                  manufacturer: r.Manufacturer || null,
+                  severity,
+                };
+              });
+            }
+          }
+        } catch (fetchErr) {
+          log(`NHTSA recall fetch failed: ${(fetchErr as Error).message}`, "nhtsa");
+        }
+      }
+
+      const decodedFor = make && model && year ? `${year} ${make} ${model}` : null;
       const critical = recalls.filter(r => r.severity === "Critical");
       const standard = recalls.filter(r => r.severity === "Standard");
       const information = recalls.filter(r => r.severity === "Information");
 
-      res.json({ recalls, critical, standard, information, totalCount: recalls.length });
+      res.json({ recalls, critical, standard, information, totalCount: recalls.length, decodedFor });
     } catch (error: any) {
       log(`NHTSA recall lookup error: ${error.message}`, "nhtsa");
       res.status(500).json({ message: error.message });

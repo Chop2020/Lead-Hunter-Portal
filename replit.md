@@ -35,7 +35,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles all persistent storage, i
 -   **Lead History Storage**: Organizes and stores uploaded street-lead photos per lead for visual archiving.
 -   **Sentinel (Command Center)**: A split-pane interface providing real-time lead feeds, detailed lead intelligence (Vision AI, Landed Cost, Exit Prices, Market Intel), an interactive map, and monitoring for street leads.
 -   **Financial & Paperwork**: Includes ADJ MMR Override, a Florida-specific Finance Engine, Dealer Profiles, and PDF generation for sales documents.
--   **HiBid Auction Integration**: Scrapes HiBid for leads and auction comparables, including buyer's premium calculations.
+-   **HiBid Auction Integration**: Scrapes HiBid for leads and auction comparables, including buyer's premium calculations. Results stored in `auction_comps` table and available via `GET /api/auction-comps?make=&model=&yearMin=&yearMax=`. Checkboxes in both Lead Hunter and Classic Hunter source selectors.
 -   **Listing Image Wall**: Displays all scraped listing photos in a responsive, lazy-loaded grid with original listing links, using a proxy for hotlink-blocked images.
 -   **Reliability Scout**: Uses SerpAPI and NHTSA for known issues and safety recalls, integrating repair costs into the Recon Buffer.
 -   **Market Intelligence**: Utilizes Apify to scrape Cars.com for market data, including Days on Market and Liquidity Scores.
@@ -52,7 +52,7 @@ A PostgreSQL database, managed by Drizzle ORM, handles all persistent storage, i
 -   **OpenAI GPT-4o-mini**: For AI analysis (seller motivation, valuation, VIN OCR, Vision AI damage detection).
 -   **Twilio**: For SMS communication.
 -   **SerpAPI (Google Search)**: For Google-based MSRP lookups and regional data.
--   **NHTSA vPIC API**: For VIN decoding and vehicle data.
+-   **NHTSA vPIC API**: For VIN decoding and vehicle data. The `/api/recalls/:vin` endpoint first decodes the VIN via vPIC to extract make/model/year, then calls `recallsByVehicle` with those values (the correct NHTSA endpoint). Supports optional `?make=&model=&year=` query params to bypass VIN decode.
 -   **Google Sheets API**: For exporting leads.
 -   **Drizzle ORM**: For database management.
 -   **`ws` library**: For WebSocket communication.
