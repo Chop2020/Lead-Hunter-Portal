@@ -584,12 +584,17 @@ async function runDirectApifyScrape(
               const junkWords = ['wanted', 'looking for', 'iso ', 'in search of', 'wtb', 'will buy', 'hiring', 'job', 'room for rent', 'apartment', 'house for', 'land for'];
               if (junkWords.some(w => lower.includes(w))) return;
               seenTitles.add(title);
+              const imgEl = $el.find('img').first();
+              const imgSrc = imgEl.attr('src') || imgEl.attr('data-src') || imgEl.attr('srcset')?.split(' ')[0] || null;
+              const thumbUrl = imgSrc && imgSrc.startsWith('http') ? imgSrc.replace(/_\d+x\d+\./, '_600x450.') : null;
               results.push({
                 title,
                 price: price || 'No price listed',
                 url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
                 location: location || '${area}',
                 source: 'craigslist',
+                image: thumbUrl,
+                images: thumbUrl ? [thumbUrl] : [],
               });
             });
             return results;
@@ -2368,12 +2373,17 @@ Respond ONLY with valid JSON (no markdown):
                   const junkWords = ['wanted', 'looking for', 'iso ', 'in search of', 'wtb', 'will buy', 'hiring', 'job', 'room for rent', 'apartment', 'house for', 'land for'];
                   if (junkWords.some(w => lower.includes(w))) return;
                   seenTitles.add(title);
+                  const imgEl = $el.find('img').first();
+                  const imgSrc = imgEl.attr('src') || imgEl.attr('data-src') || imgEl.attr('srcset')?.split(' ')[0] || null;
+                  const thumbUrl = imgSrc && imgSrc.startsWith('http') ? imgSrc.replace(/_\d+x\d+\./, '_600x450.') : null;
                   results.push({
                     title,
                     price: price || 'No price listed',
                     url: link.startsWith('http') ? link : request.url.split('/search')[0] + link,
                     location: location || '${area}',
                     source: 'craigslist',
+                    image: thumbUrl,
+                    images: thumbUrl ? [thumbUrl] : [],
                   });
                 });
                 return results;
@@ -3855,6 +3865,98 @@ Return ONLY valid JSON.`;
       broadcastToClients({ type: "lead_update", data: { leadId: id } });
       res.json(updated || { id, ...updates, success: true });
     } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== FETCH LISTING PHOTOS FROM ORIGINAL URL =====
+  app.post("/api/leads/:id/fetch-listing-photos", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const listingUrl = lead.listingUrl || lead.url;
+      if (!listingUrl) return res.status(400).json({ message: "No listing URL on this lead" });
+
+      const photos: string[] = [];
+
+      try {
+        const htmlRes = await fetch(listingUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+
+        if (!htmlRes.ok) {
+          return res.status(502).json({ message: `Listing page returned ${htmlRes.status}` });
+        }
+
+        const html = await htmlRes.text();
+
+        // Craigslist: images in JSON blob — "url":"https://images.craigslist.org/..."
+        if (listingUrl.includes("craigslist.org")) {
+          const clMatches = html.matchAll(/"url":"(https:\/\/images\.craigslist\.org\/[^"]+)"/g);
+          const seen = new Set<string>();
+          for (const m of clMatches) {
+            // Upgrade to largest available size
+            const fullSize = m[1].replace(/_\d+x\d+\./, "_600x450.");
+            if (!seen.has(fullSize)) { seen.add(fullSize); photos.push(fullSize); }
+          }
+          // Also check imgList pattern
+          const imgListMatch = html.match(/var imgList\s*=\s*(\[.*?\]);/s);
+          if (imgListMatch) {
+            try {
+              const imgList: any[] = JSON.parse(imgListMatch[1]);
+              for (const img of imgList) {
+                const u = img.url || img.src;
+                if (u && u.startsWith("http")) {
+                  const full = u.replace(/_\d+x\d+\./, "_600x450.");
+                  if (!seen.has(full)) { seen.add(full); photos.push(full); }
+                }
+              }
+            } catch {}
+          }
+        }
+
+        // Facebook Marketplace: og:image tags and JSON image arrays
+        if (listingUrl.includes("facebook.com")) {
+          const ogMatches = html.matchAll(/<meta property="og:image(?::secure_url)?" content="([^"]+)"/g);
+          for (const m of ogMatches) {
+            const u = m[1].replace(/&amp;/g, "&");
+            if (u.startsWith("http") && !photos.includes(u)) photos.push(u);
+          }
+        }
+
+        // Generic: find all img src that look like real photos (not icons/logos)
+        if (photos.length === 0) {
+          const imgMatches = html.matchAll(/<img[^>]+src="(https?:\/\/[^"]+\.(jpg|jpeg|png|webp)[^"]*)"/gi);
+          for (const m of imgMatches) {
+            const u = m[1];
+            if (u.length > 30 && !u.includes("logo") && !u.includes("icon") && !u.includes("avatar") && !u.includes("profile")) {
+              if (photos.length < 20 && !photos.includes(u)) photos.push(u);
+            }
+          }
+        }
+      } catch (fetchErr: any) {
+        log(`Listing photo fetch failed for lead ${id}: ${fetchErr.message}`, "photos");
+        return res.status(502).json({ message: `Could not reach listing: ${fetchErr.message}` });
+      }
+
+      if (photos.length === 0) {
+        return res.json({ message: "Listing page loaded but no photos found (listing may have expired)", photos: [] });
+      }
+
+      const updated = await storage.updateLead(id, { listingPhotos: photos.slice(0, 20) });
+      log(`Fetched ${photos.length} listing photos for lead ${id}`, "photos");
+      res.json({ message: `Found ${photos.length} photos`, photos: photos.slice(0, 20), lead: updated });
+    } catch (error: any) {
+      log(`fetch-listing-photos error: ${error.message}`, "photos");
       res.status(500).json({ message: error.message });
     }
   });

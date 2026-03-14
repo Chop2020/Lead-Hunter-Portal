@@ -616,44 +616,99 @@ export default function LeadDetail() {
             </div>
 
             {/* ─── Listing Image Wall ─────────────────────────────────────────────── */}
-            {lead.listingPhotos && lead.listingPhotos.length > 0 && (
+            {(lead.listingPhotos?.length > 0 || lead.listingUrl) && (
               <section data-testid="section-listing-image-wall">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
                   <Camera className="w-4 h-4" /> Listing Photos
                   <span className="text-xs font-normal normal-case text-muted-foreground/70">
                     ({lead.listingPhotos.length} scraped from {lead.source || "marketplace"})
                   </span>
-                  {lead.listingUrl && (
-                    <a href={lead.listingUrl} target="_blank" rel="noopener noreferrer" className="ml-auto text-xs text-orange-400 hover:underline flex items-center gap-1">
-                      View original listing →
-                    </a>
-                  )}
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2" data-testid="listing-image-wall-grid">
-                  {lead.listingPhotos.map((photo, i) => (
-                    <a
-                      key={i}
-                      href={photo}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="aspect-[4/3] rounded-lg overflow-hidden block border border-border bg-muted/20 hover:border-orange-400/40 transition-colors"
-                      data-testid={`img-listing-${i}`}
-                    >
-                      <img
-                        src={photo}
-                        alt={`Listing photo ${i + 1}`}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          const img = e.currentTarget;
-                          if (!img.src.includes("/api/proxy-image")) {
-                            img.src = `/api/proxy-image?url=${encodeURIComponent(photo)}`;
+                  <div className="ml-auto flex items-center gap-2">
+                    {(lead.listingUrl || lead.url) && (
+                      <button
+                        data-testid="button-fetch-listing-photos"
+                        onClick={async () => {
+                          const btn = document.querySelector('[data-testid="button-fetch-listing-photos"]') as HTMLButtonElement;
+                          if (btn) { btn.disabled = true; btn.textContent = "Fetching…"; }
+                          try {
+                            const r = await fetch(`/api/leads/${leadId}/fetch-listing-photos`, { method: "POST" });
+                            const d = await r.json();
+                            if (r.ok && d.photos?.length > 0) {
+                              refetchLead();
+                            } else {
+                              if (btn) btn.textContent = d.message?.includes("expired") ? "Listing expired" : "No photos found";
+                              setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = "Fetch from listing"; } }, 3000);
+                            }
+                          } catch {
+                            if (btn) { btn.disabled = false; btn.textContent = "Fetch from listing"; }
                           }
                         }}
-                      />
-                    </a>
-                  ))}
-                </div>
+                        className="text-xs text-blue-400 hover:text-blue-300 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        {lead.listingPhotos.length === 0 ? "Fetch from listing" : "Refresh photos"}
+                      </button>
+                    )}
+                    {lead.listingUrl && (
+                      <a href={lead.listingUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-orange-400 hover:underline flex items-center gap-1">
+                        View original →
+                      </a>
+                    )}
+                  </div>
+                </h2>
+                {lead.listingPhotos.length === 0 && (lead.listingUrl || lead.url) ? (
+                  <Card className="p-6 text-center border-dashed" data-testid="no-listing-photos-placeholder">
+                    <Camera className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
+                    <p className="text-sm text-muted-foreground mb-3">No listing photos captured during scrape</p>
+                    <button
+                      data-testid="button-fetch-listing-photos-empty"
+                      onClick={async () => {
+                        const btn = document.querySelector('[data-testid="button-fetch-listing-photos-empty"]') as HTMLButtonElement;
+                        if (btn) { btn.disabled = true; btn.textContent = "Fetching photos from listing…"; }
+                        try {
+                          const r = await fetch(`/api/leads/${leadId}/fetch-listing-photos`, { method: "POST" });
+                          const d = await r.json();
+                          if (r.ok && d.photos?.length > 0) {
+                            refetchLead();
+                          } else {
+                            if (btn) btn.textContent = d.message || "No photos found";
+                            setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = "Try fetching listing photos"; } }, 3000);
+                          }
+                        } catch {
+                          if (btn) { btn.disabled = false; btn.textContent = "Try fetching listing photos"; }
+                        }
+                      }}
+                      className="text-xs bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-600/30 rounded px-3 py-1.5 cursor-pointer transition-colors"
+                    >
+                      Try fetching listing photos
+                    </button>
+                  </Card>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2" data-testid="listing-image-wall-grid">
+                    {lead.listingPhotos.map((photo, i) => (
+                      <a
+                        key={i}
+                        href={photo}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="aspect-[4/3] rounded-lg overflow-hidden block border border-border bg-muted/20 hover:border-orange-400/40 transition-colors"
+                        data-testid={`img-listing-${i}`}
+                      >
+                        <img
+                          src={photo}
+                          alt={`Listing photo ${i + 1}`}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (!img.src.includes("/api/proxy-image")) {
+                              img.src = `/api/proxy-image?url=${encodeURIComponent(photo)}`;
+                            }
+                          }}
+                        />
+                      </a>
+                    ))}
+                  </div>
+                )}
               </section>
             )}
 
