@@ -621,10 +621,10 @@ export default function LeadDetail() {
                 <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
                   <Camera className="w-4 h-4" /> Listing Photos
                   <span className="text-xs font-normal normal-case text-muted-foreground/70">
-                    ({lead.listingPhotos.length} scraped from {lead.source || "marketplace"})
+                    ({(lead.listingPhotos ?? []).length} scraped from {lead.source || "marketplace"})
                   </span>
                   <div className="ml-auto flex items-center gap-2">
-                    {(lead.listingUrl || lead.url) && (
+                    {lead.listingUrl && (
                       <button
                         data-testid="button-fetch-listing-photos"
                         onClick={async () => {
@@ -645,7 +645,7 @@ export default function LeadDetail() {
                         }}
                         className="text-xs text-blue-400 hover:text-blue-300 hover:underline cursor-pointer bg-transparent border-0 p-0"
                       >
-                        {lead.listingPhotos.length === 0 ? "Fetch from listing" : "Refresh photos"}
+                        {(lead.listingPhotos ?? []).length === 0 ? "Fetch from listing" : "Refresh photos"}
                       </button>
                     )}
                     {lead.listingUrl && (
@@ -655,7 +655,7 @@ export default function LeadDetail() {
                     )}
                   </div>
                 </h2>
-                {lead.listingPhotos.length === 0 && (lead.listingUrl || lead.url) ? (
+                {(lead.listingPhotos ?? []).length === 0 && lead.listingUrl ? (
                   <Card className="p-6 text-center border-dashed" data-testid="no-listing-photos-placeholder">
                     <Camera className="w-8 h-8 mx-auto mb-2 text-muted-foreground/40" />
                     <p className="text-sm text-muted-foreground mb-3">No listing photos captured during scrape</p>
@@ -684,7 +684,7 @@ export default function LeadDetail() {
                   </Card>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2" data-testid="listing-image-wall-grid">
-                    {lead.listingPhotos.map((photo, i) => (
+                    {(lead.listingPhotos ?? []).map((photo, i) => (
                       <a
                         key={i}
                         href={photo}

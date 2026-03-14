@@ -28,6 +28,8 @@ export interface IStorage {
   deleteScrape(id: number): Promise<void>;
   getLeadsByIds(ids: number[]): Promise<Lead[]>;
   updateLead(id: number, updates: Partial<InsertLead>): Promise<Lead | undefined>;
+  deleteLeads(ids: number[]): Promise<void>;
+  bulkUpdateLeadStatus(ids: number[], pipelineStatus: string): Promise<void>;
   createAiActivity(entry: InsertAiActivity): Promise<AiActivity>;
   getRecentAiActivity(limit?: number): Promise<AiActivity[]>;
   createAuditLog(entry: InsertAuditLog): Promise<AuditLog>;
@@ -144,6 +146,16 @@ export class DatabaseStorage implements IStorage {
   async updateLead(id: number, updates: Partial<InsertLead>): Promise<Lead | undefined> {
     const result = await db.update(leads).set(updates).where(eq(leads.id, id)).returning();
     return result[0];
+  }
+
+  async deleteLeads(ids: number[]): Promise<void> {
+    if (ids.length === 0) return;
+    await db.delete(leads).where(inArray(leads.id, ids));
+  }
+
+  async bulkUpdateLeadStatus(ids: number[], pipelineStatus: string): Promise<void> {
+    if (ids.length === 0) return;
+    await db.update(leads).set({ pipelineStatus }).where(inArray(leads.id, ids));
   }
 
   async createAiActivity(entry: InsertAiActivity): Promise<AiActivity> {

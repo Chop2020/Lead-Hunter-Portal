@@ -3809,6 +3809,39 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== BULK DELETE LEADS =====
+  app.delete("/api/leads/bulk", async (req: Request, res: Response) => {
+    try {
+      const { ids } = req.body as { ids: number[] };
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array required" });
+      }
+      const cleaned = ids.map(Number).filter((n) => !isNaN(n));
+      await storage.deleteLeads(cleaned);
+      log(`Bulk deleted ${cleaned.length} leads`, "leads");
+      res.json({ deleted: cleaned.length });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== BULK STATUS UPDATE =====
+  app.patch("/api/leads/bulk-status", async (req: Request, res: Response) => {
+    try {
+      const { ids, pipelineStatus } = req.body as { ids: number[]; pipelineStatus: string };
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array required" });
+      }
+      if (!pipelineStatus) return res.status(400).json({ message: "pipelineStatus required" });
+      const cleaned = ids.map(Number).filter((n) => !isNaN(n));
+      await storage.bulkUpdateLeadStatus(cleaned, pipelineStatus);
+      log(`Bulk status update: ${cleaned.length} leads → ${pipelineStatus}`, "leads");
+      res.json({ updated: cleaned.length, pipelineStatus });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.patch("/api/leads/:id", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id as string);
@@ -3878,7 +3911,7 @@ Return ONLY valid JSON.`;
       const lead = await storage.getLeadById(id);
       if (!lead) return res.status(404).json({ message: "Lead not found" });
 
-      const listingUrl = lead.listingUrl || lead.url;
+      const listingUrl = lead.listingUrl;
       if (!listingUrl) return res.status(400).json({ message: "No listing URL on this lead" });
 
       const photos: string[] = [];
@@ -3901,15 +3934,14 @@ Return ONLY valid JSON.`;
 
         // Craigslist: images in JSON blob — "url":"https://images.craigslist.org/..."
         if (listingUrl.includes("craigslist.org")) {
-          const clMatches = html.matchAll(/"url":"(https:\/\/images\.craigslist\.org\/[^"]+)"/g);
+          const clMatches = Array.from(html.matchAll(/"url":"(https:\/\/images\.craigslist\.org\/[^"]+)"/g));
           const seen = new Set<string>();
           for (const m of clMatches) {
-            // Upgrade to largest available size
             const fullSize = m[1].replace(/_\d+x\d+\./, "_600x450.");
             if (!seen.has(fullSize)) { seen.add(fullSize); photos.push(fullSize); }
           }
-          // Also check imgList pattern
-          const imgListMatch = html.match(/var imgList\s*=\s*(\[.*?\]);/s);
+          // Also check imgList pattern (use [\s\S] instead of /s flag for compatibility)
+          const imgListMatch = html.match(/var imgList\s*=\s*(\[[\s\S]*?\]);/);
           if (imgListMatch) {
             try {
               const imgList: any[] = JSON.parse(imgListMatch[1]);
@@ -3924,9 +3956,9 @@ Return ONLY valid JSON.`;
           }
         }
 
-        // Facebook Marketplace: og:image tags and JSON image arrays
+        // Facebook Marketplace: og:image tags
         if (listingUrl.includes("facebook.com")) {
-          const ogMatches = html.matchAll(/<meta property="og:image(?::secure_url)?" content="([^"]+)"/g);
+          const ogMatches = Array.from(html.matchAll(/<meta property="og:image(?::secure_url)?" content="([^"]+)"/g));
           for (const m of ogMatches) {
             const u = m[1].replace(/&amp;/g, "&");
             if (u.startsWith("http") && !photos.includes(u)) photos.push(u);
@@ -3935,7 +3967,7 @@ Return ONLY valid JSON.`;
 
         // Generic: find all img src that look like real photos (not icons/logos)
         if (photos.length === 0) {
-          const imgMatches = html.matchAll(/<img[^>]+src="(https?:\/\/[^"]+\.(jpg|jpeg|png|webp)[^"]*)"/gi);
+          const imgMatches = Array.from(html.matchAll(/<img[^>]+src="(https?:\/\/[^"]+\.(jpg|jpeg|png|webp)[^"]*)"/gi));
           for (const m of imgMatches) {
             const u = m[1];
             if (u.length > 30 && !u.includes("logo") && !u.includes("icon") && !u.includes("avatar") && !u.includes("profile")) {

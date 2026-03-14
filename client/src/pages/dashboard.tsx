@@ -587,7 +587,7 @@ function PhotoLightbox({ photos, positions, initialIndex, onClose }: {
 
 // ─── Triage Deal Sheet (per-lead expandable panel) ───────────────────────────
 
-function TriageDealSheet({ lead }: { lead: DashboardLead }) {
+function TriageDealSheet({ lead, selected = false, onToggle, selectMode = false }: { lead: DashboardLead; selected?: boolean; onToggle?: () => void; selectMode?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -666,13 +666,27 @@ function TriageDealSheet({ lead }: { lead: DashboardLead }) {
   };
 
   return (
-    <div className="border border-border rounded-xl overflow-hidden" data-testid={`triage-sheet-${lead.id}`}>
+    <div className={`border rounded-xl overflow-hidden transition-colors ${selected ? "border-blue-500/60 bg-blue-500/5" : "border-border"}`} data-testid={`triage-sheet-${lead.id}`}>
       {/* Header row */}
-      <button
-        className="w-full px-3 sm:px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
-        onClick={() => setExpanded((e) => !e)}
-        data-testid={`button-expand-triage-${lead.id}`}
-      >
+      <div className="flex items-stretch">
+        {selectMode && (
+          <button
+            className="flex items-center justify-center px-3 bg-card hover:bg-muted/10 transition-colors border-r border-border shrink-0"
+            onClick={(e) => { e.stopPropagation(); onToggle?.(); }}
+            data-testid={`checkbox-triage-select-${lead.id}`}
+            aria-label={selected ? "Deselect lead" : "Select lead"}
+          >
+            {selected
+              ? <CheckSquare className="w-4 h-4 text-blue-400" />
+              : <Square className="w-4 h-4 text-muted-foreground" />
+            }
+          </button>
+        )}
+        <button
+          className="flex-1 px-3 sm:px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
+          onClick={() => setExpanded((e) => !e)}
+          data-testid={`button-expand-triage-${lead.id}`}
+        >
         <div className="flex items-start justify-between gap-2">
           {/* Left: chevron + title */}
           <div className="flex items-start gap-2.5 min-w-0">
@@ -714,7 +728,8 @@ function TriageDealSheet({ lead }: { lead: DashboardLead }) {
             </div>
           </div>
         </div>
-      </button>
+        </button>
+      </div>
 
       {/* Expanded panel */}
       {expanded && (
@@ -950,6 +965,70 @@ export default function Dashboard() {
   const [fastCashMsg, setFastCashMsg] = useState("");
   const [fastCashSafeBuy, setFastCashSafeBuy] = useState(0);
   const [sentLeadIds, setSentLeadIds] = useState<Record<number, { sentAt: Date; followUpAt: Date }>>({});
+
+  // ── Multi-select state ──────────────────────────────────────────────────────
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showStatusDialog, setShowStatusDialog] = useState(false);
+  const [bulkTargetStatus, setBulkTargetStatus] = useState("Passed");
+
+  const toggleSelectMode = () => {
+    setSelectMode((m) => !m);
+    setSelectedLeadIds(new Set());
+  };
+  const toggleLeadSelect = (id: number) =>
+    setSelectedLeadIds((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  const selectAll = () => {
+    const allIds = [...recentOffers.map((l) => l.id), ...displayLeads.map((l) => l.id)];
+    setSelectedLeadIds(new Set(allIds));
+  };
+  const clearSelection = () => setSelectedLeadIds(new Set());
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: () => apiRequest("DELETE", "/api/leads/bulk", { ids: Array.from(selectedLeadIds) }),
+    onSuccess: () => {
+      toast({ title: `Deleted ${selectedLeadIds.size} leads` });
+      setSelectedLeadIds(new Set());
+      setShowDeleteConfirm(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+    },
+    onError: () => toast({ title: "Delete failed", variant: "destructive" }),
+  });
+
+  const bulkStatusMutation = useMutation({
+    mutationFn: () => apiRequest("PATCH", "/api/leads/bulk-status", { ids: Array.from(selectedLeadIds), pipelineStatus: bulkTargetStatus }),
+    onSuccess: () => {
+      toast({ title: `${selectedLeadIds.size} leads moved to "${bulkTargetStatus}"` });
+      setSelectedLeadIds(new Set());
+      setShowStatusDialog(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+    },
+    onError: () => toast({ title: "Status update failed", variant: "destructive" }),
+  });
+
+  const bulkExportMutation = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/sheets/export", { leadIds: Array.from(selectedLeadIds) }),
+    onSuccess: (data: any) => {
+      toast({ title: `Exported ${data.leadsExported} leads to Google Sheets` });
+      if (data.spreadsheetUrl) window.open(data.spreadsheetUrl, "_blank");
+    },
+    onError: () => toast({ title: "Export failed", variant: "destructive" }),
+  });
+
+  const buildEmailBody = () => {
+    const sel = [...recentOffers, ...displayLeads].filter((l) => selectedLeadIds.has(l.id));
+    const lines = sel.map((l) =>
+      `${l.title} | ${l.mileage ? l.mileage.toLocaleString() + " mi" : "?"} | $${l.price?.toLocaleString() ?? "—"} | ${l.source} | ${l.sellerPhone ?? ""}`
+    );
+    return encodeURIComponent("Selected Leads:\n\n" + lines.join("\n"));
+  };
 
   const fastCashMutation = useMutation({
     mutationFn: (leadId: number) => apiRequest("POST", `/api/leads/${leadId}/fast-cash-sms`, {}),
@@ -1361,7 +1440,12 @@ export default function Dashboard() {
             <h2 className="text-lg font-bold flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-purple-400" /> Triage Deal Sheet
             </h2>
-            <span className="text-xs text-muted-foreground">{recentOffers.length} street lead{recentOffers.length !== 1 ? "s" : ""} · click to expand</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{recentOffers.length} street lead{recentOffers.length !== 1 ? "s" : ""} · click to expand</span>
+              <Button size="sm" variant={selectMode ? "default" : "outline"} className="h-7 px-2.5 text-xs" onClick={toggleSelectMode} data-testid="button-toggle-select-mode">
+                <CheckSquare className="w-3 h-3 mr-1" />{selectMode ? "Cancel" : "Select"}
+              </Button>
+            </div>
           </div>
           {recentOffers.length === 0 ? (
             <Card className="p-8 text-center">
@@ -1370,7 +1454,13 @@ export default function Dashboard() {
           ) : (
             <div className="space-y-2">
               {recentOffers.map((lead) => (
-                <TriageDealSheet key={lead.id} lead={lead} />
+                <TriageDealSheet
+                  key={lead.id}
+                  lead={lead}
+                  selectMode={selectMode}
+                  selected={selectedLeadIds.has(lead.id)}
+                  onToggle={() => toggleLeadSelect(lead.id)}
+                />
               ))}
             </div>
           )}
@@ -1387,10 +1477,15 @@ export default function Dashboard() {
                 </span>
               )}
             </h2>
-            <div className="flex items-center gap-3 text-[10px]">
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-green-500" /> &gt; $3,000</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> $1,500–$3,000</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> &lt; $1,500</span>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 text-[10px]">
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-green-500" /> &gt; $3,000</span>
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> $1,500–$3,000</span>
+                <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> &lt; $1,500</span>
+              </div>
+              <Button size="sm" variant={selectMode ? "default" : "outline"} className="h-7 px-2.5 text-xs" onClick={toggleSelectMode} data-testid="button-toggle-select-grid">
+                <CheckSquare className="w-3 h-3 mr-1" />{selectMode ? "Cancel" : "Select"}
+              </Button>
             </div>
           </div>
 
@@ -1411,6 +1506,20 @@ export default function Dashboard() {
               <table className="w-full text-sm" data-testid="table-evaluation-grid">
                 <thead>
                   <tr className="bg-muted/30 text-xs uppercase tracking-wider text-muted-foreground">
+                    {selectMode && (
+                      <th className="px-3 py-3 w-10">
+                        <button
+                          onClick={selectedLeadIds.size === displayLeads.length ? clearSelection : selectAll}
+                          className="flex items-center"
+                          data-testid="checkbox-select-all-grid"
+                          title="Select/deselect all"
+                        >
+                          {selectedLeadIds.size > 0 && selectedLeadIds.size === displayLeads.length
+                            ? <CheckSquare className="w-4 h-4 text-blue-400" />
+                            : <Square className="w-4 h-4 text-muted-foreground" />}
+                        </button>
+                      </th>
+                    )}
                     <th className="text-left px-4 py-3 font-semibold cursor-pointer hover:text-foreground" onClick={() => toggleSort("title")} data-testid="sort-title">
                       <span className="inline-flex items-center gap-1">Vehicle <SortIcon column="title" /></span>
                     </th>
@@ -1445,10 +1554,17 @@ export default function Dashboard() {
                     return (
                       <Fragment key={`${lead.dataSource}-${lead.id}`}>
                         <tr
-                          className={`border-t border-border transition-colors cursor-pointer ${isExpanded ? "bg-muted/20" : "hover:bg-muted/10"}`}
-                          onClick={() => setExpandedLeadId(isExpanded ? null : lead.id)}
+                          className={`border-t border-border transition-colors cursor-pointer ${isExpanded ? "bg-muted/20" : "hover:bg-muted/10"} ${selectedLeadIds.has(lead.id) ? "bg-blue-500/5" : ""}`}
+                          onClick={() => selectMode ? toggleLeadSelect(lead.id) : setExpandedLeadId(isExpanded ? null : lead.id)}
                           data-testid={`row-eval-${lead.id}`}
                         >
+                          {selectMode && (
+                            <td className="px-3 py-3 w-10" onClick={(e) => { e.stopPropagation(); toggleLeadSelect(lead.id); }}>
+                              {selectedLeadIds.has(lead.id)
+                                ? <CheckSquare className="w-4 h-4 text-blue-400" />
+                                : <Square className="w-4 h-4 text-muted-foreground" />}
+                            </td>
+                          )}
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
                               <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground/50 transition-transform shrink-0 ${isExpanded ? "rotate-180" : ""}`} />
@@ -1878,6 +1994,148 @@ export default function Dashboard() {
               {pounceMutation.isPending
                 ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Sending…</>
                 : <><Send className="w-3.5 h-3.5 mr-1.5" /> 🦅 Pounce via Twilio</>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Bulk Action Floating Bar ─────────────────────────────────────────── */}
+      {selectMode && (
+        <div className="fixed bottom-0 left-0 right-0 z-50 flex justify-center pb-4 pointer-events-none" data-testid="bulk-action-bar">
+          <div className="pointer-events-auto bg-card border border-border rounded-2xl shadow-2xl px-4 py-3 flex flex-wrap items-center gap-2 mx-4 max-w-3xl w-full">
+            {/* Count + select all */}
+            <div className="flex items-center gap-2 mr-2">
+              <span className="text-sm font-semibold text-foreground" data-testid="text-selected-count">
+                {selectedLeadIds.size} selected
+              </span>
+              <button onClick={selectAll} className="text-xs text-blue-400 hover:underline" data-testid="button-select-all">All</button>
+              <button onClick={clearSelection} className="text-xs text-muted-foreground hover:underline" data-testid="button-clear-selection">Clear</button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              {/* Email details */}
+              <a
+                href={`mailto:?subject=Selected Leads&body=${buildEmailBody()}`}
+                className={selectedLeadIds.size === 0 ? "pointer-events-none opacity-40" : ""}
+                data-testid="button-bulk-email"
+              >
+                <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5">
+                  <Send className="w-3.5 h-3.5" /> Email Details
+                </Button>
+              </a>
+
+              {/* SMS to sellers */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs gap-1.5 border-green-500/40 text-green-400 hover:bg-green-500/10"
+                disabled={selectedLeadIds.size === 0}
+                onClick={() => {
+                  const sel = [...recentOffers, ...displayLeads].filter((l) => selectedLeadIds.has(l.id) && l.sellerPhone);
+                  if (sel.length === 0) { toast({ title: "No selected leads have a phone number", variant: "destructive" }); return; }
+                  const phones = sel.map((l) => l.sellerPhone).join(",");
+                  window.location.href = `sms:${phones}`;
+                }}
+                data-testid="button-bulk-sms"
+              >
+                <MessageSquare className="w-3.5 h-3.5" /> SMS Sellers ({[...recentOffers, ...displayLeads].filter((l) => selectedLeadIds.has(l.id) && l.sellerPhone).length})
+              </Button>
+
+              {/* Export to Sheets */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs gap-1.5"
+                disabled={selectedLeadIds.size === 0 || bulkExportMutation.isPending}
+                onClick={() => bulkExportMutation.mutate()}
+                data-testid="button-bulk-export"
+              >
+                {bulkExportMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                Export to Sheets
+              </Button>
+
+              {/* Change Status */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs gap-1.5"
+                disabled={selectedLeadIds.size === 0}
+                onClick={() => setShowStatusDialog(true)}
+                data-testid="button-bulk-status"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" /> Move to Stage
+              </Button>
+
+              {/* Delete */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs gap-1.5 border-red-500/40 text-red-400 hover:bg-red-500/10 ml-auto"
+                disabled={selectedLeadIds.size === 0}
+                onClick={() => setShowDeleteConfirm(true)}
+                data-testid="button-bulk-delete"
+              >
+                <X className="w-3.5 h-3.5" /> Delete ({selectedLeadIds.size})
+              </Button>
+            </div>
+
+            {/* Close select mode */}
+            <button onClick={toggleSelectMode} className="text-muted-foreground hover:text-foreground ml-1" data-testid="button-close-select-mode" title="Exit select mode">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Delete Confirm Dialog ──────────────────────────────────────────────── */}
+      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
+        <DialogContent data-testid="dialog-bulk-delete">
+          <DialogHeader>
+            <DialogTitle>Delete {selectedLeadIds.size} lead{selectedLeadIds.size !== 1 ? "s" : ""}?</DialogTitle>
+            <DialogDescription>This permanently removes the selected leads and cannot be undone.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowDeleteConfirm(false)} data-testid="button-cancel-delete">Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={bulkDeleteMutation.isPending}
+              onClick={() => bulkDeleteMutation.mutate()}
+              data-testid="button-confirm-delete"
+            >
+              {bulkDeleteMutation.isPending ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Deleting…</> : `Delete ${selectedLeadIds.size} lead${selectedLeadIds.size !== 1 ? "s" : ""}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Move to Stage Dialog ─────────────────────────────────────────────── */}
+      <Dialog open={showStatusDialog} onOpenChange={setShowStatusDialog}>
+        <DialogContent data-testid="dialog-bulk-status">
+          <DialogHeader>
+            <DialogTitle>Move {selectedLeadIds.size} lead{selectedLeadIds.size !== 1 ? "s" : ""} to stage</DialogTitle>
+            <DialogDescription>Choose a pipeline stage to assign to all selected leads.</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-2 py-2">
+            {["New","Contacted","Negotiating","Purchased","Passed","Street Lead","Triage","CashOfferSent","HotCashLead","BoughtInventory"].map((status) => (
+              <button
+                key={status}
+                onClick={() => setBulkTargetStatus(status)}
+                className={`text-sm rounded-lg px-3 py-2 border text-left transition-colors ${bulkTargetStatus === status ? "border-orange-500 bg-orange-500/10 text-orange-400" : "border-border hover:bg-muted/20"}`}
+                data-testid={`status-option-${status}`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowStatusDialog(false)} data-testid="button-cancel-status">Cancel</Button>
+            <Button
+              disabled={bulkStatusMutation.isPending}
+              onClick={() => bulkStatusMutation.mutate()}
+              data-testid="button-confirm-status"
+              className="bg-orange-600 hover:bg-orange-500"
+            >
+              {bulkStatusMutation.isPending ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Updating…</> : `Move to "${bulkTargetStatus}"`}
             </Button>
           </DialogFooter>
         </DialogContent>
