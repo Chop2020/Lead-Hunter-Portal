@@ -950,6 +950,70 @@ type SortKey = "createdAt" | "year" | "profit" | "title";
 type SortDir = "asc" | "desc";
 type ProfitFilter = "all" | "high" | "medium" | "low" | "street" | "auction" | "valuation";
 
+// ─── Inline Deal Calculator (expanded row) ────────────────────────────────────
+
+function DashboardDealCalculator({ retailValue, askingPrice }: { retailValue: number; askingPrice: number }) {
+  const [deductions, setDeductions] = useState({ mechanical: 0, body: 0, interior: 0, tires: 0, transport: 250, other: 0 });
+  const set = (k: keyof typeof deductions, v: string) => setDeductions(p => ({ ...p, [k]: parseFloat(v) || 0 }));
+  const total = Object.values(deductions).reduce((a, b) => a + b, 0);
+  const wholesale = Math.round(retailValue * 0.82);
+  const maxBuy = Math.max(0, retailValue - total - 1500);
+  const profit = retailValue - total - maxBuy;
+
+  const rows: { key: keyof typeof deductions; label: string; icon: string }[] = [
+    { key: "mechanical", label: "Mechanical", icon: "🔧" },
+    { key: "body",       label: "Body/Paint",  icon: "🎨" },
+    { key: "interior",   label: "Interior",    icon: "🪑" },
+    { key: "tires",      label: "Tires",       icon: "⚙️" },
+    { key: "transport",  label: "Transport",   icon: "🚛" },
+    { key: "other",      label: "Other",       icon: "📋" },
+  ];
+
+  return (
+    <div className="mt-4 border-t border-border/40 pt-4 space-y-3">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">⚖️ Deal Calculator</p>
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        {rows.map(r => (
+          <div key={r.key} className="space-y-0.5">
+            <label className="text-[9px] text-muted-foreground flex items-center gap-1">{r.icon} {r.label}</label>
+            <div className="relative">
+              <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-muted-foreground text-[10px]">$</span>
+              <input
+                type="number"
+                min={0}
+                value={deductions[r.key] || ""}
+                onChange={e => set(r.key, e.target.value)}
+                placeholder="0"
+                data-testid={`input-dash-deduct-${r.key}`}
+                className="w-full pl-4 pr-1 py-1 text-xs text-right rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-orange-500/50"
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-border bg-card p-3 text-center">
+        <div>
+          <p className="text-[9px] uppercase tracking-wider text-muted-foreground">Retail</p>
+          <p className="text-sm font-bold text-green-400">{formatCurrency(retailValue)}</p>
+        </div>
+        <div>
+          <p className="text-[9px] uppercase tracking-wider text-muted-foreground">Wholesale</p>
+          <p className="text-sm font-bold text-blue-400">{formatCurrency(wholesale)}</p>
+        </div>
+        <div>
+          <p className="text-[9px] uppercase tracking-wider text-muted-foreground">Deductions</p>
+          <p className="text-sm font-bold text-red-400">−{formatCurrency(total)}</p>
+        </div>
+        <div className="bg-orange-500/10 rounded border border-orange-500/30 px-2 py-1">
+          <p className="text-[9px] uppercase tracking-wider text-orange-400 font-bold">Max Buy</p>
+          <p className="text-base font-bold text-orange-400" data-testid="text-dash-maxbuy">{formatCurrency(maxBuy)}</p>
+          <p className="text-[8px] text-muted-foreground">{profit >= 0 ? `~${formatCurrency(profit)} profit` : "⚠️ underwater"}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Dashboard page ───────────────────────────────────────────────────────────
 
 export default function Dashboard() {
@@ -1821,6 +1885,8 @@ export default function Dashboard() {
                                   </div>
                                 </div>
                               </div>
+                              {/* ─── Deal Calculator ─────────────────────── */}
+                              <DashboardDealCalculator retailValue={bestExit} askingPrice={cost} />
                             </td>
                           </tr>
                         )}
