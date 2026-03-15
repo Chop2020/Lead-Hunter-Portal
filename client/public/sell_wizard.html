@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Get Your Instant Cash Offer | FLCarbuys</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #07070f;
+      --surface:   #0f0f1c;
+      --surface2:  #161627;
+      --border:    rgba(255,255,255,0.08);
+      --orange:    #f97316;
+      --orange-dim: rgba(249,115,22,0.12);
+      --green:     #22c55e;
+      --green-dim: rgba(34,197,94,0.12);
+      --red:       #ef4444;
+      --red-dim:   rgba(239,68,68,0.10);
+      --text:      #f1f5f9;
+      --muted:     #94a3b8;
+      --radius:    18px;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 0 0 env(safe-area-inset-bottom, 16px) 0;
+    }
+
+    /* ── Top bar ── */
+    .topbar {
+      width: 100%;
+      max-width: 520px;
+      padding: 20px 24px 0;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      color: var(--orange);
+    }
+    .logo span { color: var(--text); font-weight: 400; }
+
+    /* ── Progress bar ── */
+    .progress-wrap {
+      width: 100%;
+      max-width: 520px;
+      padding: 20px 24px 0;
+    }
+    .progress-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 10px;
+    }
+    .progress-track {
+      display: flex;
+      gap: 6px;
+    }
+    .progress-seg {
+      flex: 1;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--surface2);
+      transition: background 0.4s ease;
+    }
+    .progress-seg.active  { background: var(--orange); }
+    .progress-seg.done    { background: var(--green); }
+
+    /* ── Main card ── */
+    .card {
+      width: 100%;
+      max-width: 520px;
+      flex: 1;
+      padding: 28px 24px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    /* ── Step wrapper (animated) ── */
+    .step {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+      animation: slideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .step.active { display: flex; }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(28px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes slideInLeft {
+      from { opacity: 0; transform: translateX(-28px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .step.back { animation-name: slideInLeft; }
+
+    /* ── Back button ── */
+    .back-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 0;
+      margin-bottom: 24px;
+      transition: color 0.2s;
+    }
+    .back-btn:hover { color: var(--text); }
+    .back-btn svg { width: 16px; height: 16px; }
+
+    /* ── Question heading ── */
+    .q-eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--orange);
+      margin-bottom: 10px;
+    }
+    .q-heading {
+      font-size: clamp(24px, 6vw, 34px);
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -0.5px;
+      margin-bottom: 10px;
+    }
+    .q-sub {
+      font-size: 15px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-bottom: 36px;
+    }
+
+    /* ── Yes / No buttons ── */
+    .yn-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: auto;
+    }
+    .yn-btn {
+      width: 100%;
+      min-height: 72px;
+      border-radius: var(--radius);
+      border: 2px solid transparent;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .yn-btn:active { transform: scale(0.97); }
+    .yn-yes {
+      background: var(--green-dim);
+      border-color: rgba(34,197,94,0.35);
+      color: var(--green);
+    }
+    .yn-yes:hover { background: rgba(34,197,94,0.2); box-shadow: 0 0 0 4px rgba(34,197,94,0.08); }
+    .yn-no {
+      background: var(--red-dim);
+      border-color: rgba(239,68,68,0.25);
+      color: var(--red);
+    }
+    .yn-no:hover { background: rgba(239,68,68,0.18); box-shadow: 0 0 0 4px rgba(239,68,68,0.08); }
+
+    /* ── Form inputs (step 0) ── */
+    .form-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+    .form-row { display: flex; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .field input, .field select {
+      background: var(--surface2);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      color: var(--text);
+      font-size: 16px;
+      padding: 14px 16px;
+      outline: none;
+      width: 100%;
+      transition: border-color 0.2s;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .field input::placeholder { color: #475569; }
+    .field input:focus, .field select:focus { border-color: var(--orange); }
+    .field select option { background: var(--surface2); color: var(--text); }
+
+    .primary-btn {
+      width: 100%;
+      min-height: 64px;
+      border-radius: var(--radius);
+      border: none;
+      background: var(--orange);
+      color: #fff;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: opacity 0.2s, transform 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .primary-btn:active { transform: scale(0.98); }
+    .primary-btn:hover  { opacity: 0.92; }
+    .primary-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Loading screen ── */
+    .loading-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      text-align: center;
+    }
+    .spinner {
+      width: 56px; height: 56px;
+      border-radius: 50%;
+      border: 4px solid var(--surface2);
+      border-top-color: var(--orange);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-text { font-size: 20px; font-weight: 700; }
+    .loading-sub  { font-size: 14px; color: var(--muted); }
+
+    /* ── Offer reveal ── */
+    .reveal-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 0;
+      animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.88); }
+      to   { opacity: 1; transform: scale(1); }
+    }
+
+    .reveal-badge {
+      background: var(--orange-dim);
+      border: 1.5px solid rgba(249,115,22,0.35);
+      border-radius: 99px;
+      padding: 6px 16px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--orange);
+      margin-bottom: 20px;
+    }
+    .reveal-title {
+      font-size: 16px;
+      color: var(--muted);
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+    .reveal-vehicle {
+      font-size: 22px;
+      font-weight: 800;
+      margin-bottom: 24px;
+    }
+    .offer-amount {
+      font-size: clamp(44px, 12vw, 68px);
+      font-weight: 900;
+      letter-spacing: -2px;
+      line-height: 1;
+      background: linear-gradient(135deg, #f97316, #fb923c, #fbbf24);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 6px;
+    }
+    .offer-range-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 32px;
+    }
+
+    /* ── Countdown ── */
+    .countdown-box {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 28px;
+      margin-bottom: 28px;
+      width: 100%;
+      max-width: 360px;
+    }
+    .countdown-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .countdown-digits {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+    }
+    .digit-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .digit-num {
+      background: var(--surface2);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      font-size: 28px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      padding: 8px 12px;
+      min-width: 58px;
+      text-align: center;
+      color: var(--orange);
+      line-height: 1;
+    }
+    .digit-label {
+      font-size: 10px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .digit-sep {
+      font-size: 28px;
+      font-weight: 900;
+      color: var(--muted);
+      padding-top: 8px;
+    }
+
+    .reveal-actions {
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .call-btn {
+      width: 100%;
+      min-height: 64px;
+      border-radius: var(--radius);
+      border: none;
+      background: var(--orange);
+      color: #fff;
+      font-size: 17px;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: opacity 0.2s, transform 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .call-btn:active { transform: scale(0.98); }
+    .call-btn:hover  { opacity: 0.9; }
+    .sms-btn {
+      background: transparent;
+      border: 1.5px solid var(--border);
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      min-height: 56px;
+    }
+    .restart-link {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      cursor: pointer;
+      margin-top: 8px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      background: none;
+      border: none;
+    }
+    .restart-link:hover { color: var(--text); }
+
+    /* ── Error ── */
+    .error-msg {
+      background: rgba(239,68,68,0.1);
+      border: 1px solid rgba(239,68,68,0.3);
+      border-radius: 10px;
+      color: #fca5a5;
+      font-size: 14px;
+      padding: 12px 16px;
+      margin-top: 16px;
+      display: none;
+    }
+    .error-msg.show { display: block; }
+
+    /* ── Disclaimer ── */
+    .disclaimer {
+      font-size: 11px;
+      color: #475569;
+      text-align: center;
+      padding: 0 24px 24px;
+      line-height: 1.6;
+      max-width: 520px;
+      width: 100%;
+    }
+
+    @media (min-height: 700px) {
+      .card { padding-top: 36px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top bar -->
+  <div class="topbar">
+    <div class="logo">FL<span>Carbuys</span></div>
+  </div>
+
+  <!-- Progress bar -->
+  <div class="progress-wrap">
+    <div class="progress-label" id="progressLabel">Step 1 of 4</div>
+    <div class="progress-track">
+      <div class="progress-seg" id="seg0"></div>
+      <div class="progress-seg" id="seg1"></div>
+      <div class="progress-seg" id="seg2"></div>
+      <div class="progress-seg" id="seg3"></div>
+    </div>
+  </div>
+
+  <!-- Main card -->
+  <div class="card">
+
+    <!-- STEP 0: Vehicle Info -->
+    <div class="step active" id="step0">
+      <div class="q-eyebrow">Get started</div>
+      <div class="q-heading">Tell us about your vehicle</div>
+      <div class="q-sub">We'll calculate your instant cash offer in seconds.</div>
+
+      <div class="form-grid">
+        <div class="form-row">
+          <div class="field">
+            <label for="f-year">Year</label>
+            <select id="f-year"></select>
+          </div>
+          <div class="field" style="flex:2">
+            <label for="f-make">Make</label>
+            <input id="f-make" type="text" placeholder="e.g. Toyota" autocomplete="off" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="f-model">Model</label>
+          <input id="f-model" type="text" placeholder="e.g. Camry" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="f-name">Your Name</label>
+          <input id="f-name" type="text" placeholder="First & Last" autocomplete="name" />
+        </div>
+        <div class="field">
+          <label for="f-phone">Phone Number</label>
+          <input id="f-phone" type="tel" placeholder="(813) 555-0100" autocomplete="tel" />
+        </div>
+      </div>
+
+      <button class="primary-btn" onclick="submitVehicleInfo()">Get My Offer →</button>
+      <div class="error-msg" id="err0">Please fill in Year, Make, and Model.</div>
+    </div>
+
+    <!-- STEP 1: Mileage -->
+    <div class="step" id="step1">
+      <button class="back-btn" onclick="goBack(1)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
+        Back
+      </button>
+      <div class="q-eyebrow">Mileage</div>
+      <div class="q-heading">Is your mileage under 100,000 miles?</div>
+      <div class="q-sub">Higher mileage affects the value — we'll adjust your offer accordingly.</div>
+      <div class="yn-wrap">
+        <button class="yn-btn yn-yes" onclick="answer('mileageUnder100k', true)">
+          ✓ &nbsp; Yes, under 100k
+        </button>
+        <button class="yn-btn yn-no" onclick="answer('mileageUnder100k', false)">
+          ✗ &nbsp; No, over 100k
+        </button>
+      </div>
+    </div>
+
+    <!-- STEP 2: Drivability -->
+    <div class="step" id="step2">
+      <button class="back-btn" onclick="goBack(2)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
+        Back
+      </button>
+      <div class="q-eyebrow">Drivability</div>
+      <div class="q-heading">Does it start and drive?</div>
+      <div class="q-sub">Runs &amp; drives vehicles receive higher offers. Non-runners are still welcome!</div>
+      <div class="yn-wrap">
+        <button class="yn-btn yn-yes" onclick="answer('runsDrives', true)">
+          ✓ &nbsp; Yes, it runs &amp; drives
+        </button>
+        <button class="yn-btn yn-no" onclick="answer('runsDrives', false)">
+          ✗ &nbsp; No, it's a non-runner
+        </button>
+      </div>
+    </div>
+
+    <!-- STEP 3: Damage -->
+    <div class="step" id="step3">
+      <button class="back-btn" onclick="goBack(3)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
+        Back
+      </button>
+      <div class="q-eyebrow">Condition</div>
+      <div class="q-heading">Any body damage or major mechanical issues?</div>
+      <div class="q-sub">Dents, rust, accident history, or engine/trans problems count.</div>
+      <div class="yn-wrap">
+        <button class="yn-btn yn-yes" onclick="answer('hasDamage', true)">
+          ✓ &nbsp; Yes, has damage/issues
+        </button>
+        <button class="yn-btn yn-no" onclick="answer('hasDamage', false)">
+          ✗ &nbsp; No, it's clean
+        </button>
+      </div>
+    </div>
+
+    <!-- STEP 4: Loading -->
+    <div class="step" id="step4">
+      <div class="loading-wrap">
+        <div class="spinner"></div>
+        <div>
+          <div class="loading-text">Calculating your offer…</div>
+          <div class="loading-sub" id="loadingMsg">Running our valuation engine</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 5: Reveal -->
+    <div class="step" id="step5">
+      <div class="reveal-wrap">
+        <div class="reveal-badge">🔥 Instant Cash Offer</div>
+        <div class="reveal-title">Your offer for a</div>
+        <div class="reveal-vehicle" id="revealVehicle">2018 Toyota Camry</div>
+        <div class="offer-amount" id="offerDisplay">$0</div>
+        <div class="offer-range-label" id="offerRange">Cash offer range</div>
+
+        <div class="countdown-box">
+          <div class="countdown-label">⏱ Offer expires in</div>
+          <div class="countdown-digits">
+            <div class="digit-block">
+              <div class="digit-num" id="cd-days">07</div>
+              <div class="digit-label">Days</div>
+            </div>
+            <div class="digit-sep">:</div>
+            <div class="digit-block">
+              <div class="digit-num" id="cd-hours">00</div>
+              <div class="digit-label">Hours</div>
+            </div>
+            <div class="digit-sep">:</div>
+            <div class="digit-block">
+              <div class="digit-num" id="cd-mins">00</div>
+              <div class="digit-label">Mins</div>
+            </div>
+            <div class="digit-sep">:</div>
+            <div class="digit-block">
+              <div class="digit-num" id="cd-secs">00</div>
+              <div class="digit-label">Secs</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="reveal-actions">
+          <a class="call-btn" href="tel:+18139999999" id="callBtn">
+            📞 &nbsp; Call to Claim Offer
+          </a>
+          <a class="call-btn sms-btn" href="sms:+18139999999" id="smsBtn">
+            💬 &nbsp; Text Us Instead
+          </a>
+          <button class="restart-link" onclick="restart()">Start over / different vehicle</button>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /card -->
+
+  <div class="disclaimer">
+    Offer is an estimate based on market data and the information provided. Final offer subject to in-person inspection. Valid for 7 days from submission.
+  </div>
+
+  <script>
+    // ── Constants ──────────────────────────────────────────────────────────────
+    const STORAGE_KEY = 'flcarbuys_lead_data';
+    const DEALER_PHONE = '+18139999999'; // Update with real number
+    let currentStep = 0;
+    let countdownInterval = null;
+
+    // ── Populate year dropdown ─────────────────────────────────────────────────
+    (function populateYears() {
+      const sel = document.getElementById('f-year');
+      const cur = new Date().getFullYear();
+      for (let y = cur; y >= 1970; y--) {
+        const opt = document.createElement('option');
+        opt.value = y;
+        opt.textContent = y;
+        sel.appendChild(opt);
+      }
+    })();
+
+    // ── Load saved state ───────────────────────────────────────────────────────
+    function loadState() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+      catch { return {}; }
+    }
+    function saveState(data) {
+      const existing = loadState();
+      const merged = { ...existing, ...data };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+    function clearState() {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+
+    // ── Restore in-progress session ────────────────────────────────────────────
+    (function restoreSession() {
+      const d = loadState();
+      if (d.offerLow && d.expiresAt && new Date(d.expiresAt) > new Date()) {
+        showReveal(d);
+        return;
+      }
+      if (d.year) document.getElementById('f-year').value = d.year;
+      if (d.make) document.getElementById('f-make').value = d.make;
+      if (d.model) document.getElementById('f-model').value = d.model;
+      if (d.name)  document.getElementById('f-name').value  = d.name;
+      if (d.phone) document.getElementById('f-phone').value = d.phone;
+    })();
+
+    // ── Step navigation ────────────────────────────────────────────────────────
+    function showStep(n, direction) {
+      document.querySelectorAll('.step').forEach(s => {
+        s.classList.remove('active', 'back');
+      });
+      const el = document.getElementById('step' + n);
+      if (direction === 'back') el.classList.add('back');
+      el.classList.add('active');
+      currentStep = n;
+      updateProgress(n);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function updateProgress(step) {
+      const labels = ['Your Car', 'Mileage', 'Drivability', 'Damage'];
+      const segs = [0, 1, 2, 3];
+      // step 0 = info form, step 1-3 = questions, step 4/5 = reveal
+      const questionStep = Math.min(step, 4); // cap at 4
+
+      // Progress label
+      const labelEl = document.getElementById('progressLabel');
+      if (step === 0) labelEl.textContent = 'Step 1 of 4 — Your Car';
+      else if (step === 1) labelEl.textContent = 'Step 2 of 4 — Mileage';
+      else if (step === 2) labelEl.textContent = 'Step 3 of 4 — Drivability';
+      else if (step === 3) labelEl.textContent = 'Step 4 of 4 — Damage';
+      else labelEl.textContent = 'Complete!';
+
+      segs.forEach(i => {
+        const seg = document.getElementById('seg' + i);
+        seg.classList.remove('active', 'done');
+        if (step >= 5) {
+          seg.classList.add('done');
+        } else if (i < step) {
+          seg.classList.add('done');
+        } else if (i === step) {
+          seg.classList.add('active');
+        }
+      });
+    }
+
+    function goBack(fromStep) {
+      showStep(fromStep - 1, 'back');
+    }
+
+    // ── Step 0: vehicle info ───────────────────────────────────────────────────
+    function submitVehicleInfo() {
+      const year  = document.getElementById('f-year').value;
+      const make  = document.getElementById('f-make').value.trim();
+      const model = document.getElementById('f-model').value.trim();
+      const name  = document.getElementById('f-name').value.trim();
+      const phone = document.getElementById('f-phone').value.trim();
+      const err   = document.getElementById('err0');
+
+      if (!year || !make || !model) {
+        err.classList.add('show');
+        return;
+      }
+      err.classList.remove('show');
+      saveState({ year, make, model, name, phone });
+      showStep(1);
+    }
+
+    // ── Answer a yes/no question ───────────────────────────────────────────────
+    function answer(field, value) {
+      saveState({ [field]: value });
+
+      if (field === 'mileageUnder100k') showStep(2);
+      else if (field === 'runsDrives')  showStep(3);
+      else if (field === 'hasDamage')   submitWizard();
+    }
+
+    // ── Submit to backend ──────────────────────────────────────────────────────
+    async function submitWizard() {
+      showStep(4); // Loading
+
+      const msgEl = document.getElementById('loadingMsg');
+      const msgs = [
+        'Checking market data…',
+        'Running valuation model…',
+        'Analyzing condition factors…',
+        'Finalizing your offer…',
+      ];
+      let mi = 0;
+      const msgInterval = setInterval(() => {
+        mi = (mi + 1) % msgs.length;
+        msgEl.textContent = msgs[mi];
+      }, 900);
+
+      const d = loadState();
+      try {
+        const res = await fetch('/api/sell-wizard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            year:              d.year,
+            make:              d.make,
+            model:             d.model,
+            name:              d.name,
+            phone:             d.phone,
+            mileageUnder100k:  d.mileageUnder100k,
+            runsDrives:        d.runsDrives,
+            hasDamage:         d.hasDamage,
+          }),
+        });
+        clearInterval(msgInterval);
+
+        if (!res.ok) throw new Error('Server error');
+        const data = await res.json();
+
+        saveState({ offerLow: data.offerLow, offerHigh: data.offerHigh, expiresAt: data.expiresAt });
+
+        // Brief pause for drama
+        await new Promise(r => setTimeout(r, 600));
+        showReveal({ ...d, ...data });
+
+      } catch (e) {
+        clearInterval(msgInterval);
+        msgEl.textContent = 'Something went wrong. Please try again.';
+        setTimeout(() => showStep(3, 'back'), 2500);
+      }
+    }
+
+    // ── Show the Big Reveal ────────────────────────────────────────────────────
+    function showReveal(d) {
+      // Vehicle label
+      document.getElementById('revealVehicle').textContent =
+        [d.year, d.make, d.model].filter(Boolean).join(' ') || 'Your Vehicle';
+
+      // Animate offer amount counting up
+      const low  = d.offerLow  || 0;
+      const high = d.offerHigh || 0;
+      document.getElementById('offerRange').textContent =
+        `$${low.toLocaleString()} – $${high.toLocaleString()} cash offer range`;
+
+      animateNumber(document.getElementById('offerDisplay'), high, 1400);
+
+      // Countdown timer
+      if (countdownInterval) clearInterval(countdownInterval);
+      const expiresAt = new Date(d.expiresAt);
+      startCountdown(expiresAt);
+
+      showStep(5);
+      updateProgress(5);
+    }
+
+    // ── Number count-up animation ──────────────────────────────────────────────
+    function animateNumber(el, target, duration) {
+      const start = Date.now();
+      const tick = () => {
+        const elapsed = Date.now() - start;
+        const progress = Math.min(elapsed / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3); // ease out cubic
+        const current = Math.round(eased * target);
+        el.textContent = '$' + current.toLocaleString();
+        if (progress < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
+
+    // ── Countdown timer ────────────────────────────────────────────────────────
+    function startCountdown(expiresAt) {
+      function update() {
+        const now  = new Date();
+        const diff = Math.max(0, expiresAt - now);
+
+        const totalSecs = Math.floor(diff / 1000);
+        const days  = Math.floor(totalSecs / 86400);
+        const hours = Math.floor((totalSecs % 86400) / 3600);
+        const mins  = Math.floor((totalSecs % 3600) / 60);
+        const secs  = totalSecs % 60;
+
+        document.getElementById('cd-days').textContent  = String(days).padStart(2, '0');
+        document.getElementById('cd-hours').textContent = String(hours).padStart(2, '0');
+        document.getElementById('cd-mins').textContent  = String(mins).padStart(2, '0');
+        document.getElementById('cd-secs').textContent  = String(secs).padStart(2, '0');
+
+        if (diff <= 0) {
+          clearInterval(countdownInterval);
+          document.getElementById('cd-days').textContent  = '00';
+          document.getElementById('cd-hours').textContent = '00';
+          document.getElementById('cd-mins').textContent  = '00';
+          document.getElementById('cd-secs').textContent  = '00';
+        }
+      }
+      update();
+      countdownInterval = setInterval(update, 1000);
+    }
+
+    // ── Restart ────────────────────────────────────────────────────────────────
+    function restart() {
+      if (countdownInterval) clearInterval(countdownInterval);
+      clearState();
+      ['f-year','f-make','f-model','f-name','f-phone'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el.tagName === 'SELECT') el.selectedIndex = 0;
+        else el.value = '';
+      });
+      showStep(0);
+    }
+
+    // ── Enter key on step 0 ────────────────────────────────────────────────────
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && currentStep === 0) submitVehicleInfo();
+    });
+
+    // Initial progress render
+    updateProgress(0);
+  </script>
+</body>
+</html>

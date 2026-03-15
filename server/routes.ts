@@ -7030,5 +7030,42 @@ print(json.dumps(r, default=str))
     }
   });
 
+  // ─── Sell Wizard Valuation Endpoint ───────────────────────────────────────
+  app.post("/api/sell-wizard", async (req, res) => {
+    try {
+      const { year, make, model, name, phone, mileageUnder100k, runsDrives, hasDamage } = req.body;
+      const currentYear = new Date().getFullYear();
+      const vehicleAge = Math.max(0, currentYear - (parseInt(year) || currentYear));
+
+      // Base value using declining-balance depreciation
+      const msrpProxy = Math.max(8000, 42000 - vehicleAge * 2800);
+
+      // Condition multipliers
+      let value = msrpProxy;
+      if (!mileageUnder100k) value *= 0.72;
+      if (!runsDrives)        value *= 0.58;
+      if (hasDamage)          value *= 0.81;
+
+      // Dealer wholesale spread (cash offer)
+      const offerLow  = Math.round((value * 0.73) / 100) * 100;
+      const offerHigh = Math.round((value * 0.85) / 100) * 100;
+
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + 7);
+
+      // Log the submission
+      if (name || phone) {
+        await storage.createAuditLog({
+          message: `Sell Wizard submission: ${year} ${make} ${model} — ${name || "unknown"} ${phone || ""}`.trim(),
+          level: "Info",
+        });
+      }
+
+      res.json({ offerLow, offerHigh, expiresAt: expiresAt.toISOString(), year, make, model });
+    } catch (err: any) {
+      res.status(500).json({ message: "Unable to calculate offer. Please try again." });
+    }
+  });
+
   return httpServer;
 }
