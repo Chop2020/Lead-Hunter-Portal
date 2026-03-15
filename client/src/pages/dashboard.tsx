@@ -44,6 +44,7 @@ import {
   Loader2,
   Truck,
   Search,
+  Trophy,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
@@ -73,6 +74,7 @@ interface DashboardLead {
   imageUrl: string | null;
   listingPhotos: string[] | null;
   createdAt: string;
+  valuationTier: string | null;
 }
 
 interface AuctionComp {
@@ -771,7 +773,7 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
   };
 
   return (
-    <div className={`border rounded-xl overflow-hidden transition-colors ${selected ? "border-blue-500/60 bg-blue-500/5" : "border-border"}`} data-testid={`triage-sheet-${lead.id}`}>
+    <div className={`border rounded-xl overflow-hidden transition-colors ${selected ? "border-blue-500/60 bg-blue-500/5" : lead.valuationTier === "CLASSIC" ? "border-amber-500/60 bg-amber-500/5 shadow-[0_0_0_1px_rgba(245,158,11,0.15)]" : "border-border"}`} data-testid={`triage-sheet-${lead.id}`}>
       {/* Header row */}
       <div className="flex items-stretch">
         {selectMode && (
@@ -802,7 +804,14 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
               }
             </div>
             <div className="min-w-0">
-              <p className="font-semibold text-sm leading-snug" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <p className="font-semibold text-sm leading-snug" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
+                {lead.valuationTier === "CLASSIC" && (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-triage-${lead.id}`}>
+                    <Trophy className="w-2.5 h-2.5" /> Classic
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
                 {lead.vin ? ` · ${lead.vin}` : ""}
@@ -1781,7 +1790,7 @@ export default function Dashboard() {
                     return (
                       <Fragment key={`${lead.dataSource}-${lead.id}`}>
                         <tr
-                          className={`border-t border-border transition-colors cursor-pointer ${isExpanded ? "bg-muted/20" : "hover:bg-muted/10"} ${selectedLeadIds.has(lead.id) ? "bg-blue-500/5" : ""}`}
+                          className={`border-t transition-colors cursor-pointer ${lead.valuationTier === "CLASSIC" ? "border-amber-500/20" : "border-border"} ${isExpanded ? "bg-muted/20" : "hover:bg-muted/10"} ${selectedLeadIds.has(lead.id) ? "bg-blue-500/5" : lead.valuationTier === "CLASSIC" ? "bg-amber-500/5" : ""}`}
                           onClick={() => selectMode ? toggleLeadSelect(lead.id) : setExpandedLeadId(isExpanded ? null : lead.id)}
                           data-testid={`row-eval-${lead.id}`}
                         >
@@ -1806,7 +1815,14 @@ export default function Dashboard() {
                                 />
                               )}
                               <div>
-                                <div className="font-semibold text-orange-400" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-orange-400" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</span>
+                                  {lead.valuationTier === "CLASSIC" && (
+                                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-eval-${lead.id}`}>
+                                      <Trophy className="w-2.5 h-2.5" /> Classic
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[10px] text-muted-foreground">
                                   {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
                                   {lead.mileage && <span>{lead.mileage.toLocaleString()} mi</span>}

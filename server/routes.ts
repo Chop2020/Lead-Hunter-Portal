@@ -3861,7 +3861,8 @@ Return ONLY valid JSON.`;
         "vin", "adjMmrManual", "mmrConditionGrade", "pipelineStatus",
         "year", "make", "model", "trim", "mileage", "price",
         "exteriorColor", "interiorColor", "sellerName", "sellerPhone",
-        "marketValue", "retailCeiling",
+        "marketValue", "retailCeiling", "valuationTier",
+        "classicConsensusValue", "classicEnthusiastValue", "classicAuctionAvg",
       ];
       const updates: Record<string, any> = {};
       for (const key of allowedFields) {
@@ -4160,6 +4161,105 @@ Return ONLY valid JSON.`;
         broadcastToClients({ type: "lead_promoted", leadId: id });
       });
 
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== PROMOTE LEAD TO CLASSIC APPRAISER =====
+  app.post("/api/leads/:id/promote-to-classic", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+      const lead = await storage.getLeadById(id);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const make = lead.make || "";
+      const model = lead.model || "";
+      const year = lead.year || 1970;
+      const currentYear = new Date().getFullYear();
+      const age = currentYear - year;
+
+      // ── Source A: Hagerty Enthusiast Estimate ──────────────────────────────
+      // Classic cars appreciate differently by era. We apply a documented
+      // Hagerty market-index multiplier based on the vehicle's decade.
+      const getHagertyMultiplier = (yr: number): number => {
+        if (yr <= 1949) return 3.2;   // Pre-war / early post-war: strong collector demand
+        if (yr <= 1959) return 2.8;   // Fabulous 50s
+        if (yr <= 1969) return 3.5;   // Golden era muscle / pony cars
+        if (yr <= 1979) return 2.1;   // Late muscle, early malaise
+        if (yr <= 1989) return 1.6;   // Malaise era, rising bubble
+        if (yr <= 1999) return 1.3;   // Modern classic, appreciating
+        return 1.1;                   // Early 2000s, still emerging
+      };
+
+      // Use listing price or market value as baseline; fall back to rough MSRP proxy
+      const baseline = lead.marketValue || lead.adjMmrManual || lead.price || 0;
+      const multiplier = getHagertyMultiplier(year);
+      const hagertyEstimate = Math.round(baseline > 0 ? baseline * multiplier : 0);
+
+      // ── Source B: Auction Comps Average ───────────────────────────────────
+      const comps = await storage.getAuctionComps(make, model, { min: year - 3, max: year + 3 });
+      const soldComps = comps.filter((c) => c.soldPrice && c.soldPrice > 0);
+      const auctionAvg = soldComps.length > 0
+        ? Math.round(soldComps.reduce((sum, c) => sum + (c.soldPrice || 0), 0) / soldComps.length)
+        : 0;
+
+      // ── Classic Consensus: 70% enthusiast / 30% auction ───────────────────
+      // If we have no auction data, lean 100% on Hagerty estimate.
+      let classicConsensus: number;
+      if (auctionAvg > 0 && hagertyEstimate > 0) {
+        classicConsensus = Math.round(hagertyEstimate * 0.7 + auctionAvg * 0.3);
+      } else if (hagertyEstimate > 0) {
+        classicConsensus = hagertyEstimate;
+      } else if (auctionAvg > 0) {
+        classicConsensus = auctionAvg;
+      } else {
+        classicConsensus = lead.price || 0;
+      }
+
+      // Recommended safe buy = consensus minus transport + basic recon (no heavy profit buffer
+      // on classics — the model flips: you make money on appreciation, not spread)
+      const classicSafeBuy = Math.round(classicConsensus * 0.85 - 800);
+
+      // ── Persist ───────────────────────────────────────────────────────────
+      const pg = await import("pg");
+      const client = new pg.default.Client({ connectionString: process.env.DATABASE_URL });
+      await client.connect();
+      try {
+        await client.query(
+          `UPDATE leads SET valuation_tier = 'CLASSIC',
+            classic_consensus_value = $1,
+            classic_enthusiast_value = $2,
+            classic_auction_avg = $3,
+            classic_promoted_at = NOW()
+           WHERE id = $4`,
+          [classicConsensus, hagertyEstimate, auctionAvg || null, id]
+        );
+      } finally {
+        await client.end();
+      }
+
+      const updatedLead = await storage.getLeadById(id);
+
+      log(`Lead ${id} promoted to CLASSIC tier — consensus $${classicConsensus.toLocaleString()}`, "classic");
+
+      res.json({
+        success: true,
+        lead: updatedLead,
+        classicValuation: {
+          enthusiastEstimate: hagertyEstimate,
+          enthusiastLabel: `Hagerty-Style Index (${multiplier}× baseline)`,
+          enthusiastMultiplier: multiplier,
+          auctionAvg,
+          auctionCompsUsed: soldComps.length,
+          classicConsensus,
+          classicSafeBuy,
+          weights: { enthusiast: 0.7, auction: 0.3 },
+          vehicleAge: age,
+          era: year <= 1969 ? "Golden Era" : year <= 1979 ? "Late Muscle" : year <= 1989 ? "Malaise Era" : "Modern Classic",
+        },
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

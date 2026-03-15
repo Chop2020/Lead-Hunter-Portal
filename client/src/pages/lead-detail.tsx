@@ -34,6 +34,9 @@ import {
   X,
   MapPin,
   BarChart2,
+  Trophy,
+  Star,
+  Gavel,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -75,6 +78,10 @@ interface LeadData {
   listingPhotos: string[] | null;
   listingUrl: string | null;
   createdAt: string;
+  valuationTier: string | null;
+  classicConsensusValue: number | null;
+  classicEnthusiastValue: number | null;
+  classicAuctionAvg: number | null;
 }
 
 interface ProfitGuard {
@@ -845,6 +852,31 @@ export default function LeadDetail() {
     },
   });
 
+  const [classicResult, setClassicResult] = useState<{
+    enthusiastEstimate: number;
+    enthusiastLabel: string;
+    enthusiastMultiplier: number;
+    auctionAvg: number;
+    auctionCompsUsed: number;
+    classicConsensus: number;
+    classicSafeBuy: number;
+    era: string;
+    weights: { enthusiast: number; auction: number };
+  } | null>(null);
+
+  const promoteToClassicMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/leads/${leadId}/promote-to-classic`).then((r) => r.json()),
+    onSuccess: (res: any) => {
+      setClassicResult(res.classicValuation);
+      queryClient.invalidateQueries({ queryKey: ["/api/leads", leadId] });
+      toast({
+        title: "🏆 Promoted to Classic Appraiser!",
+        description: `Classic Consensus: $${res.classicValuation.classicConsensus.toLocaleString()}`,
+      });
+    },
+    onError: (err: any) => toast({ title: "Promotion failed", description: err.message, variant: "destructive" }),
+  });
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -886,7 +918,14 @@ export default function LeadDetail() {
               </Button>
             </Link>
             <div>
-              <h1 className="text-lg font-bold" data-testid="text-lead-title">{lead.title}</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg font-bold" data-testid="text-lead-title">{lead.title}</h1>
+                {lead.valuationTier === "CLASSIC" && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border border-amber-500/60 bg-amber-500/10 text-amber-400 uppercase tracking-wider" data-testid="badge-classic-tier">
+                    <Trophy className="w-3 h-3" /> Classic
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 {lead.vin && <span className="font-mono" data-testid="text-lead-vin">{lead.vin}</span>}
                 {lead.mileage && <span>• {lead.mileage.toLocaleString()} mi</span>}
@@ -894,11 +933,22 @@ export default function LeadDetail() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
               <Clock className="w-3.5 h-3.5" />
               <span data-testid="text-lead-age">{timeAgo(lead.createdAt)}</span>
             </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => promoteToClassicMutation.mutate()}
+              disabled={promoteToClassicMutation.isPending}
+              className={`gap-1.5 text-xs font-bold px-3 ${lead.valuationTier === "CLASSIC" ? "border-amber-500 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20" : "border-amber-500/40 text-amber-500/70 hover:border-amber-500 hover:text-amber-400 hover:bg-amber-500/10"}`}
+              data-testid="button-promote-classic"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              {promoteToClassicMutation.isPending ? "Calculating…" : lead.valuationTier === "CLASSIC" ? "Classic Active ✓" : "Move to Classic Appraiser"}
+            </Button>
             <Link href={`/inspect/${lead.id}`}>
               <Button
                 size="sm"
@@ -1331,6 +1381,82 @@ export default function LeadDetail() {
                 </Card>
               ) : null}
             </section>
+
+            {/* ── Classic Appraiser Panel ── */}
+            {(lead.valuationTier === "CLASSIC" || classicResult) && (
+              <section data-testid="section-classic-appraiser">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-3 flex items-center gap-2 text-amber-400">
+                  <Trophy className="w-4 h-4" /> Classic Appraiser — Enthusiast Valuation
+                </h2>
+                {(() => {
+                  const cv = classicResult || (lead.classicConsensusValue ? {
+                    enthusiastEstimate: lead.classicEnthusiastValue || 0,
+                    enthusiastLabel: "Hagerty-Style Index",
+                    enthusiastMultiplier: 0,
+                    auctionAvg: lead.classicAuctionAvg || 0,
+                    auctionCompsUsed: lead.classicAuctionAvg ? 1 : 0,
+                    classicConsensus: lead.classicConsensusValue,
+                    classicSafeBuy: Math.round(lead.classicConsensusValue * 0.85 - 800),
+                    era: "",
+                    weights: { enthusiast: 0.7, auction: 0.3 },
+                  } : null);
+                  if (!cv) return null;
+                  const fmt = (n: number) => n > 0 ? `$${n.toLocaleString()}` : "—";
+                  return (
+                    <Card className="p-5 border-amber-500/30 bg-amber-500/5 space-y-4" data-testid="card-classic-valuation">
+                      {cv.era && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] uppercase tracking-wider font-bold text-amber-400/70">Era</span>
+                          <span className="text-xs font-semibold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">{cv.era}</span>
+                        </div>
+                      )}
+
+                      {/* Two Sources */}
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
+                          <div className="flex items-center justify-center gap-1 mb-1">
+                            <Star className="w-3 h-3 text-amber-400" />
+                            <p className="text-[10px] uppercase tracking-wider text-amber-400/80 font-semibold">Enthusiast Index</p>
+                          </div>
+                          <p className="text-lg font-bold text-amber-300" data-testid="text-classic-enthusiast">{fmt(cv.enthusiastEstimate)}</p>
+                          <p className="text-[10px] text-muted-foreground/60 mt-0.5">
+                            {cv.enthusiastMultiplier > 0 ? `${cv.enthusiastMultiplier}× baseline` : "Hagerty-style"} · 70% weight
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border p-3 text-center">
+                          <div className="flex items-center justify-center gap-1 mb-1">
+                            <Gavel className="w-3 h-3 text-muted-foreground" />
+                            <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Auction Avg</p>
+                          </div>
+                          <p className="text-lg font-bold" data-testid="text-classic-auction">{fmt(cv.auctionAvg)}</p>
+                          <p className="text-[10px] text-muted-foreground/60 mt-0.5">
+                            {cv.auctionCompsUsed > 0 ? `${cv.auctionCompsUsed} sold comp${cv.auctionCompsUsed !== 1 ? "s" : ""}` : "No comps in DB"} · 30% weight
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Classic Consensus */}
+                      <div className="rounded-lg border border-amber-500/50 bg-gradient-to-r from-amber-500/10 to-yellow-500/5 p-4 flex items-center justify-between">
+                        <div>
+                          <p className="text-[10px] uppercase tracking-wider text-amber-400/70 font-semibold mb-0.5">Classic Consensus Value</p>
+                          <p className="text-2xl font-black text-amber-300" data-testid="text-classic-consensus">{fmt(cv.classicConsensus)}</p>
+                          <p className="text-[10px] text-muted-foreground/50 mt-1">70% enthusiast + 30% auction</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mb-0.5">Safe Buy</p>
+                          <p className="text-xl font-bold text-green-400" data-testid="text-classic-safe-buy">{fmt(cv.classicSafeBuy)}</p>
+                          <p className="text-[10px] text-muted-foreground/50 mt-1">85% of consensus − $800 transport</p>
+                        </div>
+                      </div>
+
+                      <p className="text-[10px] text-muted-foreground/40 text-center">
+                        Classic model: appreciation-based. Profit comes from holding, not spread. Safe Buy reflects collector acquisition ceiling.
+                      </p>
+                    </Card>
+                  );
+                })()}
+              </section>
+            )}
 
             <section data-testid="section-strategy-sync">
               <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">

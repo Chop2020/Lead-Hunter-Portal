@@ -91,6 +91,11 @@ export const leads = pgTable("leads", {
   finalOfferPrice: integer("final_offer_price"),
   signatureDataUrl: text("signature_data_url"),
   purchasedAt: timestamp("purchased_at"),
+  valuationTier: text("valuation_tier").default("STANDARD"),
+  classicConsensusValue: integer("classic_consensus_value"),
+  classicEnthusiastValue: integer("classic_enthusiast_value"),
+  classicAuctionAvg: integer("classic_auction_avg"),
+  classicPromotedAt: timestamp("classic_promoted_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
