@@ -692,7 +692,7 @@ function PhotoLightbox({ photos, positions, initialIndex, onClose }: {
 
 // ─── Triage Deal Sheet (per-lead expandable panel) ───────────────────────────
 
-function TriageDealSheet({ lead, selected = false, onToggle, selectMode = false }: { lead: DashboardLead; selected?: boolean; onToggle?: () => void; selectMode?: boolean }) {
+function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMode = false }: { lead: DashboardLead; selected?: boolean; onToggle?: () => void; onDelete?: () => void; selectMode?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -829,6 +829,16 @@ function TriageDealSheet({ lead, selected = false, onToggle, selectMode = false 
                     <MessageSquare className="w-3 h-3 sm:mr-1" /><span className="hidden sm:inline">Text</span>
                   </Button>
                 </a>
+              )}
+              {onDelete && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); onDelete(); }}
+                  className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/40 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                  title="Delete listing"
+                  data-testid={`button-triage-delete-${lead.id}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
           </div>
@@ -1144,6 +1154,7 @@ export default function Dashboard() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showStatusDialog, setShowStatusDialog] = useState(false);
   const [bulkTargetStatus, setBulkTargetStatus] = useState("Passed");
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   const toggleSelectMode = () => {
     setSelectMode((m) => !m);
@@ -1167,6 +1178,17 @@ export default function Dashboard() {
       toast({ title: `Deleted ${selectedLeadIds.size} leads` });
       setSelectedLeadIds(new Set());
       setShowDeleteConfirm(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+    },
+    onError: () => toast({ title: "Delete failed", variant: "destructive" }),
+  });
+
+  const singleDeleteMutation = useMutation({
+    mutationFn: (id: number) => apiRequest("DELETE", "/api/leads/bulk", { ids: [id] }),
+    onSuccess: () => {
+      toast({ title: "Listing deleted" });
+      setPendingDeleteId(null);
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
     },
@@ -1662,6 +1684,7 @@ export default function Dashboard() {
                   selectMode={selectMode}
                   selected={selectedLeadIds.has(lead.id)}
                   onToggle={() => toggleLeadSelect(lead.id)}
+                  onDelete={() => setPendingDeleteId(lead.id)}
                 />
               ))}
             </div>
@@ -1741,6 +1764,7 @@ export default function Dashboard() {
                       <span className="inline-flex items-center gap-1"><ShieldAlert className="w-3.5 h-3.5" />Risk</span>
                     </th>
                     <th className="text-center px-4 py-3 font-semibold">Contact</th>
+                    <th className="w-8 px-2 py-3"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1837,10 +1861,20 @@ export default function Dashboard() {
                               <span className="text-muted-foreground/30">—</span>
                             )}
                           </td>
+                          <td className="px-1 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => setPendingDeleteId(lead.id)}
+                              className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/30 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                              title="Delete listing"
+                              data-testid={`button-delete-eval-${lead.id}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
                         </tr>
                         {isExpanded && (
                           <tr key={`expand-${lead.id}`} className="border-t border-orange-500/20 bg-muted/10">
-                            <td colSpan={9} className="px-6 py-5">
+                            <td colSpan={10} className="px-6 py-5">
                               <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                                 {/* Vehicle info */}
                                 <div className="space-y-2">
@@ -2297,6 +2331,27 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* ── Single Delete Confirm Dialog ─────────────────────────────────────── */}
+      <Dialog open={pendingDeleteId !== null} onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}>
+        <DialogContent data-testid="dialog-single-delete">
+          <DialogHeader>
+            <DialogTitle>Delete this listing?</DialogTitle>
+            <DialogDescription>This permanently removes the listing and cannot be undone.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setPendingDeleteId(null)} data-testid="button-cancel-single-delete">Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={singleDeleteMutation.isPending}
+              onClick={() => pendingDeleteId !== null && singleDeleteMutation.mutate(pendingDeleteId)}
+              data-testid="button-confirm-single-delete"
+            >
+              {singleDeleteMutation.isPending ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Deleting…</> : "Delete Listing"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Delete Confirm Dialog ──────────────────────────────────────────────── */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
