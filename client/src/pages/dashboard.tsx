@@ -413,6 +413,110 @@ function ScrapFloorBadge({ model, safeBuy }: { model: string | null; safeBuy: nu
   );
 }
 
+// ─── Reality Check Panel (Consensus of 3) ─────────────────────────────────────
+
+interface ConsensusData {
+  sources: {
+    a: { label: string; value: number; sampleSize: number; status: "live" | "estimated" };
+    b: { label: string; value: number; status: "estimated" };
+    c: { label: string; value: number; status: "estimated" };
+  };
+  rawAverage: number;
+  regionalCorrection: number;
+  consensusValue: number;
+  localDealerAvg: number;
+  safeBuyOffer: number;
+  marginPct: number;
+  noMarginAlert: boolean;
+}
+
+function RealityCheckPanel({ make, model, year, mileage }: {
+  make: string | null; model: string | null; year: number | null; mileage: number | null;
+}) {
+  const params = new URLSearchParams();
+  if (make) params.set("make", make);
+  if (model) params.set("model", model);
+  if (year) params.set("year", String(year));
+  if (mileage) params.set("mileage", String(mileage));
+
+  const { data, isLoading } = useQuery<ConsensusData>({
+    queryKey: ["/api/consensus-valuation", make, model, year, mileage],
+    queryFn: () => fetch(`/api/consensus-valuation?${params.toString()}`).then(r => r.json()),
+    enabled: !!(make && model && year),
+    staleTime: 10 * 60 * 1000,
+  });
+
+  if (!make || !model || !year) return null;
+
+  if (isLoading) {
+    return (
+      <div className="rounded-md border border-blue-500/20 bg-blue-500/5 px-3 py-2 animate-pulse">
+        <div className="text-[10px] uppercase tracking-widest text-blue-400 font-semibold mb-2">📊 Consensus of 3 — Loading…</div>
+        <div className="h-4 bg-blue-500/10 rounded w-3/4" />
+      </div>
+    );
+  }
+  if (!data) return null;
+
+  const { sources, consensusValue, localDealerAvg, safeBuyOffer, marginPct, noMarginAlert } = data;
+
+  return (
+    <div className="rounded-md border border-cyan-500/30 bg-cyan-500/5 px-3 py-2.5 space-y-2.5" data-testid="card-reality-check">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-widest text-cyan-400 font-semibold">📊 Consensus of 3 — Reality Check</span>
+        {noMarginAlert ? (
+          <span className="flex items-center gap-1 text-[10px] font-bold text-red-400 bg-red-500/15 border border-red-500/40 rounded px-1.5 py-0.5" data-testid="badge-no-margin-alert">
+            <ShieldAlert className="w-3 h-3" /> ⚠️ NO MARGIN
+          </span>
+        ) : (
+          <span className="text-[10px] text-emerald-400 font-semibold">{marginPct}% margin</span>
+        )}
+      </div>
+
+      {/* 3 Sources */}
+      <div className="grid grid-cols-3 gap-2">
+        {([
+          { key: "a", src: sources.a, color: "text-cyan-300" },
+          { key: "b", src: sources.b, color: "text-purple-300" },
+          { key: "c", src: sources.c, color: "text-amber-300" },
+        ] as const).map(({ key, src, color }) => (
+          <div key={key} className="text-center">
+            <div className={`text-[9px] uppercase tracking-wide text-muted-foreground/70 mb-0.5 leading-tight`}>
+              {key === "a" ? "MC FL Retail" : key === "b" ? "NADA Trade-In" : "BB Wholesale"}
+            </div>
+            <div className={`font-bold text-sm font-mono ${color}`} data-testid={`text-consensus-source-${key}`}>
+              ${src.value.toLocaleString()}
+            </div>
+            <div className="text-[9px] text-muted-foreground/50">
+              {key === "a" && (src as any).status === "live" ? `${(src as any).sampleSize} live` : "est."}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Correction line */}
+      <div className="flex items-center justify-between text-[10px] border-t border-cyan-500/20 pt-2">
+        <span className="text-muted-foreground">Avg → −12% FL Correction</span>
+        <span className="font-mono text-cyan-300 font-bold">${consensusValue.toLocaleString()} consensus</span>
+      </div>
+
+      {/* Side-by-side: Local Dealer Avg vs Safe Buy */}
+      <div className="grid grid-cols-2 gap-2 border-t border-cyan-500/20 pt-2">
+        <div className="rounded bg-zinc-800/60 px-2 py-1.5 text-center">
+          <div className="text-[9px] uppercase tracking-wide text-muted-foreground/70 mb-0.5">Local Dealer Avg</div>
+          <div className="font-bold text-base text-foreground font-mono" data-testid="text-local-dealer-avg">${localDealerAvg.toLocaleString()}</div>
+          <div className="text-[9px] text-muted-foreground/50">MarketCheck FL</div>
+        </div>
+        <div className={`rounded px-2 py-1.5 text-center ${noMarginAlert ? "bg-red-500/15 border border-red-500/30" : "bg-emerald-500/10 border border-emerald-500/30"}`}>
+          <div className="text-[9px] uppercase tracking-wide text-muted-foreground/70 mb-0.5">Safe Buy Offer</div>
+          <div className={`font-bold text-base font-mono ${noMarginAlert ? "text-red-400" : "text-emerald-400"}`} data-testid="text-safe-buy-offer">${safeBuyOffer.toLocaleString()}</div>
+          <div className="text-[9px] text-muted-foreground/50">−recon −transport −profit</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Local Pulse Badge ────────────────────────────────────────────────────────
 
 function LocalPulseBadge({ make, model, year, mileage, compact = false }: {
@@ -1887,6 +1991,13 @@ export default function Dashboard() {
                               </div>
                               {/* ─── Deal Calculator ─────────────────────── */}
                               <DashboardDealCalculator retailValue={bestExit} askingPrice={cost} />
+                              {/* ─── Consensus of 3 Reality Check ────────── */}
+                              <RealityCheckPanel
+                                make={lead.make}
+                                model={lead.model}
+                                year={lead.year}
+                                mileage={lead.mileage}
+                              />
                             </td>
                           </tr>
                         )}

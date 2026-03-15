@@ -4801,6 +4801,189 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== CONSENSUS OF 3 VALUATION ENGINE =====
+  app.get("/api/consensus-valuation", async (req: Request, res: Response) => {
+    try {
+      const { make, model, year, mileage } = req.query as {
+        make?: string; model?: string; year?: string; mileage?: string;
+      };
+
+      if (!make || !model || !year) {
+        return res.status(400).json({ message: "make, model, and year are required" });
+      }
+
+      const yearNum = parseInt(year);
+      const mileageNum = parseInt(mileage || "0") || 0;
+      const currentYear = new Date().getFullYear();
+      const apiKey = process.env.MARKETCHECK_API_KEY;
+
+      // ── MSRP Lookup (shared with profitGuard) ──────────────────────────────
+      const msrpTable: Record<string, number> = {
+        "FORD F-150": 35000, "FORD F-250": 45000, "FORD F-350": 55000, "FORD EXPLORER": 38000,
+        "FORD ESCAPE": 30000, "FORD BRONCO": 38000, "FORD MUSTANG": 32000, "FORD EXPEDITION": 55000,
+        "FORD RANGER": 30000, "FORD MAVERICK": 24000, "FORD TRANSIT": 38000,
+        "CHEVROLET SILVERADO": 38000, "CHEVROLET EQUINOX": 28000, "CHEVROLET TAHOE": 55000,
+        "CHEVROLET TRAVERSE": 35000, "CHEVROLET CAMARO": 30000, "CHEVROLET SUBURBAN": 58000,
+        "CHEVROLET MALIBU": 25000, "CHEVROLET TRAX": 22000,
+        "GMC SIERRA": 42000, "GMC YUKON": 58000, "GMC TERRAIN": 30000, "GMC ACADIA": 36000,
+        "RAM 1500": 38000, "RAM 2500": 45000, "RAM 3500": 50000,
+        "DODGE CHARGER": 33000, "DODGE CHALLENGER": 35000, "DODGE DURANGO": 38000,
+        "TOYOTA CAMRY": 28000, "TOYOTA RAV4": 30000, "TOYOTA TACOMA": 30000,
+        "TOYOTA HIGHLANDER": 38000, "TOYOTA TUNDRA": 40000, "TOYOTA COROLLA": 22000, "TOYOTA 4RUNNER": 40000,
+        "HONDA CIVIC": 24000, "HONDA ACCORD": 28000, "HONDA CR-V": 30000,
+        "HONDA PILOT": 38000, "HONDA ODYSSEY": 38000, "HONDA RIDGELINE": 40000,
+        "HYUNDAI TUCSON": 28000, "HYUNDAI SANTA FE": 30000, "HYUNDAI ELANTRA": 22000, "HYUNDAI PALISADE": 38000,
+        "KIA TELLURIDE": 36000, "KIA SPORTAGE": 28000, "KIA SORENTO": 32000, "KIA FORTE": 20000,
+        "NISSAN ROGUE": 28000, "NISSAN ALTIMA": 26000, "NISSAN PATHFINDER": 36000, "NISSAN FRONTIER": 30000,
+        "SUBARU OUTBACK": 30000, "SUBARU FORESTER": 28000, "SUBARU CROSSTREK": 26000, "SUBARU ASCENT": 35000,
+        "JEEP WRANGLER": 35000, "JEEP GRAND CHEROKEE": 40000, "JEEP CHEROKEE": 32000, "JEEP GLADIATOR": 38000,
+        "BMW 3 SERIES": 45000, "BMW 5 SERIES": 58000, "BMW X3": 48000, "BMW X5": 65000,
+        "MERCEDES-BENZ C-CLASS": 45000, "MERCEDES-BENZ E-CLASS": 60000, "MERCEDES-BENZ GLC": 48000,
+        "AUDI A4": 42000, "AUDI Q5": 48000, "AUDI A6": 58000, "AUDI Q7": 60000,
+        "LEXUS RX": 50000, "LEXUS ES": 42000, "LEXUS NX": 42000, "LEXUS GX": 60000,
+        "TESLA MODEL 3": 42000, "TESLA MODEL Y": 48000, "TESLA MODEL S": 85000, "TESLA MODEL X": 90000,
+        "VOLKSWAGEN JETTA": 21000, "VOLKSWAGEN TIGUAN": 28000, "VOLKSWAGEN ATLAS": 36000,
+        "MAZDA CX-5": 28000, "MAZDA CX-9": 38000, "MAZDA MAZDA3": 24000,
+        "BUICK ENCLAVE": 45000, "CADILLAC ESCALADE": 82000, "LINCOLN NAVIGATOR": 80000,
+        "VOLVO XC90": 55000, "VOLVO XC60": 45000, "LAND ROVER RANGE ROVER": 100000,
+        "PORSCHE CAYENNE": 75000, "PORSCHE MACAN": 60000,
+      };
+      const makeAvgTable: Record<string, number> = {
+        "FORD": 38000, "CHEVROLET": 36000, "GMC": 42000, "RAM": 42000, "DODGE": 35000,
+        "TOYOTA": 32000, "HONDA": 30000, "HYUNDAI": 28000, "KIA": 28000, "NISSAN": 30000,
+        "SUBARU": 28000, "JEEP": 36000, "BMW": 52000, "MERCEDES-BENZ": 52000, "AUDI": 50000,
+        "LEXUS": 48000, "TESLA": 55000, "VOLKSWAGEN": 28000, "MAZDA": 28000, "BUICK": 38000,
+        "CADILLAC": 55000, "LINCOLN": 55000, "VOLVO": 48000, "LAND ROVER": 70000, "PORSCHE": 70000,
+        "ACURA": 42000, "INFINITI": 48000, "GENESIS": 48000, "JAGUAR": 55000,
+      };
+      function getMsrp(mk: string, mdl: string): number {
+        const key = `${mk.toUpperCase()} ${mdl.toUpperCase()}`;
+        if (msrpTable[key]) return msrpTable[key];
+        const partial = Object.keys(msrpTable).find(k => key.startsWith(k) || k.startsWith(key));
+        if (partial) return msrpTable[partial];
+        return makeAvgTable[mk.toUpperCase()] || 30000;
+      }
+
+      // ── Age + Mileage-Adjusted Depreciated Retail (NADA-proxy basis) ────────
+      const msrp = getMsrp(make, model);
+      const age = Math.max(0, currentYear - yearNum);
+      let dep = 0;
+      if (age >= 1) dep += 0.15;
+      if (age >= 2) dep += Math.min(age - 1, 4) * 0.10;
+      if (age > 5) dep += (age - 5) * 0.07;
+      dep = Math.min(dep, 0.80);
+      let depreciatedRetail = Math.round(msrp * (1 - dep));
+      const avgMiles = age * 12000;
+      const mileageDiff = mileageNum - avgMiles;
+      if (mileageDiff > 0) depreciatedRetail = Math.round(depreciatedRetail * (1 - Math.min(0.15, (mileageDiff / 100000) * 0.15)));
+      else if (mileageDiff < -10000) depreciatedRetail = Math.round(depreciatedRetail * (1 + Math.min(0.08, (Math.abs(mileageDiff) / 50000) * 0.08)));
+      depreciatedRetail = Math.max(depreciatedRetail, 2000);
+
+      // ── Source A: MarketCheck FL Avg Retail (live listings) ─────────────────
+      let sourceA: { value: number; sampleSize: number; status: "live" | "estimated" } = {
+        value: Math.round(depreciatedRetail * 1.10),
+        sampleSize: 0,
+        status: "estimated",
+      };
+
+      if (apiKey) {
+        try {
+          const mcParams = new URLSearchParams({
+            api_key: apiKey,
+            zip: "33801,32801,33602",
+            radius: "150",
+            rows: "50",
+            start: "0",
+            stats: "price",
+          });
+          if (make) mcParams.set("make", make);
+          if (model) mcParams.set("model", model);
+          if (!isNaN(yearNum)) {
+            mcParams.set("year_min", String(yearNum - 1));
+            mcParams.set("year_max", String(yearNum + 1));
+          }
+          const mcResp = await fetch(`https://mc-api.marketcheck.com/v2/search/car/active?${mcParams.toString()}`, {
+            headers: { "Accept": "application/json" },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (mcResp.ok) {
+            const mcData = await mcResp.json();
+            const listings: any[] = mcData?.listings || [];
+            const prices: number[] = listings
+              .map((l: any) => l.price || l.asking_price)
+              .filter((p: any) => typeof p === "number" && p > 500 && p < 250000);
+            if (prices.length >= 2) {
+              prices.sort((a, b) => a - b);
+              const trimmed = prices.slice(Math.floor(prices.length * 0.1), Math.ceil(prices.length * 0.9));
+              sourceA = {
+                value: Math.round(trimmed.reduce((s, p) => s + p, 0) / trimmed.length),
+                sampleSize: prices.length,
+                status: "live",
+              };
+            }
+          }
+        } catch (_) {}
+      }
+
+      // ── Source B: NADA Clean Trade-In (MSRP-depreciation proxy × 0.83) ──────
+      // NADA Clean Trade-In runs ~83% of clean retail for well-maintained vehicles
+      const sourceB = {
+        value: Math.round(depreciatedRetail * 0.83),
+        sampleSize: 0,
+        status: "estimated" as const,
+      };
+
+      // ── Source C: Black Book Wholesale Rough (Retail × 0.73) ─────────────────
+      // Black Book Wholesale Rough is ~73% of current retail asking price
+      const sourceCBase = sourceA.status === "live" ? sourceA.value : depreciatedRetail;
+      const sourceC = {
+        value: Math.round(sourceCBase * 0.73),
+        sampleSize: 0,
+        status: "estimated" as const,
+      };
+
+      // ── Consensus + Regional Correction ──────────────────────────────────────
+      const REGIONAL_CORRECTION = 0.12; // 12% FL heavy-supply discount
+      const rawAverage = Math.round((sourceA.value + sourceB.value + sourceC.value) / 3);
+      const consensusValue = Math.round(rawAverage * (1 - REGIONAL_CORRECTION));
+
+      // ── Safe Buy Offer ────────────────────────────────────────────────────────
+      const RECON = 1200;
+      const TRANSPORT = 500;
+      const TARGET_PROFIT = 1500;
+      const safeBuyOffer = Math.max(0, consensusValue - RECON - TRANSPORT - TARGET_PROFIT);
+
+      // ── Local Dealer Average (what dealers are retailing for) ─────────────────
+      const localDealerAvg = sourceA.value;
+
+      // ── No Margin Alert (Safe Buy within 10% of Dealer Retail) ───────────────
+      const marginPct = localDealerAvg > 0 ? (localDealerAvg - safeBuyOffer) / localDealerAvg : 1;
+      const noMarginAlert = safeBuyOffer >= localDealerAvg * 0.90;
+
+      res.json({
+        make,
+        model,
+        year: yearNum,
+        mileage: mileageNum,
+        sources: {
+          a: { label: "MarketCheck FL Avg Retail", ...sourceA },
+          b: { label: "NADA Clean Trade-In (Est.)", ...sourceB },
+          c: { label: "Black Book Wholesale Rough (Est.)", ...sourceC },
+        },
+        rawAverage,
+        regionalCorrection: REGIONAL_CORRECTION,
+        consensusValue,
+        localDealerAvg,
+        safeBuyOffer,
+        marginPct: Math.round(marginPct * 100),
+        noMarginAlert,
+        costs: { recon: RECON, transport: TRANSPORT, targetProfit: TARGET_PROFIT },
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.post("/api/quick-scan", async (req: Request, res: Response) => {
     try {
       const { vin } = req.body;

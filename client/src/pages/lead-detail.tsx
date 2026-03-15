@@ -162,6 +162,22 @@ interface LocalPulseData {
   message?: string;
 }
 
+interface ConsensusValuation {
+  sources: {
+    a: { label: string; value: number; sampleSize: number; status: "live" | "estimated" };
+    b: { label: string; value: number; status: "estimated" };
+    c: { label: string; value: number; status: "estimated" };
+  };
+  rawAverage: number;
+  regionalCorrection: number;
+  consensusValue: number;
+  localDealerAvg: number;
+  safeBuyOffer: number;
+  marginPct: number;
+  noMarginAlert: boolean;
+  costs: { recon: number; transport: number; targetProfit: number };
+}
+
 function RegionalHeatMap({ data, vehicleName }: { data: LocalPulseData; vehicleName: string }) {
   if (!data.avgSoldPrice || data.sampleSize === 0) {
     return (
@@ -637,6 +653,21 @@ export default function LeadDetail() {
       return res.json();
     },
     staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: consensusData, isLoading: consensusLoading } = useQuery<ConsensusValuation>({
+    queryKey: ["/api/consensus-valuation", lead0?.make, lead0?.model, lead0?.year, lead0?.mileage],
+    enabled: !!(lead0?.make && lead0?.model && lead0?.year),
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (lead0?.make) params.set("make", lead0.make);
+      if (lead0?.model) params.set("model", lead0.model);
+      if (lead0?.year) params.set("year", String(lead0.year));
+      if (lead0?.mileage) params.set("mileage", String(lead0.mileage));
+      const res = await fetch(`/api/consensus-valuation?${params.toString()}`);
+      return res.json();
+    },
+    staleTime: 10 * 60 * 1000,
   });
 
   const [editMode, setEditMode] = useState(false);
@@ -1180,6 +1211,125 @@ export default function LeadDetail() {
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* ── Market Consensus (Consensus of 3) ── */}
+            <section data-testid="section-market-consensus">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-cyan-400" /> Market Consensus — Consensus of 3
+              </h2>
+              {!lead.make || !lead.model || !lead.year ? (
+                <Card className="p-5 border-dashed text-center">
+                  <p className="text-xs text-muted-foreground/60">Set make, model, and year to load consensus valuation.</p>
+                </Card>
+              ) : consensusLoading ? (
+                <Card className="p-5 animate-pulse">
+                  <div className="h-4 bg-muted/30 rounded mb-2 w-1/2" />
+                  <div className="h-20 bg-muted/20 rounded" />
+                </Card>
+              ) : consensusData ? (
+                <Card className="p-5 border-cyan-500/20 bg-cyan-500/5 space-y-4" data-testid="card-market-consensus">
+                  {/* NO MARGIN Alert */}
+                  {consensusData.noMarginAlert && (
+                    <div className="flex items-center gap-2 rounded-md px-3 py-2 bg-red-500/15 border border-red-500/40" data-testid="alert-no-margin">
+                      <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+                      <div>
+                        <p className="text-sm font-bold text-red-400">⚠️ NO MARGIN — Safe Buy is within 10% of Dealer Retail</p>
+                        <p className="text-xs text-red-300/70 mt-0.5">The safe buy offer is too close to what dealers are retailing for. Walk away or negotiate harder.</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3 Sources Grid */}
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 font-semibold">The 3 Sources</p>
+                    <div className="grid grid-cols-3 gap-3">
+                      {[
+                        {
+                          src: consensusData.sources.a,
+                          tag: "A",
+                          short: "MarketCheck FL Retail",
+                          color: "border-cyan-500/40 bg-cyan-500/8",
+                          textColor: "text-cyan-300",
+                          badge: consensusData.sources.a.status === "live"
+                            ? `${consensusData.sources.a.sampleSize} live listings`
+                            : "estimated",
+                          badgeColor: consensusData.sources.a.status === "live" ? "text-emerald-400" : "text-muted-foreground/50",
+                        },
+                        {
+                          src: consensusData.sources.b,
+                          tag: "B",
+                          short: "NADA Clean Trade-In",
+                          color: "border-purple-500/40 bg-purple-500/8",
+                          textColor: "text-purple-300",
+                          badge: "estimated",
+                          badgeColor: "text-muted-foreground/50",
+                        },
+                        {
+                          src: consensusData.sources.c,
+                          tag: "C",
+                          short: "Black Book Wholesale",
+                          color: "border-amber-500/40 bg-amber-500/8",
+                          textColor: "text-amber-300",
+                          badge: "estimated",
+                          badgeColor: "text-muted-foreground/50",
+                        },
+                      ].map(({ src, tag, short, color, textColor, badge, badgeColor }) => (
+                        <div key={tag} className={`rounded-lg border ${color} p-3 text-center`} data-testid={`card-source-${tag.toLowerCase()}`}>
+                          <div className="text-[9px] font-bold text-muted-foreground/60 mb-1">SOURCE {tag}</div>
+                          <div className="text-[10px] text-muted-foreground/80 mb-2 leading-tight">{short}</div>
+                          <div className={`text-xl font-bold font-mono ${textColor}`} data-testid={`text-source-${tag.toLowerCase()}-value`}>
+                            ${src.value.toLocaleString()}
+                          </div>
+                          <div className={`text-[9px] mt-1 ${badgeColor}`}>{badge}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Consensus Calculation */}
+                  <div className="rounded-lg bg-muted/20 border border-border/50 p-3 space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">Raw Average (A+B+C ÷ 3)</span>
+                      <span className="font-mono font-semibold">${consensusData.rawAverage.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">FL Regional Correction (−12% heavy supply)</span>
+                      <span className="font-mono text-orange-400">−${(consensusData.rawAverage - consensusData.consensusValue).toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-sm font-bold border-t border-border/50 pt-1.5">
+                      <span className="text-cyan-400">Consensus Market Value</span>
+                      <span className="font-mono text-cyan-400" data-testid="text-consensus-value">${consensusData.consensusValue.toLocaleString()}</span>
+                    </div>
+                  </div>
+
+                  {/* Reality Check: Local Dealer Avg vs Safe Buy */}
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 font-semibold">Reality Check</p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-lg border border-zinc-500/40 bg-zinc-800/40 p-3 text-center">
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 mb-1">Local Dealer Average</p>
+                        <p className="text-2xl font-bold font-mono text-foreground" data-testid="text-detail-dealer-avg">
+                          ${consensusData.localDealerAvg.toLocaleString()}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground/50 mt-1">What dealers are retailing for</p>
+                      </div>
+                      <div className={`rounded-lg border p-3 text-center ${consensusData.noMarginAlert ? "border-red-500/50 bg-red-500/10" : "border-emerald-500/40 bg-emerald-500/8"}`}>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 mb-1">Safe Buy Offer</p>
+                        <p className={`text-2xl font-bold font-mono ${consensusData.noMarginAlert ? "text-red-400" : "text-emerald-400"}`} data-testid="text-detail-safe-buy">
+                          ${consensusData.safeBuyOffer.toLocaleString()}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground/50 mt-1">
+                          {consensusData.noMarginAlert ? "⚠️ Too close to retail" : `${consensusData.marginPct}% below dealer retail`}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground/50 text-center mt-2">
+                      Safe Buy = Consensus − ${consensusData.costs.recon.toLocaleString()} recon − ${consensusData.costs.transport.toLocaleString()} transport − ${consensusData.costs.targetProfit.toLocaleString()} profit target
+                    </p>
+                  </div>
+                </Card>
+              ) : null}
             </section>
 
             <section data-testid="section-strategy-sync">
