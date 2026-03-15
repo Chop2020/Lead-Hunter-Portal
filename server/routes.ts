@@ -5328,12 +5328,70 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
 
   app.get("/api/arbitrage-report/data", async (_req: Request, res: Response) => {
     try {
-      const { execSync } = await import("child_process");
-      const json = execSync(
-        'python3 -c "import json; from intelligence_layers.dashboard_service import generate_arbitrage_data; print(json.dumps(generate_arbitrage_data()))"',
-        { encoding: "utf-8", timeout: 15000 }
-      );
-      res.json(JSON.parse(json));
+      const RECON_BUFFER = 1200;
+      const TRANSPORT = 500;
+
+      const allLeads = await storage.getAllLeadsForPipeline();
+
+      const leads = allLeads
+        .filter((l) => l.price && l.price > 0)
+        .map((l) => {
+          const yearInt = l.year ? parseInt(l.year, 10) : 0;
+          const auctionPrice = l.price || 0;
+          const landedCost = auctionPrice + RECON_BUFFER + TRANSPORT;
+          const retailOffer =
+            l.adjMmrManual ||
+            l.retailCeiling ||
+            l.marketValue ||
+            l.estimateHigh ||
+            Math.round(auctionPrice * 1.35);
+          const flipMargin = retailOffer - landedCost;
+
+          let category = "borderline";
+          if (flipMargin >= 3000) category = "instant_flip";
+          else if (flipMargin >= 1000) category = "arbitrage_play";
+
+          return {
+            id: l.id,
+            lead_id: l.id,
+            year: l.year || "",
+            year_int: isNaN(yearInt) ? 0 : yearInt,
+            make: l.make || "",
+            model: l.model || "",
+            title: l.title || "",
+            source: l.source || "craigslist",
+            auction_price: auctionPrice,
+            landed_cost: landedCost,
+            retail_offer: retailOffer,
+            flip_margin: flipMargin,
+            category,
+            buy_score: l.sentinelScore ?? null,
+            vin: l.vin || "",
+            carmax_link: l.make && l.model
+              ? `https://www.carmax.com/cars/${encodeURIComponent(l.make)}-${encodeURIComponent(l.model)}`
+              : "",
+            created_at: l.createdAt ? new Date(l.createdAt).toISOString() : new Date().toISOString(),
+            retail_ceiling: l.retailCeiling ?? null,
+            adj_mmr_manual: l.adjMmrManual ?? null,
+            mmr_condition_grade: null,
+            system_adjusted_mmr: null,
+            liquidity_score: null,
+            price: l.price,
+            mileage: l.mileage,
+            imageUrl: l.imageUrl,
+            listingUrl: l.listingUrl,
+            sellerPhone: l.sellerPhone,
+            sellerName: l.sellerName,
+            pipelineStatus: l.pipelineStatus,
+            isHot: l.isHot,
+            location: l.location,
+            scrapeId: l.scrapeId,
+          };
+        });
+
+      leads.sort((a, b) => b.flip_margin - a.flip_margin);
+
+      res.json({ leads, generated_at: new Date().toISOString() });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -5506,25 +5564,49 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
 
   app.post("/api/search/initiate", async (req: Request, res: Response) => {
     try {
-      const { location, radius, keyword } = req.body;
+      const { location, radius, sources } = req.body;
       if (!location || typeof location !== "string") {
         return res.status(400).json({ message: "Location is required" });
       }
+      if (!process.env.APIFY_API_TOKEN) {
+        return res.status(400).json({ message: "APIFY_API_TOKEN is not configured. Add it as a secret to enable scraping." });
+      }
       const rad = parseInt(radius) || 50;
-      const kw = keyword || "car";
-      const { execFileSync } = await import("child_process");
-      const script = `import json,sys,io,os; from search.search_module import initiate_search; _old=sys.stdout; sys.stdout=io.StringIO(); result=initiate_search(sys.argv[1], radius=int(sys.argv[2]), keyword=sys.argv[3], quiet=True); sys.stdout=_old; print("__JSON_START__"); print(json.dumps(result, default=str))`;
-      const rawOutput = execFileSync("python3", ["-c", script, location, String(rad), kw], {
-        encoding: "utf-8",
-        timeout: 300000,
+      const requestedSources: string[] = Array.isArray(sources) && sources.length > 0
+        ? sources
+        : ["craigslist", "facebook", "offerup"];
+      const sourcesStr = requestedSources.join(",");
+
+      const scrape = await storage.createScrape({
+        targetArea: location,
+        searchRadius: rad,
+        performedBy: "sentinel",
+        status: "running",
+        hotLeadsFound: 0,
+        totalListings: 0,
+        sources: sourcesStr,
       });
-      const jsonMarker = rawOutput.indexOf("__JSON_START__");
-      const afterMarker = jsonMarker >= 0
-        ? rawOutput.slice(jsonMarker + "__JSON_START__".length).trim()
-        : rawOutput.trim();
-      const lines = afterMarker.split("\n").filter((l: string) => l.trim());
-      const jsonStr = lines[lines.length - 1] || "{}";
-      res.json(JSON.parse(jsonStr));
+
+      log(`Sentinel launching scrape ${scrape.id}: ${location} [${sourcesStr}]`, "sentinel");
+
+      broadcastToClients({
+        type: "scrape_update",
+        scrapeId: scrape.id,
+        message: `Sentinel scanning ${location} (${rad} mi radius)...`,
+        logType: "searching",
+        status: "running",
+      });
+
+      runDirectApifyScrape(scrape.id, location, rad, requestedSources);
+
+      res.json({
+        success: true,
+        scrapeId: scrape.id,
+        stored: 0,
+        raw_items: 0,
+        targets: [location],
+        message: `Scrape launched for ${location}. Results will appear in the feed as they come in.`,
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
