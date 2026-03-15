@@ -1185,14 +1185,15 @@ export default function Dashboard() {
   });
 
   const singleDeleteMutation = useMutation({
-    mutationFn: (id: number) => apiRequest("DELETE", "/api/leads/bulk", { ids: [id] }),
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/leads/${id}`),
     onSuccess: () => {
       toast({ title: "Listing deleted" });
       setPendingDeleteId(null);
       queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
       queryClient.invalidateQueries({ queryKey: ["/api/pipeline"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
     },
-    onError: () => toast({ title: "Delete failed", variant: "destructive" }),
+    onError: (err: any) => toast({ title: "Delete failed", description: err.message, variant: "destructive" }),
   });
 
   const bulkStatusMutation = useMutation({
@@ -1861,9 +1862,9 @@ export default function Dashboard() {
                               <span className="text-muted-foreground/30">—</span>
                             )}
                           </td>
-                          <td className="px-1 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-1 py-3 text-center">
                             <button
-                              onClick={() => setPendingDeleteId(lead.id)}
+                              onClick={(e) => { e.stopPropagation(); setPendingDeleteId(lead.id); }}
                               className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/30 hover:text-red-400 hover:bg-red-500/10 transition-colors"
                               title="Delete listing"
                               data-testid={`button-delete-eval-${lead.id}`}

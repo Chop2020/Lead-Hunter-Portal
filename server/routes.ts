@@ -3809,7 +3809,6 @@ Return ONLY valid JSON.`;
     }
   });
 
-  // ===== BULK DELETE LEADS =====
   app.delete("/api/leads/bulk", async (req: Request, res: Response) => {
     try {
       const { ids } = req.body as { ids: number[] };
@@ -3820,6 +3819,18 @@ Return ONLY valid JSON.`;
       await storage.deleteLeads(cleaned);
       log(`Bulk deleted ${cleaned.length} leads`, "leads");
       res.json({ deleted: cleaned.length });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/leads/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+      await storage.deleteLeads([id]);
+      log(`Deleted lead ${id}`, "leads");
+      res.json({ deleted: 1 });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
