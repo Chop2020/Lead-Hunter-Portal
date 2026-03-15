@@ -4109,6 +4109,7 @@ Return ONLY valid JSON.`;
       const promoted = await storage.updateLead(id, {
         source: "MANUAL_IMPORT",
         pipelineStatus: "New",
+        sentinelAddedAt: new Date(),
       });
 
       res.json({ success: true, lead: promoted });
@@ -5386,10 +5387,17 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
             isHot: l.isHot,
             location: l.location,
             scrapeId: l.scrapeId,
+            sentinelAddedAt: l.sentinelAddedAt ? new Date(l.sentinelAddedAt).toISOString() : null,
           };
         });
 
-      leads.sort((a, b) => b.flip_margin - a.flip_margin);
+      // Sort: manually promoted leads first (by sentinelAddedAt DESC), then rest by flip_margin DESC
+      leads.sort((a, b) => {
+        const aPromoted = a.sentinelAddedAt ? new Date(a.sentinelAddedAt).getTime() : 0;
+        const bPromoted = b.sentinelAddedAt ? new Date(b.sentinelAddedAt).getTime() : 0;
+        if (aPromoted !== bPromoted) return bPromoted - aPromoted; // most recently promoted first
+        return b.flip_margin - a.flip_margin;
+      });
 
       res.json({ leads, generated_at: new Date().toISOString() });
     } catch (error: any) {

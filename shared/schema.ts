@@ -96,6 +96,7 @@ export const leads = pgTable("leads", {
   classicEnthusiastValue: integer("classic_enthusiast_value"),
   classicAuctionAvg: integer("classic_auction_avg"),
   classicPromotedAt: timestamp("classic_promoted_at"),
+  sentinelAddedAt: timestamp("sentinel_added_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

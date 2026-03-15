@@ -126,6 +126,7 @@ interface ArbitrageLead {
   isHot?: boolean | null;
   location?: string | null;
   scrapeId?: number | null;
+  sentinelAddedAt?: string | null;
 }
 
 interface RetailEstimateRow {
@@ -142,6 +143,7 @@ interface RetailEstimateRow {
 interface WsMessage {
   type: string;
   data?: any;
+  leadId?: number;
 }
 
 const FL_STATE_TAX_RATE = 0.06;
@@ -487,6 +489,9 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
             }`}>
               {isFlip ? "FLIP" : isSafe ? "SAFE" : "PASS"}
             </Badge>
+            {lead.sentinelAddedAt && (
+              <Badge className="bg-primary text-white text-[10px]" data-testid={`badge-pinned-${lead.id}`}>📌 PINNED</Badge>
+            )}
             {lead.isHot && (
               <Badge className="bg-orange-500 text-white text-[10px]" data-testid={`badge-hot-${lead.id}`}>🔥 HOT</Badge>
             )}
@@ -1266,11 +1271,12 @@ export default function CommandCenter() {
     ws.onmessage = (event) => {
       try {
         const msg: WsMessage = JSON.parse(event.data);
-        if (msg.type === "scrape_progress" || msg.type === "lead_update" || msg.type === "new_lead") {
+        if (msg.type === "scrape_progress" || msg.type === "lead_update" || msg.type === "new_lead" || msg.type === "lead_promoted") {
           queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
-          if (msg.data?.leadId) {
-            setGlowId(msg.data.leadId);
-            setTimeout(() => setGlowId(null), 3000);
+          if (msg.data?.leadId || msg.leadId) {
+            const lid = msg.data?.leadId || msg.leadId;
+            setGlowId(lid);
+            setTimeout(() => setGlowId(null), 4000);
           }
         }
         if (msg.type === "retail_update") {
