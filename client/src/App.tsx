@@ -19,6 +19,7 @@ import LeadDetail from "@/pages/lead-detail";
 import TriagePage from "@/pages/triage";
 import InspectPage from "@/pages/inspect";
 import { useEffect } from "react";
+import NavBar from "@/components/nav-bar";
 
 function Router() {
   return (
@@ -51,6 +52,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
+        <NavBar />
         <Router />
       </TooltipProvider>
     </QueryClientProvider>

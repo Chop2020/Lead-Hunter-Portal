@@ -278,58 +278,6 @@ export default function LeadHunter() {
               AI-powered motivated seller detection across your target market
             </p>
           </div>
-          <div className="flex items-center gap-1">
-            <Link href="/pipeline">
-              <Button size="sm" variant="ghost" data-testid="button-pipeline">
-                <LayoutGrid className="w-4 h-4 mr-1" /> Pipeline
-              </Button>
-            </Link>
-            <Link href="/classics">
-              <Button size="sm" variant="ghost" data-testid="button-classics">
-                <Star className="w-4 h-4 mr-1" /> Classics
-              </Button>
-            </Link>
-            <Link href="/appraisal">
-              <Button size="sm" variant="ghost" data-testid="button-appraisal">
-                <Car className="w-4 h-4 mr-1" /> Appraisal
-              </Button>
-            </Link>
-            <Link href="/classic-valuator">
-              <Button size="sm" variant="ghost" data-testid="button-classic-valuator">
-                <Star className="w-4 h-4 mr-1" /> Classic Val
-              </Button>
-            </Link>
-            <Link href="/quick-scan">
-              <Button size="sm" variant="ghost" data-testid="button-quick-scan">
-                <ScanLine className="w-4 h-4 mr-1" /> Scan
-              </Button>
-            </Link>
-            <Link href="/dashboard">
-              <Button size="sm" variant="ghost" data-testid="button-dashboard">
-                <LayoutDashboard className="w-4 h-4 mr-1" /> Dashboard
-              </Button>
-            </Link>
-            <Link href="/triage">
-              <Button size="sm" variant="ghost" className="text-yellow-400 hover:text-yellow-300" data-testid="button-triage">
-                <AlertTriangle className="w-4 h-4 mr-1" /> Triage
-              </Button>
-            </Link>
-            <Link href="/sentinel">
-              <Button size="sm" variant="ghost" data-testid="button-sentinel">
-                <Crosshair className="w-4 h-4 mr-1" /> Sentinel
-              </Button>
-            </Link>
-            <Link href="/sell">
-              <Button size="sm" variant="ghost" data-testid="button-sell">
-                <Tag className="w-4 h-4 mr-1" /> Sell Page
-              </Button>
-            </Link>
-            <Link href="/settings">
-              <Button size="icon" variant="ghost" data-testid="button-settings">
-                <Settings className="w-5 h-5" />
-              </Button>
-            </Link>
-          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

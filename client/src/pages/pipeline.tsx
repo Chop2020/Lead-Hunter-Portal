@@ -288,23 +288,6 @@ export default function Pipeline() {
               Track and manage leads through your sales pipeline
             </p>
           </div>
-          <div className="flex items-center gap-1">
-            <Link href="/">
-              <Button size="sm" variant="ghost" data-testid="button-nav-lead-hunter">
-                <Crosshair className="w-4 h-4 mr-1" /> Lead Hunter
-              </Button>
-            </Link>
-            <Link href="/classics">
-              <Button size="sm" variant="ghost" data-testid="button-nav-classics">
-                <Star className="w-4 h-4 mr-1" /> Classics
-              </Button>
-            </Link>
-            <Link href="/settings">
-              <Button size="icon" variant="ghost" data-testid="button-settings">
-                <Settings className="w-5 h-5" />
-              </Button>
-            </Link>
-          </div>
         </div>
 
         <div className="flex items-center justify-between" data-testid="text-total-leads">
