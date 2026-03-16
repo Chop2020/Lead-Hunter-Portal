@@ -356,6 +356,63 @@ function LogisticsCard({ leadLocation, leadId }: { leadLocation: string | null; 
   );
 }
 
+// ─── Margin Meter ─────────────────────────────────────────────────────────────
+
+function MarginMeter({ yourOffer, retailExit, isClassic = false, compact = false }: {
+  yourOffer: number;
+  retailExit: number;
+  isClassic?: boolean;
+  compact?: boolean;
+}) {
+  if (!yourOffer || !retailExit || retailExit === 0) return null;
+  const score = Math.min(100, Math.round((yourOffer / retailExit) * 100));
+  const sniperLine = isClassic ? 80 : 70;
+
+  let barColor = "bg-green-500";
+  let textColor = "text-green-400";
+  if (score > 80) {
+    barColor = "bg-red-500";
+    textColor = "text-red-400";
+  } else if (score >= 70) {
+    barColor = "bg-yellow-500";
+    textColor = "text-yellow-400";
+  }
+
+  return (
+    <div className="w-full" data-testid={`margin-meter-${yourOffer}`}>
+      {!compact && (
+        <div className="flex items-center justify-between mb-1">
+          <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Margin Meter</span>
+          <span className={`text-[10px] font-bold tabular-nums ${textColor}`}>{score}%</span>
+        </div>
+      )}
+      <div className="relative h-2 rounded-full bg-white/10 overflow-visible">
+        <div
+          className={`h-full rounded-full transition-all ${barColor}`}
+          style={{ width: `${score}%` }}
+        />
+        <div
+          className="absolute top-0 h-full w-[2px] bg-white/90 shadow-[0_0_3px_rgba(255,255,255,0.8)]"
+          style={{ left: `${sniperLine}%` }}
+          title={`${isClassic ? "Classic " : ""}Sniper Line @ ${sniperLine}%`}
+        />
+      </div>
+      {!compact && (
+        <div className="flex items-center justify-between mt-0.5">
+          <span className={`text-[8px] font-bold ${textColor}`}>{score < sniperLine ? "✓ INSIDE" : "⚠ OUTSIDE"}</span>
+          <span className="text-[8px] text-muted-foreground/50">{isClassic ? "🏆 " : ""}Sniper @ {sniperLine}%</span>
+        </div>
+      )}
+      {compact && (
+        <div className="flex items-center justify-between mt-0.5">
+          <span className={`text-[8px] font-bold tabular-nums ${textColor}`}>{score}%</span>
+          <span className="text-[8px] text-muted-foreground/40">/{sniperLine}%</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Scrap Guard Badge ────────────────────────────────────────────────────────
 
 function ScrapFloorBadge({ model, safeBuy }: { model: string | null; safeBuy: number }) {
@@ -854,6 +911,17 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
         </div>
         </button>
       </div>
+
+      {/* Margin Meter bar — always visible */}
+      {(lead.estimateLow || lead.estimateHigh) && (lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh) && (
+        <div className="px-4 pb-2 pt-1">
+          <MarginMeter
+            yourOffer={lead.estimateLow ?? lead.estimateHigh ?? 0}
+            retailExit={lead.adjMmrManual ?? lead.retailCeiling ?? lead.marketValue ?? lead.estimateHigh ?? 0}
+            isClassic={lead.valuationTier === "CLASSIC"}
+          />
+        </div>
+      )}
 
       {/* Expanded panel */}
       {expanded && (
@@ -1764,6 +1832,7 @@ export default function Dashboard() {
                     </th>
                     <th className="text-right px-4 py-3 font-semibold">Asking / Cost</th>
                     <th className="text-right px-4 py-3 font-semibold">Market Value</th>
+                    <th className="text-center px-4 py-3 font-semibold w-32">Margin Meter</th>
                     <th className="text-right px-4 py-3 font-semibold cursor-pointer hover:text-foreground" onClick={() => toggleSort("profit")} data-testid="sort-profit">
                       <span className="inline-flex items-center gap-1">Arb. Spread <SortIcon column="profit" /></span>
                     </th>
@@ -1853,6 +1922,14 @@ export default function Dashboard() {
                               <span>{formatCurrency(bestExit)}</span>
                               <LocalPulseBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} compact />
                             </div>
+                          </td>
+                          <td className="px-4 py-3 w-32">
+                            <MarginMeter
+                              yourOffer={cost}
+                              retailExit={bestExit}
+                              isClassic={lead.valuationTier === "CLASSIC"}
+                              compact
+                            />
                           </td>
                           <td className="px-4 py-3 text-right">
                             <span className={`inline-flex items-center gap-1 font-bold ${arbColor.text}`} data-testid={`text-eval-profit-${lead.id}`}>
