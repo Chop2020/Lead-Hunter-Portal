@@ -5543,6 +5543,8 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
             listingPhotos: lead.listingPhotos,
             createdAt: lead.createdAt,
             sentinelAddedAt: lead.sentinelAddedAt ? new Date(lead.sentinelAddedAt).toISOString() : null,
+            url: lead.url ?? null,
+            location: lead.location ?? null,
           };
           if (lead.source === "street") {
             streetLeads.push(entry);

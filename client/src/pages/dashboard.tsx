@@ -76,6 +76,8 @@ interface DashboardLead {
   listingPhotos: string[] | null;
   createdAt: string;
   sentinelAddedAt: string | null;
+  url: string | null;
+  location: string | null;
   valuationTier: string | null;
 }
 
@@ -824,8 +826,22 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
           {/* Right: offer + actions stacked */}
           <div className="flex flex-col items-end gap-1.5 shrink-0">
             <div className="text-right">
-              <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Offer Range</p>
-              <p className="text-sm font-bold text-orange-400 font-mono leading-none">{formatCurrency(lead.estimateLow)}–{formatCurrency(lead.estimateHigh)}</p>
+              {(lead.estimateLow || lead.estimateHigh) ? (
+                <>
+                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Offer Range</p>
+                  <p className="text-sm font-bold text-orange-400 font-mono leading-none">{formatCurrency(lead.estimateLow)}–{formatCurrency(lead.estimateHigh)}</p>
+                </>
+              ) : lead.price ? (
+                <>
+                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Asking Price</p>
+                  <p className="text-sm font-bold text-cyan-400 font-mono leading-none">{formatCurrency(lead.price)}</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Status</p>
+                  <p className="text-xs text-cyan-400 font-semibold">Needs Appraisal</p>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-2">
               {damageTags.length > 0 && (
@@ -875,7 +891,61 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
             <div className="text-center py-6 text-sm text-muted-foreground">Loading triage data…</div>
           )}
 
-          {!isLoading && (
+          {!isLoading && !lead.estimateLow && !lead.estimateHigh && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-cyan-500/50 bg-cyan-500/10 text-cyan-400 uppercase tracking-wider">📌 Imported Lead</span>
+                  {lead.sentinelAddedAt && (
+                    <span className="text-[10px] text-muted-foreground">imported {timeAgo(lead.sentinelAddedAt)}</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  {lead.price && (
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5 uppercase tracking-wider">Asking Price</p>
+                      <p className="text-lg font-bold text-cyan-400 font-mono">{formatCurrency(lead.price)}</p>
+                    </div>
+                  )}
+                  {lead.mileage && (
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5 uppercase tracking-wider">Mileage</p>
+                      <p className="text-base font-semibold font-mono">{lead.mileage.toLocaleString()} mi</p>
+                    </div>
+                  )}
+                  {lead.location && (
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5 uppercase tracking-wider">Location</p>
+                      <p className="text-sm">{lead.location}</p>
+                    </div>
+                  )}
+                  {lead.year && (
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5 uppercase tracking-wider">Year / Make / Model</p>
+                      <p className="text-sm font-semibold">{lead.year} {lead.make} {lead.model}</p>
+                    </div>
+                  )}
+                </div>
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
+                  ⚠️ No valuation yet — open Full Lead Detail to run an appraisal and unlock the deal breakdown.
+                </div>
+                {lead.url && (
+                  <a href={lead.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+                    <Button size="sm" variant="outline" className="w-full text-xs border-blue-500/40 text-blue-400 hover:bg-blue-500/10">
+                      View Original Listing →
+                    </Button>
+                  </a>
+                )}
+                <Link href={`/lead/${lead.id}`}>
+                  <Button size="sm" className="w-full text-xs bg-orange-500/20 border border-orange-500/40 text-orange-400 hover:bg-orange-500/30" data-testid={`button-open-lead-imported-${lead.id}`}>
+                    Open Lead Detail &amp; Run Appraisal →
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {!isLoading && (lead.estimateLow || lead.estimateHigh) && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
               {/* LEFT: AI Tags + Condition Ledger */}
@@ -1318,9 +1388,14 @@ export default function Dashboard() {
 
   const recentOffers = useMemo(() =>
     streetLeads
-      .filter((l) => l.estimateHigh || l.estimateLow)
+      .filter((l) => l.estimateHigh || l.estimateLow || l.sentinelAddedAt)
       .filter(matchesSearch)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .sort((a, b) => {
+        const aP = a.sentinelAddedAt ? new Date(a.sentinelAddedAt).getTime() : 0;
+        const bP = b.sentinelAddedAt ? new Date(b.sentinelAddedAt).getTime() : 0;
+        if (aP !== bP) return bP - aP;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      })
       .slice(0, 20),
     [streetLeads, searchQuery]
   );
