@@ -75,6 +75,7 @@ interface DashboardLead {
   imageUrl: string | null;
   listingPhotos: string[] | null;
   createdAt: string;
+  sentinelAddedAt: string | null;
   valuationTier: string | null;
 }
 
@@ -1331,6 +1332,11 @@ export default function Dashboard() {
       ...valuationLeads.map((l) => ({ ...l, dataSource: "valuation" as const })),
     ];
     return combined.sort((a, b) => {
+      // Promoted leads (with sentinelAddedAt) always sort to the top
+      const aPromoted = a.sentinelAddedAt ? new Date(a.sentinelAddedAt).getTime() : 0;
+      const bPromoted = b.sentinelAddedAt ? new Date(b.sentinelAddedAt).getTime() : 0;
+      if (aPromoted !== bPromoted) return bPromoted - aPromoted;
+      // Then apply the user's chosen sort
       let cmp = 0;
       if (sortKey === "createdAt") cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
       else if (sortKey === "year") cmp = (a.year || 0) - (b.year || 0);
@@ -1833,6 +1839,11 @@ export default function Dashboard() {
                                   {lead.valuationTier === "CLASSIC" && (
                                     <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-eval-${lead.id}`}>
                                       <Trophy className="w-2.5 h-2.5" /> Classic
+                                    </span>
+                                  )}
+                                  {lead.sentinelAddedAt && (
+                                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-cyan-500/50 bg-cyan-500/10 text-cyan-400 uppercase tracking-wider shrink-0" data-testid={`badge-pinned-eval-${lead.id}`}>
+                                      📌 Imported
                                     </span>
                                   )}
                                 </div>
