@@ -1776,7 +1776,7 @@ export default function Dashboard() {
                     </th>
                     <th className="text-right px-4 py-3 font-semibold">Asking / Cost</th>
                     <th className="text-right px-4 py-3 font-semibold">Market Value</th>
-                    <th className="text-center px-4 py-3 font-semibold w-32">Margin Meter</th>
+                    <th className="text-center px-4 py-3 font-semibold w-44">Margin Meter</th>
                     <th className="text-right px-4 py-3 font-semibold cursor-pointer hover:text-foreground" onClick={() => toggleSort("profit")} data-testid="sort-profit">
                       <span className="inline-flex items-center gap-1">Arb. Spread <SortIcon column="profit" /></span>
                     </th>
@@ -1867,12 +1867,11 @@ export default function Dashboard() {
                               <LocalPulseBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} compact />
                             </div>
                           </td>
-                          <td className="px-4 py-3 w-32">
+                          <td className="px-3 py-2 w-44">
                             <MarginMeter
                               buyPrice={cost}
                               retailValue={bestExit}
                               isClassic={lead.valuationTier === "CLASSIC"}
-                              compact
                             />
                           </td>
                           <td className="px-4 py-3 text-right">
