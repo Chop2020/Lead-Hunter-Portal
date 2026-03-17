@@ -1,0 +1,99 @@
+{
+  "dealers": [
+    {
+      "id": "D001",
+      "name": "Marcus Webb",
+      "business": "Webb's Truck Barn",
+      "phone": "+14075550101",
+      "tags": ["Trucks", "SUVs", "American Muscle", "4x4"],
+      "notes": "Prefers F-150, RAM 1500, Silverado. Pays fast — wire same day.",
+      "active": true
+    },
+    {
+      "id": "D002",
+      "name": "Diane Nguyen",
+      "business": "Central FL Japanese Auto",
+      "phone": "+14075550102",
+      "tags": ["Japanese Sedans", "Hybrids", "Imports", "Low Mileage"],
+      "notes": "Wants Camry, Accord, Civic, Prius. Condition-picky. Must be clean title.",
+      "active": true
+    },
+    {
+      "id": "D003",
+      "name": "Carlos Reyes",
+      "business": "Budget Auto Wholesale",
+      "phone": "+14075550103",
+      "tags": ["Budget < $5k", "High Mileage", "Project Cars", "Cash Cars"],
+      "notes": "Buys anything under $5k ACV. Great for Tier 3 / scrap-floor deals.",
+      "active": true
+    },
+    {
+      "id": "D004",
+      "name": "Steve Harmon",
+      "business": "Harmon Euro Motors",
+      "phone": "+14075550104",
+      "tags": ["European", "Luxury", "BMW", "Mercedes", "Audi"],
+      "notes": "Wants late-model Euro. Pays retail-adjacent for clean examples.",
+      "active": true
+    },
+    {
+      "id": "D005",
+      "name": "Tamara Jackson",
+      "business": "TJ Fleet & Fleet Wholesale",
+      "phone": "+14075550105",
+      "tags": ["Minivans", "Family Cars", "Budget < $5k", "Japanese Sedans"],
+      "notes": "Buys minivans and family haulers all day. Sienna, Odyssey, Caravan.",
+      "active": true
+    },
+    {
+      "id": "D006",
+      "name": "Ray Kowalski",
+      "business": "Kowalski Muscle & Classics",
+      "phone": "+14075550106",
+      "tags": ["American Muscle", "Classic", "Collector", "Project Cars"],
+      "notes": "Wants Mustangs, Camaros, pre-2000 classics. Will travel for right car.",
+      "active": true
+    },
+    {
+      "id": "D007",
+      "name": "Priya Patel",
+      "business": "Sunshine Certified Pre-Owned",
+      "phone": "+14075550107",
+      "tags": ["Hybrids", "SUVs", "Low Mileage", "Luxury"],
+      "notes": "Retail lot — needs CPO-eligible cars under 80k miles, clean CarFax.",
+      "active": true
+    },
+    {
+      "id": "D008",
+      "name": "Tony Deluca",
+      "business": "DeLuca Buy-Here Pay-Here",
+      "phone": "+14075550108",
+      "tags": ["Budget < $5k", "High Mileage", "Cash Cars", "SUVs"],
+      "notes": "BHPH lot. Buys anything driveable under $4k. Pays cash, no inspections.",
+      "active": true
+    }
+  ],
+  "tag_categories": [
+    "Trucks",
+    "SUVs",
+    "4x4",
+    "American Muscle",
+    "Japanese Sedans",
+    "Imports",
+    "European",
+    "Luxury",
+    "BMW",
+    "Mercedes",
+    "Audi",
+    "Hybrids",
+    "Minivans",
+    "Family Cars",
+    "Classic",
+    "Collector",
+    "Budget < $5k",
+    "High Mileage",
+    "Low Mileage",
+    "Project Cars",
+    "Cash Cars"
+  ]
+}

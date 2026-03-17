@@ -47,6 +47,9 @@ A PostgreSQL database, managed by Drizzle ORM, handles all persistent storage, i
 -   **Sell Your Car (Street Leads)**: A public-facing submission page for vehicle appraisals, supporting license plate, VIN, or YMM input, with integrated photo uploads and async Vision AI damage analysis.
 -   **Trade-In Offer Engine**: Calculates "Quick Cash" offers based on MSRP depreciation, wholesale margins, and competitive offer beat-logic.
 -   **Mobile-Friendly Design**: Responsive design with Tailwind CSS, including a VIN barcode/QR scanner.
+-   **Realtime Valuation Graph** (`realtime_valuation_graph.py`): Standalone Streamlit + Plotly tool running on port 8080 ("Valuation Graph" workflow). Triple-line interactive graph — Red=Landed Cost, Gold=70% Sniper Target, Green=Retail Reality — with a green profit zone fill. Sliders for Buy Price ($0–$50k), Recon ($0–$5k), Retail Exit. Condition Checklist (8 items: Mechanical +$800, Paint +$600, Interior +$500, Tires +$400, Title +$1,200, Missing Parts +$350, AC +$600, Transmission +$1,500) that add to Recon in real-time. Live ✅ SNIPE IT / ⚠️ RISK DETECTED verdict banner. Fixed logistics fee of $250.
+-   **D2D Wholesale Exit Engine** (`wholesale_exit.py`): Standalone Streamlit tool running on port 8000 ("Wholesale Exit" workflow). Inputs: Year/Make/Model/Mileage/Buy Price/Recon/Retail Exit/Wholesale Exit. Auto-calculates Landed Cost, Sniper Target (70% of retail), and Est. Profit. Auto-detects vehicle type tags (Trucks, SUVs, Japanese Sedans, European, Muscle, Hybrids, etc.) and matches against the **Dealer Network**. Shows a live SMS preview and a "Ping Wholesalers" button (locked until Sniper Rule is met). Sends a Twilio SMS blast: "D2D Alert: [Year] [Model] available. [Mileage] miles. Est. Wholesale Exit: $[X]. Text YES to lock it in." Blast Log tracks sent blasts, polls Twilio inbox for YES replies, auto-locks first responder, and calculates confirmed gross profit. Falls back to Demo Mode when Twilio is not configured.
+-   **Dealer Network** (`dealer_network.json`): JSON file storing 8 pre-loaded wholesale dealer profiles. Each dealer has: id, name, business, phone, tags (Target Inventory categories), notes, active flag. Tags include: Trucks, SUVs, 4x4, American Muscle, Japanese Sedans, Imports, European, Luxury, BMW, Mercedes, Audi, Hybrids, Minivans, Family Cars, Classic, Collector, Budget < $5k, High Mileage, Low Mileage, Project Cars, Cash Cars. Editable via the Wholesale Exit app sidebar (Add New Dealer form). Blast log persisted in `blast_log.json`.
 
 # External Dependencies
 
@@ -63,3 +66,5 @@ A PostgreSQL database, managed by Drizzle ORM, handles all persistent storage, i
 -   **TanStack React Query**: Frontend server state management.
 -   **Zippopotam.us**: For geocoding in Logistics Manager.
 -   **MarketCheck Sales API**: For local sold-price data.
+-   **Streamlit + Plotly (Python)**: For the Realtime Valuation Graph (port 8080) and D2D Wholesale Exit Engine (port 8000) standalone tools.
+-   **Twilio Python SDK**: Used in `wholesale_exit.py` for SMS blasting to wholesale dealers.
