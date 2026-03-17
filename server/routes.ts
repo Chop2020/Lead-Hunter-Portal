@@ -4913,6 +4913,74 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== REGIONAL VELOCITY ENGINE (Market Days Supply) =====
+  app.get("/api/velocity", async (req: Request, res: Response) => {
+    const HOLDING_RATE = 45; // $ per day holding cost
+    try {
+      const { make, model, year, miles, vin, zip = "33838", radius = "100" } = req.query as {
+        make?: string; model?: string; year?: string; miles?: string;
+        vin?: string; zip?: string; radius?: string;
+      };
+
+      const apiKey = process.env.MARKETCHECK_API_KEY;
+      if (!apiKey) {
+        return res.json({ mds: null, tier: "unknown", multiplier: 1.0, error: "MARKETCHECK_API_KEY not configured" });
+      }
+      if (!vin && (!make || !model || !year)) {
+        return res.status(400).json({ error: "Provide vin OR make+model+year" });
+      }
+
+      const params = new URLSearchParams({
+        api_key: apiKey,
+        car_type: "used",
+        zip,
+        radius,
+      });
+      if (vin) {
+        params.set("vin", vin);
+      } else {
+        if (make) params.set("make", make);
+        if (model) params.set("model", model);
+        if (year) params.set("year", year);
+        if (miles) params.set("miles", miles);
+      }
+
+      const mcResp = await fetch(`https://mc-api.marketcheck.com/v2/mds/car?${params.toString()}`, {
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (mcResp.status === 429) {
+        return res.json({ mds: null, tier: "unknown", multiplier: 1.0, error: "Rate limit" });
+      }
+      if (!mcResp.ok) {
+        const errText = await mcResp.text();
+        return res.json({ mds: null, tier: "unknown", multiplier: 1.0, error: `MarketCheck ${mcResp.status}` });
+      }
+
+      const data = await mcResp.json();
+      const mds: number | null = data.mds ?? data.market_days_supply ?? data.days_supply ?? null;
+
+      let tier: string;
+      let multiplier: number;
+      if (mds === null) {
+        tier = "unknown"; multiplier = 1.0;
+      } else if (mds < 30) {
+        tier = "hot"; multiplier = 1.05;
+      } else if (mds > 60) {
+        tier = "slow"; multiplier = 0.90;
+      } else {
+        tier = "normal"; multiplier = 1.0;
+      }
+
+      const holdingCost   = mds !== null ? Math.round(mds * HOLDING_RATE) : 0;
+
+      return res.json({ mds, tier, multiplier, holdingCost, zip, raw: data, error: null });
+    } catch (err: any) {
+      return res.json({ mds: null, tier: "unknown", multiplier: 1.0, error: err.message });
+    }
+  });
+
   // ===== CONSENSUS OF 3 VALUATION ENGINE =====
   app.get("/api/consensus-valuation", async (req: Request, res: Response) => {
     try {

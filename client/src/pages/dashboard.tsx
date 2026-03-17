@@ -603,6 +603,76 @@ function LocalPulseBadge({ make, model, year, mileage, compact = false }: {
   );
 }
 
+// ─── Velocity Gauge Badge ─────────────────────────────────────────────────────
+function VelocityBadge({
+  make, model, year, mileage, vin,
+}: {
+  make: string | null; model: string | null; year: number | null;
+  mileage?: number | null; vin?: string | null;
+}) {
+  const params = new URLSearchParams();
+  if (vin)   params.set("vin",   vin);
+  if (make)  params.set("make",  make);
+  if (model) params.set("model", model);
+  if (year)  params.set("year",  String(year));
+  if (mileage) params.set("miles", String(mileage));
+
+  const enabled = !!(vin || (make && model && year));
+
+  const { data, isLoading } = useQuery<{
+    mds: number | null;
+    tier: string;
+    multiplier: number;
+    holdingCost: number;
+    error: string | null;
+  }>({
+    queryKey: ["/api/velocity", vin, make, model, year],
+    queryFn: () => fetch(`/api/velocity?${params.toString()}`).then(r => r.json()),
+    enabled,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+
+  if (!enabled) return null;
+  if (isLoading) return (
+    <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/50 border border-border/40 rounded px-1.5 py-0.5 shrink-0">
+      <Loader2 className="w-2.5 h-2.5 animate-spin" /> Velocity…
+    </span>
+  );
+  if (!data || data.error || data.mds === null) return null;
+
+  const { mds, tier, holdingCost } = data;
+  const mdsRound = Math.round(mds);
+
+  if (tier === "hot") return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border border-green-500/50 bg-green-500/10 text-green-400 shrink-0 cursor-default"
+      title={`Market Days Supply: ${mdsRound}d · MDS < 30 → Hot market · Velocity multiplier ×1.05 · Holding cost $${holdingCost.toLocaleString()}`}
+      data-testid={`badge-velocity-hot`}
+    >
+      🔥 High Velocity — {mdsRound}d Turn
+    </span>
+  );
+  if (tier === "slow") return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border border-blue-500/50 bg-blue-500/10 text-blue-400 shrink-0 cursor-default"
+      title={`Market Days Supply: ${mdsRound}d · MDS > 60 → Slow mover · Velocity multiplier ×0.90 · Holding cost $${holdingCost.toLocaleString()}`}
+      data-testid={`badge-velocity-slow`}
+    >
+      🧊 Slow Mover — {mdsRound}d Turn
+    </span>
+  );
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border border-yellow-500/40 bg-yellow-500/10 text-yellow-400 shrink-0 cursor-default"
+      title={`Market Days Supply: ${mdsRound}d · Balanced market · Velocity multiplier ×1.00`}
+      data-testid={`badge-velocity-normal`}
+    >
+      ⚡ {mdsRound}d Turn
+    </span>
+  );
+}
+
 // ─── Photo lightbox ───────────────────────────────────────────────────────────
 
 function PhotoLightbox({ photos, positions, initialIndex, onClose }: {
@@ -815,6 +885,7 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
                     <Trophy className="w-2.5 h-2.5" /> Classic
                   </span>
                 )}
+                <VelocityBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} vin={lead.vin} />
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
@@ -1909,7 +1980,7 @@ export default function Dashboard() {
                                 />
                               )}
                               <div>
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="font-semibold text-orange-400" data-testid={`text-eval-title-${lead.id}`}>{lead.title}</span>
                                   {lead.valuationTier === "CLASSIC" && (
                                     <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-eval-${lead.id}`}>
@@ -1921,6 +1992,7 @@ export default function Dashboard() {
                                       📌 Imported
                                     </span>
                                   )}
+                                  <VelocityBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} vin={lead.vin} />
                                 </div>
                                 <div className="text-[10px] text-muted-foreground">
                                   {lead.vin && <span className="font-mono mr-2">{lead.vin}</span>}
