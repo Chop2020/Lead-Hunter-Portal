@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useState } from "react";
 import {
   Crosshair, Star, LayoutDashboard, LayoutGrid, ShieldAlert,
-  Car, Gavel, ScanLine, AlertTriangle, Tag, Settings, Menu, X, Sparkles,
+  Car, Gavel, ScanLine, AlertTriangle, Tag, Settings, Menu, X, Sparkles, MapPin,
 } from "lucide-react";
 
 interface NavItem {
@@ -23,6 +23,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Classic Val",    href: "/classic-valuator", icon: Gavel },
   { label: "Quick Scan",     href: "/quick-scan",       icon: ScanLine },
   { label: "Triage",         href: "/triage",           icon: AlertTriangle, accent: "text-yellow-400" },
+  { label: "Lead Map",       href: "/map",              icon: MapPin,        accent: "text-cyan-400" },
   { label: "Sell Page",      href: "/sell",             icon: Tag },
   { label: "Sell Wizard",    href: "/sell_wizard.html", icon: Sparkles, external: true, accent: "text-orange-400" },
 ];

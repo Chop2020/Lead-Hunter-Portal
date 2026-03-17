@@ -18,6 +18,7 @@ import SellPage from "@/pages/sell";
 import LeadDetail from "@/pages/lead-detail";
 import TriagePage from "@/pages/triage";
 import InspectPage from "@/pages/inspect";
+import LeadMap from "@/pages/lead-map";
 import { useEffect } from "react";
 import NavBar from "@/components/nav-bar";
 
@@ -38,6 +39,7 @@ function Router() {
       <Route path="/lead/:id" component={LeadDetail} />
       <Route path="/triage" component={TriagePage} />
       <Route path="/inspect/:id" component={InspectPage} />
+      <Route path="/map" component={LeadMap} />
       <Route component={NotFound} />
     </Switch>
   );
