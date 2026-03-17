@@ -846,10 +846,53 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
     setLightboxOpen(true);
   };
 
+  // ── Sniper-Vision computed values ──────────────────────────────────────────
+  const retailExit   = lead.adjMmrManual ?? lead.retailCeiling ?? lead.marketValue ?? lead.estimateHigh ?? 0;
+  const askPrice     = lead.estimateLow ?? lead.price ?? 0;
+  const sniperTarget = Math.round(retailExit * 0.70);
+  const wholesaleFloor = Math.round(retailExit * 0.73);
+  const isSniper     = askPrice > 0 && retailExit > 0 && askPrice <= sniperTarget;
+
+  const HIGH_MOTIVATION_KEYWORDS = ["moving","must sell","motivated","relocating","divorce","estate","need to sell","need cash","reduced","serious offer","price drop","negotiable","priced to sell","below market","fire sale","liquidat"];
+  const isHighMotivation = HIGH_MOTIVATION_KEYWORDS.some(kw => (lead.title ?? "").toLowerCase().includes(kw));
+
+  const pingMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/leads/${lead.id}/ping-wholesalers`, {}),
+    onSuccess: (data: any) => {
+      toast({
+        title: data.demoMode ? "Demo Blast Simulated" : `📢 Blast sent to ${data.sentCount} dealers`,
+        description: data.smsBody?.slice(0, 100),
+      });
+    },
+    onError: () => toast({ title: "Blast failed", variant: "destructive" }),
+  });
+
+  // Card border / glow
+  const cardClass = isSniper
+    ? "border-green-500/50 bg-green-500/[0.04] shadow-[0_0_24px_rgba(39,174,96,0.12)]"
+    : lead.valuationTier === "CLASSIC"
+      ? "border-amber-500/60 bg-amber-500/5 shadow-[0_0_0_1px_rgba(245,158,11,0.15)]"
+      : selected
+        ? "border-blue-500/60 bg-blue-500/5"
+        : "border-border";
+
   return (
-    <div className={`border rounded-xl overflow-hidden transition-colors ${selected ? "border-blue-500/60 bg-blue-500/5" : lead.valuationTier === "CLASSIC" ? "border-amber-500/60 bg-amber-500/5 shadow-[0_0_0_1px_rgba(245,158,11,0.15)]" : "border-border"}`} data-testid={`triage-sheet-${lead.id}`}>
-      {/* Header row */}
-      <div className="flex items-stretch">
+    <div className={`border rounded-xl overflow-hidden transition-all ${cardClass}`} data-testid={`triage-sheet-${lead.id}`}>
+
+      {/* ── Margin Meter — always at the very top ─────────────────────────── */}
+      {retailExit > 0 && askPrice > 0 && (
+        <div className="px-0 pt-0 border-b border-border/40">
+          <MarginMeter
+            buyPrice={askPrice}
+            retailValue={retailExit}
+            isClassic={lead.valuationTier === "CLASSIC"}
+          />
+        </div>
+      )}
+
+      {/* ── Sniper-Vision 3-Column Header ─────────────────────────────────── */}
+      <div className="flex items-stretch min-h-[72px]">
+        {/* Select checkbox */}
         {selectMode && (
           <button
             className="flex items-center justify-center px-3 bg-card hover:bg-muted/10 transition-colors border-r border-border shrink-0"
@@ -857,103 +900,117 @@ function TriageDealSheet({ lead, selected = false, onToggle, onDelete, selectMod
             data-testid={`checkbox-triage-select-${lead.id}`}
             aria-label={selected ? "Deselect lead" : "Select lead"}
           >
-            {selected
-              ? <CheckSquare className="w-4 h-4 text-blue-400" />
-              : <Square className="w-4 h-4 text-muted-foreground" />
-            }
+            {selected ? <CheckSquare className="w-4 h-4 text-blue-400" /> : <Square className="w-4 h-4 text-muted-foreground" />}
           </button>
         )}
-        <button
-          className="flex-1 px-3 sm:px-4 py-3 bg-card hover:bg-muted/10 transition-colors text-left"
+
+        {/* Expand trigger — covers left + center columns */}
+        <div
+          className="flex-1 flex items-start gap-3 px-3 py-3 cursor-pointer hover:bg-white/[0.02] transition-colors min-w-0"
           onClick={() => setExpanded((e) => !e)}
           data-testid={`button-expand-triage-${lead.id}`}
         >
-        <div className="flex items-start justify-between gap-2">
-          {/* Left: chevron + title */}
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="shrink-0 mt-0.5">
-              {expanded
-                ? <ChevronDown className="w-4 h-4 text-orange-400" />
-                : <ChevronRight className="w-4 h-4 text-muted-foreground" />
-              }
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <p className="font-semibold text-sm leading-snug" data-testid={`text-triage-title-${lead.id}`}>{lead.title}</p>
-                {lead.valuationTier === "CLASSIC" && (
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-triage-${lead.id}`}>
-                    <Trophy className="w-2.5 h-2.5" /> Classic
-                  </span>
-                )}
-                <VelocityBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} vin={lead.vin} />
-              </div>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {lead.mileage ? `${lead.mileage.toLocaleString()} mi` : ""}
-                {lead.vin ? ` · ${lead.vin}` : ""}
-                {" · "}{timeAgo(lead.createdAt)}
-              </p>
-            </div>
+          {/* Chevron */}
+          <div className="shrink-0 mt-1">
+            {expanded
+              ? <ChevronDown className="w-4 h-4 text-orange-400" />
+              : <ChevronRight className="w-4 h-4 text-muted-foreground" />}
           </div>
-          {/* Right: offer + actions stacked */}
-          <div className="flex flex-col items-end gap-1.5 shrink-0">
-            <div className="text-right">
-              {(lead.estimateLow || lead.estimateHigh) ? (
-                <>
-                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Offer Range</p>
-                  <p className="text-sm font-bold text-orange-400 font-mono leading-none">{formatCurrency(lead.estimateLow)}–{formatCurrency(lead.estimateHigh)}</p>
-                </>
-              ) : lead.price ? (
-                <>
-                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Asking Price</p>
-                  <p className="text-sm font-bold text-cyan-400 font-mono leading-none">{formatCurrency(lead.price)}</p>
-                </>
-              ) : (
-                <>
-                  <p className="text-[10px] text-muted-foreground leading-none mb-0.5">Status</p>
-                  <p className="text-xs text-cyan-400 font-semibold">Needs Appraisal</p>
-                </>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {damageTags.length > 0 && (
-                <span className="flex items-center gap-1 text-[10px] text-amber-400 font-medium">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  {damageTags.length}
+
+          {/* LEFT COLUMN — The Asset */}
+          <div className="flex-1 min-w-0 space-y-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-bold text-sm leading-snug" data-testid={`text-triage-title-${lead.id}`}>
+                {[lead.year, lead.make, lead.model].filter(Boolean).join(" ") || lead.title}
+              </span>
+              {lead.valuationTier === "CLASSIC" && (
+                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 uppercase tracking-wider shrink-0" data-testid={`badge-classic-triage-${lead.id}`}>
+                  <Trophy className="w-2.5 h-2.5" /> Classic
                 </span>
               )}
-              {lead.sellerPhone && (
-                <a href={`sms:${lead.sellerPhone}`} onClick={(e) => e.stopPropagation()} data-testid={`button-triage-text-${lead.id}`}>
-                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10">
-                    <MessageSquare className="w-3 h-3 sm:mr-1" /><span className="hidden sm:inline">Text</span>
-                  </Button>
-                </a>
+              {isHighMotivation && (
+                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-red-500/50 bg-red-500/10 text-red-400 uppercase tracking-wider shrink-0" data-testid={`badge-motivation-${lead.id}`}>
+                  🔥 High Motivation
+                </span>
               )}
-              {onDelete && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onDelete(); }}
-                  className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/40 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                  title="Delete listing"
-                  data-testid={`button-triage-delete-${lead.id}`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              {isSniper && (
+                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border border-green-500/50 bg-green-500/10 text-green-400 uppercase tracking-wider shrink-0" data-testid={`badge-sniper-${lead.id}`}>
+                  🎯 Below Sniper
+                </span>
               )}
             </div>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              {[lead.vin && `VIN ${lead.vin}`, lead.mileage && `${lead.mileage.toLocaleString()} mi`, lead.location].filter(Boolean).join(" · ") || timeAgo(lead.createdAt)}
+            </p>
+            <VelocityBadge make={lead.make} model={lead.model} year={lead.year} mileage={lead.mileage} vin={lead.vin} />
           </div>
-        </div>
-        </button>
-      </div>
 
-      {/* Margin Meter bar — always visible */}
-      {(lead.estimateLow || lead.estimateHigh) && (lead.adjMmrManual || lead.retailCeiling || lead.marketValue || lead.estimateHigh) && (
-        <div className="px-4 pb-2 pt-1">
-          <MarginMeter
-            buyPrice={lead.estimateLow ?? lead.estimateHigh ?? 0}
-            retailValue={lead.adjMmrManual ?? lead.retailCeiling ?? lead.marketValue ?? lead.estimateHigh ?? 0}
-            isClassic={lead.valuationTier === "CLASSIC"}
-          />
+          {/* CENTER COLUMN — The Math */}
+          {retailExit > 0 ? (
+            <div className="shrink-0 text-right space-y-1 pr-1 hidden sm:block">
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-[9px] uppercase tracking-wider text-muted-foreground">Retail Exit</span>
+                <span className="font-mono font-bold text-sm text-foreground">{formatCurrency(retailExit)}</span>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-[9px] uppercase tracking-wider text-muted-foreground">70% Sniper</span>
+                <span className={`font-mono font-bold text-sm ${isSniper ? "text-green-400" : "text-orange-400"}`}>{formatCurrency(sniperTarget)}</span>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-[9px] uppercase tracking-wider text-muted-foreground">Wholesale Floor</span>
+                <span className="font-mono text-xs text-blue-400">{formatCurrency(wholesaleFloor)}</span>
+              </div>
+            </div>
+          ) : askPrice > 0 ? (
+            <div className="shrink-0 text-right hidden sm:block">
+              <p className="text-[10px] text-muted-foreground">Asking Price</p>
+              <p className="font-mono font-bold text-sm text-cyan-400">{formatCurrency(askPrice)}</p>
+            </div>
+          ) : null}
         </div>
-      )}
+
+        {/* RIGHT COLUMN — Action Buttons (do NOT propagate clicks to expand) */}
+        <div
+          className="shrink-0 flex flex-col items-end justify-center gap-1.5 px-3 py-3 border-l border-border/40"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {lead.sellerPhone && (
+            <a href={`tel:${lead.sellerPhone}`} data-testid={`button-triage-call-${lead.id}`}>
+              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs border-green-500/40 text-green-400 hover:bg-green-500/10 whitespace-nowrap">
+                📞 <span className="hidden sm:inline ml-1">Call Seller</span>
+              </Button>
+            </a>
+          )}
+          {lead.sellerPhone && (
+            <a href={`sms:${lead.sellerPhone}`} data-testid={`button-triage-text-${lead.id}`}>
+              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10 whitespace-nowrap">
+                <MessageSquare className="w-3 h-3" /><span className="hidden sm:inline ml-1">Text</span>
+              </Button>
+            </a>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2.5 text-xs border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 whitespace-nowrap"
+            onClick={() => pingMutation.mutate()}
+            disabled={pingMutation.isPending}
+            data-testid={`button-triage-ping-${lead.id}`}
+            title="Send D2D SMS blast to matched wholesalers"
+          >
+            {pingMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : "📢"}<span className="hidden sm:inline ml-1">Ping Wholesalers</span>
+          </Button>
+          {onDelete && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onDelete(); }}
+              className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/40 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+              title="Delete listing"
+              data-testid={`button-triage-delete-${lead.id}`}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Expanded panel */}
       {expanded && (

@@ -4486,6 +4486,90 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ── Ping Wholesalers (D2D SMS blast from card) ───────────────────────────────
+  app.post("/api/leads/:id/ping-wholesalers", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id);
+      if (isNaN(leadId)) return res.status(400).json({ message: "Invalid lead id" });
+      const lead = await storage.getLeadById(leadId);
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+
+      const { readFileSync, existsSync } = await import("fs");
+      const networkPath = "dealer_network.json";
+      if (!existsSync(networkPath)) return res.status(404).json({ message: "dealer_network.json not found" });
+      const network = JSON.parse(readFileSync(networkPath, "utf8"));
+      const dealers: any[] = network.dealers ?? [];
+
+      // Infer tags from vehicle data
+      const makeL  = (lead.make ?? "").toLowerCase();
+      const modelL = (lead.model ?? "").toLowerCase();
+      const price  = lead.estimateLow ?? lead.price ?? 0;
+      const miles  = lead.mileage ?? 0;
+      const yr     = lead.year ?? 2000;
+      const tags = new Set<string>();
+      const truckModels = ["f-150","f150","f-250","silverado","sierra","tacoma","tundra","ram","ranger","colorado","frontier","ridgeline","canyon","titan"];
+      const suvModels   = ["explorer","expedition","tahoe","suburban","yukon","navigator","highlander","4runner","pilot","pathfinder","murano","rav4","cr-v","escape","equinox","traverse","durango","grand cherokee","wrangler","bronco","blazer"];
+      const japanese    = ["toyota","honda","mazda","nissan","subaru","mitsubishi","lexus","infiniti","acura"];
+      const european    = ["bmw","mercedes","mercedes-benz","audi","volkswagen","vw","volvo","porsche","jaguar","land rover","mini"];
+      const muscleM     = ["mustang","camaro","challenger","charger","corvette","firebird"];
+      const hybridM     = ["prius","hybrid","ioniq","leaf","insight"];
+      const minivanM    = ["sienna","odyssey","caravan","pacifica","quest","sedona","carnival"];
+      if (truckModels.some(m => modelL.includes(m))) tags.add("Trucks");
+      if (suvModels.some(m => modelL.includes(m)))   tags.add("SUVs");
+      if (japanese.includes(makeL))  tags.add("Japanese Sedans");
+      if (european.includes(makeL))  { tags.add("European"); if (makeL.includes("bmw")) tags.add("BMW"); if (makeL.includes("mercedes")) tags.add("Mercedes"); if (makeL.includes("audi")) tags.add("Audi"); }
+      if (muscleM.some(m => modelL.includes(m)))  tags.add("American Muscle");
+      if (hybridM.some(m => modelL.includes(m)))  tags.add("Hybrids");
+      if (minivanM.some(m => modelL.includes(m))) { tags.add("Minivans"); tags.add("Family Cars"); }
+      if (price > 0 && price < 5000) tags.add("Budget < $5k");
+      if (miles > 100_000) tags.add("High Mileage");
+      if (miles > 0 && miles < 60_000) tags.add("Low Mileage");
+      if (yr <= 1999) { tags.add("Classic"); tags.add("Collector"); }
+      if (modelL.includes("4x4") || modelL.includes("4wd") || modelL.includes("awd")) tags.add("4x4");
+
+      const matched = dealers.filter((d: any) => {
+        if (!d.active) return false;
+        const dTags: string[] = d.tags ?? [];
+        return dTags.some(t => tags.has(t));
+      });
+      const targets = matched.length > 0 ? matched : dealers.filter((d: any) => d.active);
+
+      const retail   = lead.adjMmrManual ?? lead.retailCeiling ?? lead.marketValue ?? lead.estimateHigh ?? 0;
+      const wholesale = retail > 0 ? Math.round(retail * 0.73) : price;
+      const vehicleLabel = [yr || "", lead.make || "", lead.model || ""].filter(Boolean).join(" ") || lead.title || "Vehicle";
+      const mileageStr  = lead.mileage ? `${lead.mileage.toLocaleString()} miles` : "mileage TBD";
+      const smsBody = `D2D Alert: ${vehicleLabel} available. ${mileageStr}. Est. Wholesale Exit: $${wholesale.toLocaleString()}. Text YES to lock it in.`;
+
+      const results: any[] = [];
+      let sentCount = 0;
+      const twilioEnabled = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER);
+
+      for (const d of targets) {
+        if (!d.phone) continue;
+        if (twilioEnabled) {
+          try {
+            const { sendSms } = await import("./sms.js");
+            await sendSms(d.phone, smsBody);
+            results.push({ dealer: d.name, phone: d.phone, status: "sent" });
+            sentCount++;
+          } catch (e: any) {
+            results.push({ dealer: d.name, phone: d.phone, status: `error: ${e.message}` });
+          }
+        } else {
+          results.push({ dealer: d.name, phone: d.phone, status: "demo" });
+          sentCount++;
+        }
+      }
+
+      return res.json({
+        message: twilioEnabled ? `Blast sent to ${sentCount} dealers` : `Demo mode — would blast ${sentCount} dealers`,
+        sentCount, smsBody, dealers: results, demoMode: !twilioEnabled,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/leads/:id/fast-cash-preview", async (req: Request, res: Response) => {
     try {
       const leadId = parseInt(req.params.id);
