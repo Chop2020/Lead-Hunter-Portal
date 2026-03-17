@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { MapPin, RefreshCw, Filter, Car, Star, Zap, CircleDot } from "lucide-react";
+import { MapPin, RefreshCw, Filter, Car, Star, Zap, CircleDot, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-// ── Types ───────────────────────────────────────────────────────────────────
+// ── Types ────────────────────────────────────────────────────────────────────
 interface MapLead {
   id: number;
   title: string;
@@ -34,9 +34,9 @@ interface Scrape {
   createdAt: string;
 }
 
-// ── Geocoding cache ──────────────────────────────────────────────────────────
+// ── Comprehensive Florida city geocoding ─────────────────────────────────────
+// Covers every location value actually found in scrape data
 const FL_CITY_COORDS: Record<string, [number, number]> = {
-  // Major FL metros
   "miami": [25.7617, -80.1918],
   "orlando": [28.5383, -81.3792],
   "tampa": [27.9477, -82.4584],
@@ -76,11 +76,11 @@ const FL_CITY_COORDS: Record<string, [number, number]> = {
   "bradenton": [27.4989, -82.5748],
   "port st. lucie": [27.2730, -80.3582],
   "port saint lucie": [27.2730, -80.3582],
+  "port st lucie": [27.2730, -80.3582],
   "coral springs": [26.2712, -80.2706],
   "miami gardens": [25.9420, -80.2456],
   "titusville": [28.6122, -80.8076],
   "leesburg": [28.8113, -81.8777],
-  "dunbar": [26.6317, -81.8998],
   "dundee": [28.0247, -81.6117],
   "auburndale": [28.0664, -81.7879],
   "haines city": [28.1114, -81.6190],
@@ -102,60 +102,163 @@ const FL_CITY_COORDS: Record<string, [number, number]> = {
   "wesley chapel": [28.2161, -82.3357],
   "lake city": [30.1897, -82.6396],
   "live oak": [30.2947, -82.9832],
-  "starke": [29.9444, -82.1093],
-  "palatka": [29.6486, -81.6376],
   "st. augustine": [29.8943, -81.3145],
   "saint augustine": [29.8943, -81.3145],
+  "st augustine": [29.8943, -81.3145],
   "fernandina beach": [30.6696, -81.4626],
-  "lee county": [26.6406, -81.8723],
-  "polk county": [28.0395, -81.9498],
-  "hillsborough": [27.9477, -82.4584],
-  "pinellas": [27.8773, -82.7781],
-  "orange county": [28.5383, -81.3792],
-  "osceola": [28.0667, -81.4003],
-  "volusia": [29.1500, -81.3000],
-  "brevard": [28.2541, -80.7228],
-  "seminole": [28.7172, -81.2172],
   "celebration": [28.3197, -81.5453],
   "st. cloud": [28.2489, -81.2812],
+  "st cloud": [28.2489, -81.2812],
   "ocoee": [28.5681, -81.5439],
   "apopka": [28.6936, -81.5323],
   "sanford": [28.8028, -81.2730],
   "deland": [29.0275, -81.3028],
   "cocoa beach": [28.3203, -80.6076],
+  "cocoa": [28.3861, -80.7417],
   "largo": [27.9097, -82.7873],
   "pinellas park": [27.8428, -82.6998],
   "tarpon springs": [28.1453, -82.7561],
   "dunedin": [28.0192, -82.7723],
-  "fort walton beach": [30.4065, -86.6186],
-  "panama city": [30.1588, -85.6602],
-  "ocala sw": [29.1600, -82.1700],
-  "orlandosw": [28.4800, -81.4500],
-  "lakeland fl": [28.0395, -81.9498],
-  "cocoa": [28.3861, -80.7417],
+  "seminole": [27.8370, -82.7937],
+  "kenneth city": [27.8214, -82.7215],
+  "palm harbor": [28.0789, -82.7659],
+  "safety harbor": [27.9917, -82.6929],
+  "oldsmar": [28.0339, -82.6648],
+  "estero": [26.4384, -81.8068],
+  "bonita springs": [26.3398, -81.7787],
+  "marco island": [25.9416, -81.7181],
+  "immokalee": [26.4190, -81.4165],
+  "ruskin": [27.7197, -82.4321],
+  "sun city": [27.7197, -82.4500],
+  "sun city center": [27.7197, -82.4500],
+  "wimauma": [27.7153, -82.3004],
+  "apollo beach": [27.7714, -82.4004],
+  "gibsonton": [27.8339, -82.3726],
+  "seffner": [27.9931, -82.2737],
+  "dover": [27.9886, -82.2182],
+  "nokomis": [27.1200, -82.4584],
+  "venice": [27.0998, -82.4543],
+  "englewood": [26.9617, -82.3518],
+  "north port": [27.0447, -82.2359],
+  "punta gorda": [26.9298, -82.0452],
+  "port charlotte": [26.9767, -82.0908],
+  "arcadia": [27.2161, -81.8573],
+  "wauchula": [27.5481, -81.8062],
+  "davenport": [28.1614, -81.6007],
+  "haines city": [28.1114, -81.6190],
+  "lake wales": [27.9011, -81.5873],
+  "frostproof": [27.7478, -81.5306],
+  "lake placid": [27.2939, -81.3640],
+  "okeechobee": [27.2403, -80.8298],
+  "clewiston": [26.7537, -80.9351],
+  "labelle": [26.7654, -81.4376],
+  "moore haven": [26.8330, -81.0832],
+  "palmetto": [27.5231, -82.5762],
+  "ellenton": [27.5203, -82.5254],
+  "parrish": [27.5864, -82.4293],
+  "pasco": [28.3000, -82.5000],
+  "hillsborough": [27.9477, -82.4584],
+  "hillsborough co": [27.9477, -82.4584],
+  "pinellas": [27.8773, -82.7781],
+  "pinellas co": [27.8773, -82.7781],
+  "manatee": [27.4794, -82.3267],
+  "polk": [28.0395, -81.9498],
+  "polk county": [28.0395, -81.9498],
+  "osceola": [28.0667, -81.4003],
+  "orange county": [28.5383, -81.3792],
+  "lee county": [26.6406, -81.8723],
+  "volusia": [29.1500, -81.3000],
+  "brevard": [28.2541, -80.7228],
+  "seminole county": [28.7172, -81.2172],
+  "winter park": [28.6001, -81.3393],
+  "maitland": [28.6278, -81.3626],
+  "altamonte springs": [28.6614, -81.3659],
+  "longwood": [28.7028, -81.3384],
+  "casselberry": [28.6620, -81.3248],
+  "lake mary": [28.7580, -81.3176],
+  "deltona": [28.9005, -81.2637],
+  "edgewater": [28.9936, -80.9017],
+  "new smyrna beach": [29.0258, -80.9270],
+  "port orange": [29.1136, -81.0006],
+  "south daytona": [29.1641, -81.0134],
+  "ormond beach": [29.2858, -81.0559],
+  "holly hill": [29.2464, -81.0462],
+  "flagler beach": [29.4733, -81.1259],
+  "palm coast": [29.5844, -81.2079],
+  "ponte vedra": [30.2403, -81.3865],
+  "orange park": [30.1664, -81.7068],
+  "middleburg": [30.0736, -81.8729],
+  "fleming island": [30.0944, -81.7187],
+  "green cove springs": [29.9919, -81.6820],
+  "palatka": [29.6486, -81.6376],
+  "starke": [29.9444, -82.1093],
+  "macclenny": [30.2797, -82.1257],
+  "lake butler": [30.0250, -82.3413],
+  "chiefland": [29.4783, -82.8618],
+  "crystal river": [28.9025, -82.5929],
+  "inverness": [28.8361, -82.3304],
+  "brooksville": [28.5547, -82.3882],
+  "dunnellon": [29.0475, -82.4609],
+  "bushnell": [28.6688, -82.1096],
+  "wildwood": [28.8658, -82.0249],
+  "the villages": [28.9019, -81.9748],
+  "fruitland park": [28.8627, -81.9043],
+  "eustis": [28.8520, -81.6868],
+  "mount dora": [28.8014, -81.6440],
+  "tavares": [28.8036, -81.7254],
+  "clermont": [28.5494, -81.7729],
+  "minneola": [28.5733, -81.7468],
+  "groveland": [28.5572, -81.8543],
+  "mascotte": [28.5769, -81.8890],
+  "montverde": [28.6017, -81.6701],
+  "winter garden": [28.5653, -81.5862],
+  "windermere": [28.4986, -81.5282],
+  "doctor phillips": [28.4500, -81.4800],
+  "lake buena vista": [28.3747, -81.5494],
+  "buena ventura lakes": [28.3317, -81.3624],
+  "poinciana": [28.1208, -81.4773],
+  "intercession city": [28.0500, -81.5000],
+  "providence golf course": [27.6000, -81.7000],
+  "10 min bridge": [27.9000, -82.4000],
 };
+
+// Clean raw location strings and try to extract a usable city name
+function cleanLocation(raw: string): string {
+  return raw
+    .toLowerCase()
+    // strip trailing descriptions after / or - or (
+    .replace(/[\/\(\-].*/g, "")
+    // strip state abbreviations at end
+    .replace(/\s*,\s*(fl|florida|ga|nc|tx|ca|ny|sc|al)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function geocodeLocation(location: string | null): [number, number] | null {
   if (!location) return null;
-  const lower = location.toLowerCase().replace(/,.*$/, "").trim();
+  const clean = cleanLocation(location);
 
+  // Exact match first
+  if (FL_CITY_COORDS[clean]) return FL_CITY_COORDS[clean];
+
+  // Partial match — does the cleaned string contain a known city?
   for (const [key, coords] of Object.entries(FL_CITY_COORDS)) {
-    if (lower.includes(key) || key.includes(lower)) return coords;
+    if (clean.includes(key) || key.includes(clean)) return coords;
   }
 
-  // Florida fallback with random offset so pins don't stack
-  if (lower.includes("fl") || lower.includes("florida")) {
-    return [28.0 + (Math.random() - 0.5) * 3, -81.5 + (Math.random() - 0.5) * 3];
+  // Last resort: anything that looks like it's in Florida → scatter around Central FL
+  const raw = location.toLowerCase();
+  if (raw.includes("fl") || raw.includes("florida")) {
+    return [
+      27.5 + Math.random() * 2.5,
+      -82.8 + Math.random() * 2.5,
+    ];
   }
   return null;
 }
 
 function geocodeScrapeArea(area: string): [number, number] | null {
-  const lower = area.toLowerCase();
-  for (const [key, coords] of Object.entries(FL_CITY_COORDS)) {
-    if (lower.includes(key)) return coords;
-  }
-  return null;
+  return geocodeLocation(area);
 }
 
 function formatCurrency(v: number | null) {
@@ -164,35 +267,26 @@ function formatCurrency(v: number | null) {
 }
 
 // ── Filter types ──────────────────────────────────────────────────────────────
-const FILTER_TYPES = ["All", "HOT", "Classic", "Street", "Auction", "With Offer"] as const;
+const FILTER_TYPES = ["All", "HOT", "Classic", "Street", "With Offer"] as const;
 type FilterType = typeof FILTER_TYPES[number];
 
-const FILTER_COLORS: Record<FilterType, string> = {
-  "All":         "border-muted-foreground text-muted-foreground",
-  "HOT":         "border-red-500/60 text-red-400",
-  "Classic":     "border-amber-500/60 text-amber-400",
-  "Street":      "border-green-500/60 text-green-400",
-  "Auction":     "border-blue-500/60 text-blue-400",
-  "With Offer":  "border-orange-500/60 text-orange-400",
-};
-
-// ── Leaflet map component ─────────────────────────────────────────────────────
+// ── Map canvas ────────────────────────────────────────────────────────────────
 const DEALER_LAT = 28.0247;
 const DEALER_LNG = -81.6117;
 
 function buildPopup(lead: MapLead): string {
   const offer = lead.estimateLow || lead.estimateHigh;
-  const price = lead.price;
-  const tier = lead.valuationTier === "CLASSIC" ? " 🏆 CLASSIC" : lead.isHot ? " 🔥 HOT" : "";
+  const tier  = lead.valuationTier === "CLASSIC" ? " 🏆" : lead.isHot ? " 🔥" : "";
   return `
-    <div style="font-family:sans-serif;min-width:180px;max-width:240px">
-      <div style="font-weight:700;font-size:13px;margin-bottom:4px">${lead.year ?? ""} ${lead.make ?? ""} ${lead.model ?? ""}${tier}</div>
+    <div style="font-family:system-ui,sans-serif;min-width:190px;max-width:240px;padding:2px 0">
+      <div style="font-weight:700;font-size:13px;margin-bottom:3px;line-height:1.3">${lead.year ?? ""} ${lead.make ?? ""} ${lead.model ?? ""}${tier}</div>
       ${lead.location ? `<div style="font-size:11px;color:#888;margin-bottom:4px">📍 ${lead.location}</div>` : ""}
-      ${lead.mileage ? `<div style="font-size:11px;margin-bottom:2px">🔢 ${lead.mileage.toLocaleString()} mi</div>` : ""}
-      ${price ? `<div style="font-size:11px;margin-bottom:2px">💬 Asking: <b>${formatCurrency(price)}</b></div>` : ""}
-      ${offer ? `<div style="font-size:11px;margin-bottom:2px">🎯 Offer: <b>${formatCurrency(offer)}</b></div>` : ""}
-      <div style="font-size:11px;color:#888;margin-bottom:6px">📡 ${lead.source || "unknown"}</div>
-      <a href="/lead/${lead.id}" style="display:inline-block;background:#f97316;color:white;text-decoration:none;padding:3px 10px;border-radius:4px;font-size:11px;font-weight:600">Open Lead →</a>
+      <div style="display:flex;gap:12px;font-size:11px;margin-bottom:4px">
+        ${lead.mileage ? `<span>🔢 ${lead.mileage.toLocaleString()} mi</span>` : ""}
+        ${lead.price ? `<span>💬 Ask: <b>${formatCurrency(lead.price)}</b></span>` : ""}
+      </div>
+      ${offer ? `<div style="font-size:12px;font-weight:700;color:#f97316;margin-bottom:6px">🎯 Offer: ${formatCurrency(offer)}</div>` : ""}
+      <a href="/lead/${lead.id}" style="display:inline-block;background:#f97316;color:white;text-decoration:none;padding:4px 12px;border-radius:5px;font-size:11px;font-weight:700">Open Lead →</a>
     </div>
   `;
 }
@@ -202,22 +296,22 @@ function MapCanvas({
   scrapes,
   filter,
   showSearchAreas,
+  onMappedCount,
 }: {
   leads: MapLead[];
   scrapes: Scrape[];
   filter: FilterType;
   showSearchAreas: boolean;
+  onMappedCount: (mapped: number, total: number) => void;
 }) {
-  const mapRef = useRef<HTMLDivElement>(null);
+  const mapRef         = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
-  const layersRef = useRef<any[]>([]);
 
   const filteredLeads = useMemo(() => {
     return leads.filter((l) => {
-      if (filter === "HOT") return l.isHot;
-      if (filter === "Classic") return l.valuationTier === "CLASSIC";
-      if (filter === "Street") return ["Street Lead", "BoughtInventory", "CashOfferSent", "HotCashLead"].includes(l.pipelineStatus ?? "");
-      if (filter === "Auction") return (l.source ?? "").toLowerCase().includes("hibid") || (l.source ?? "").toLowerCase().includes("auction");
+      if (filter === "HOT")        return l.isHot;
+      if (filter === "Classic")    return l.valuationTier === "CLASSIC";
+      if (filter === "Street")     return ["Street Lead", "BoughtInventory", "CashOfferSent", "HotCashLead"].includes(l.pipelineStatus ?? "");
       if (filter === "With Offer") return !!(l.estimateLow || l.estimateHigh);
       return true;
     });
@@ -247,100 +341,89 @@ function MapCanvas({
         maxZoom: 19,
       }).addTo(map);
 
-      // ── Dealer home base ──────────────────────────────────────────────────
+      // ── Dealer home base ────────────────────────────────────────────────
       const homeIcon = L.divIcon({
-        html: `<div style="background:#3b82f6;width:16px;height:16px;border-radius:50%;border:3px solid white;box-shadow:0 0 10px rgba(59,130,246,0.8)"></div>`,
+        html: `<div style="background:#3b82f6;width:18px;height:18px;border-radius:50%;border:3px solid white;box-shadow:0 0 12px rgba(59,130,246,0.9)"></div>`,
         className: "",
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
       });
       L.marker([DEALER_LAT, DEALER_LNG], { icon: homeIcon })
         .addTo(map)
-        .bindPopup("<div style='font-family:sans-serif'><b>🏠 FLCarbuys HQ</b><br/>Dundee, FL 33838<br/><small>Home Base</small></div>");
+        .bindPopup(`
+          <div style="font-family:system-ui,sans-serif">
+            <div style="font-weight:700;font-size:13px">🏠 FLCarbuys HQ</div>
+            <div style="font-size:11px;color:#888">Dundee, FL 33838 · Home Base</div>
+          </div>
+        `);
 
-      // ── Search area circles ───────────────────────────────────────────────
+      // ── Search area circles ─────────────────────────────────────────────
       if (showSearchAreas) {
-        const recentScrapes = scrapes.slice(0, 8);
-        for (const s of recentScrapes) {
+        for (const s of scrapes.slice(0, 10)) {
           const coords = geocodeScrapeArea(s.targetArea);
           if (!coords) continue;
-          const radiusMi = s.searchRadius || 50;
-          const radiusM = radiusMi * 1609;
           L.circle(coords, {
-            radius: radiusM,
+            radius: (s.searchRadius || 50) * 1609,
             color: "#f97316",
             fillColor: "#f97316",
-            fillOpacity: 0.05,
-            weight: 1,
-            dashArray: "4 6",
+            fillOpacity: 0.06,
+            weight: 1.5,
+            dashArray: "5 7",
           })
             .addTo(map)
-            .bindPopup(
-              `<div style="font-family:sans-serif"><b>📡 ${s.targetArea}</b><br/>Radius: ${radiusMi} mi<br/>Leads: ${s.totalListings} (${s.hotLeadsFound} hot)<br/><small>${new Date(s.createdAt).toLocaleDateString()}</small></div>`
-            );
+            .bindPopup(`
+              <div style="font-family:system-ui,sans-serif">
+                <div style="font-weight:700">📡 ${s.targetArea}</div>
+                <div style="font-size:11px;color:#888">Radius: ${s.searchRadius} mi</div>
+                <div style="font-size:11px">${s.hotLeadsFound} hot / ${s.totalListings} total leads found</div>
+              </div>
+            `);
         }
       }
 
-      // ── Lead markers ──────────────────────────────────────────────────────
+      // ── Lead pins ───────────────────────────────────────────────────────
       let mapped = 0;
-      let unmapped = 0;
 
       for (const lead of filteredLeads) {
         const coords = geocodeLocation(lead.location);
-        if (!coords) { unmapped++; continue; }
+        if (!coords) continue;
         mapped++;
 
-        // Jitter so pins on same city don't fully overlap
+        // Jitter so overlapping city pins spread out
         const jitter: [number, number] = [
-          coords[0] + (Math.random() - 0.5) * 0.05,
-          coords[1] + (Math.random() - 0.5) * 0.05,
+          coords[0] + (Math.random() - 0.5) * 0.08,
+          coords[1] + (Math.random() - 0.5) * 0.08,
         ];
 
         const isClassic = lead.valuationTier === "CLASSIC";
-        const isHot = lead.isHot;
-        const hasOffer = !!(lead.estimateLow || lead.estimateHigh);
+        const isHot     = lead.isHot;
+        const hasOffer  = !!(lead.estimateLow || lead.estimateHigh);
 
-        const color = isClassic ? "#f59e0b" : isHot ? "#ef4444" : hasOffer ? "#f97316" : "#6b7280";
-        const size = isClassic || isHot ? 12 : 9;
-        const glow = isClassic
-          ? "0 0 8px rgba(245,158,11,0.8)"
+        const color = isClassic ? "#f59e0b" : isHot ? "#ef4444" : hasOffer ? "#f97316" : "#9ca3af";
+        const size  = isClassic || isHot ? 14 : hasOffer ? 12 : 10;
+        const glow  = isClassic
+          ? "0 0 10px rgba(245,158,11,0.9)"
           : isHot
-            ? "0 0 8px rgba(239,68,68,0.8)"
-            : "none";
+            ? "0 0 10px rgba(239,68,68,0.9)"
+            : hasOffer
+              ? "0 0 6px rgba(249,115,22,0.6)"
+              : "none";
 
         const icon = L.divIcon({
-          html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid rgba(255,255,255,0.8);box-shadow:${glow}"></div>`,
+          html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid rgba(255,255,255,0.85);box-shadow:${glow};cursor:pointer"></div>`,
           className: "",
           iconSize: [size, size],
           iconAnchor: [size / 2, size / 2],
         });
 
-        L.marker(jitter, { icon })
-          .addTo(map)
-          .bindPopup(buildPopup(lead));
+        L.marker(jitter, { icon }).addTo(map).bindPopup(buildPopup(lead));
       }
 
-      // ── Legend label ──────────────────────────────────────────────────────
-      const info = L.control({ position: "bottomleft" });
-      info.onAdd = () => {
-        const div = L.DomUtil.create("div");
-        div.style.cssText = "background:rgba(15,15,20,0.88);border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:10px 14px;font-family:sans-serif;font-size:11px;color:#ccc;min-width:140px";
-        div.innerHTML = `
-          <div style="font-weight:700;margin-bottom:6px;color:#fff">Map Legend</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="width:12px;height:12px;border-radius:50%;background:#ef4444;display:inline-block;border:2px solid rgba(255,255,255,0.6)"></span> HOT Lead</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="width:12px;height:12px;border-radius:50%;background:#f59e0b;display:inline-block;border:2px solid rgba(255,255,255,0.6)"></span> Classic</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="width:10px;height:10px;border-radius:50%;background:#f97316;display:inline-block;border:2px solid rgba(255,255,255,0.6)"></span> With Offer</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><span style="width:9px;height:9px;border-radius:50%;background:#6b7280;display:inline-block;border:2px solid rgba(255,255,255,0.5)"></span> Regular</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="width:12px;height:12px;border-radius:50%;background:#3b82f6;display:inline-block;border:3px solid white"></span> HQ</div>
-          ${showSearchAreas ? `<div style="display:flex;align-items:center;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.1)"><span style="width:12px;height:2px;background:#f97316;display:inline-block;border-top:2px dashed #f97316"></span> Search Zone</div>` : ""}
-          <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.1);color:#888">${mapped} mapped · ${unmapped} no coords</div>
-        `;
-        return div;
-      };
-      info.addTo(map);
+      // Report mapped count up to parent
+      onMappedCount(mapped, filteredLeads.length);
 
       mapInstanceRef.current = map;
-      setTimeout(() => map.invalidateSize(), 150);
+      setTimeout(() => map.invalidateSize(), 200);
     };
 
     init();
@@ -353,33 +436,22 @@ function MapCanvas({
     };
   }, [filteredLeads, scrapes, showSearchAreas]);
 
-  return <div ref={mapRef} className="w-full h-full" data-testid="lead-map" />;
-}
-
-// ── Stats bar ─────────────────────────────────────────────────────────────────
-function StatsBar({ leads }: { leads: MapLead[] }) {
-  const hot     = leads.filter(l => l.isHot).length;
-  const classic = leads.filter(l => l.valuationTier === "CLASSIC").length;
-  const withOffer = leads.filter(l => !!(l.estimateLow || l.estimateHigh)).length;
-  const located = leads.filter(l => !!geocodeLocation(l.location)).length;
-
   return (
-    <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
-      <span className="flex items-center gap-1"><Car className="w-3 h-3" /> <b className="text-foreground">{leads.length}</b> total</span>
-      <span className="flex items-center gap-1 text-red-400"><Zap className="w-3 h-3" /> <b>{hot}</b> hot</span>
-      <span className="flex items-center gap-1 text-amber-400"><Star className="w-3 h-3" /> <b>{classic}</b> classic</span>
-      <span className="flex items-center gap-1 text-orange-400"><CircleDot className="w-3 h-3" /> <b>{withOffer}</b> with offer</span>
-      <span className="flex items-center gap-1"><MapPin className="w-3 h-3" /> <b className="text-foreground">{located}</b> mappable</span>
-    </div>
+    <div
+      ref={mapRef}
+      style={{ width: "100%", height: "100%", minHeight: "400px" }}
+      data-testid="lead-map"
+    />
   );
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function LeadMap() {
-  const [filter, setFilter] = useState<FilterType>("All");
+  const [filter, setFilter]           = useState<FilterType>("All");
   const [showSearchAreas, setShowSearchAreas] = useState(true);
+  const [mappedCount, setMappedCount]  = useState<{ mapped: number; total: number } | null>(null);
 
-  const { data: dashData, isLoading: dashLoading, refetch } = useQuery<{
+  const { data: dashData, isLoading, refetch } = useQuery<{
     streetLeads: MapLead[];
     auctionLeads: MapLead[];
     valuationLeads: MapLead[];
@@ -387,7 +459,7 @@ export default function LeadMap() {
 
   const { data: scrapesData } = useQuery<Scrape[]>({ queryKey: ["/api/scrapes"] });
 
-  const allLeads: MapLead[] = useMemo(() => {
+  const allLeads = useMemo(() => {
     if (!dashData) return [];
     return [
       ...(dashData.streetLeads ?? []),
@@ -398,18 +470,40 @@ export default function LeadMap() {
 
   const scrapes: Scrape[] = scrapesData ?? [];
 
+  // Stats
+  const hot      = allLeads.filter(l => l.isHot).length;
+  const classics = allLeads.filter(l => l.valuationTier === "CLASSIC").length;
+  const withOffer = allLeads.filter(l => !!(l.estimateLow || l.estimateHigh)).length;
+
   return (
-    <div className="flex flex-col h-[calc(100vh-56px)] bg-background">
+    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 56px)" }} className="bg-background">
+
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <MapPin className="w-5 h-5 text-orange-400" />
-          <h1 className="text-lg font-bold tracking-tight">Lead Map</h1>
-          <span className="text-xs text-muted-foreground">Central Florida acquisition radar</span>
+      <div className="shrink-0 px-4 py-2.5 border-b border-border flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-5 h-5 text-orange-400" />
+            <h1 className="text-base font-bold tracking-tight">Lead Map</h1>
+          </div>
+
+          {/* Live counts */}
+          {!isLoading && (
+            <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
+              <span className="flex items-center gap-1"><Car className="w-3 h-3" /> <b className="text-foreground">{allLeads.length}</b> leads</span>
+              <span className="flex items-center gap-1 text-red-400"><Zap className="w-3 h-3" /> <b>{hot}</b> hot</span>
+              <span className="flex items-center gap-1 text-amber-400"><Star className="w-3 h-3" /> <b>{classics}</b> classic</span>
+              <span className="flex items-center gap-1 text-orange-400"><CircleDot className="w-3 h-3" /> <b>{withOffer}</b> appraised</span>
+              {mappedCount && (
+                <span className="flex items-center gap-1 text-cyan-400">
+                  <MapPin className="w-3 h-3" />
+                  <b>{mappedCount.mapped}</b> of {mappedCount.total} pinned
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {!dashLoading && <StatsBar leads={allLeads} />}
+        <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -417,47 +511,56 @@ export default function LeadMap() {
             onClick={() => setShowSearchAreas(s => !s)}
             data-testid="button-toggle-search-areas"
           >
-            📡 {showSearchAreas ? "Hide" : "Show"} Search Zones
+            📡 Search Zones
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 px-2.5 text-xs"
-            onClick={() => refetch()}
-            data-testid="button-refresh-map"
-          >
+          <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => refetch()} data-testid="button-refresh-map">
             <RefreshCw className="w-3 h-3 mr-1" /> Refresh
           </Button>
         </div>
       </div>
 
-      {/* ── Filter bar ─────────────────────────────────────────────────────── */}
-      <div className="shrink-0 px-4 py-2 border-b border-border/60 flex items-center gap-1.5 flex-wrap">
+      {/* ── Filter row ─────────────────────────────────────────────────────── */}
+      <div className="shrink-0 px-4 py-2 border-b border-border/50 flex items-center gap-2 flex-wrap bg-card/30">
         <Filter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-        {FILTER_TYPES.map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`text-xs px-2.5 py-1 rounded-full border font-medium transition-colors ${
-              filter === f
-                ? `${FILTER_COLORS[f]} bg-current/10`
-                : "border-border text-muted-foreground hover:border-muted-foreground/50"
-            }`}
-            style={filter === f ? { backgroundColor: "rgba(255,255,255,0.06)" } : {}}
-            data-testid={`button-map-filter-${f.toLowerCase().replace(/\s+/g, "-")}`}
-          >
-            {f}
-          </button>
-        ))}
+        <span className="text-xs text-muted-foreground mr-1">Show:</span>
+        {FILTER_TYPES.map((f) => {
+          const colors: Record<FilterType, string> = {
+            "All":        filter === f ? "bg-orange-500/15 border-orange-500/50 text-orange-400" : "border-border text-muted-foreground hover:border-muted-foreground/50",
+            "HOT":        filter === f ? "bg-red-500/15 border-red-500/50 text-red-400"          : "border-border text-muted-foreground hover:border-red-500/40",
+            "Classic":    filter === f ? "bg-amber-500/15 border-amber-500/50 text-amber-400"    : "border-border text-muted-foreground hover:border-amber-500/40",
+            "Street":     filter === f ? "bg-green-500/15 border-green-500/50 text-green-400"    : "border-border text-muted-foreground hover:border-green-500/40",
+            "With Offer": filter === f ? "bg-blue-500/15 border-blue-500/50 text-blue-400"       : "border-border text-muted-foreground hover:border-blue-500/40",
+          };
+          return (
+            <button
+              key={f}
+              onClick={() => setFilter(f)}
+              className={`text-xs px-3 py-1 rounded-full border font-medium transition-colors ${colors[f]}`}
+              data-testid={`button-map-filter-${f.toLowerCase().replace(/\s+/g, "-")}`}
+            >
+              {f === "HOT" ? "🔥 HOT" : f === "Classic" ? "🏆 Classic" : f === "With Offer" ? "🎯 Appraised" : f}
+            </button>
+          );
+        })}
+
+        {/* Legend */}
+        <div className="ml-auto hidden sm:flex items-center gap-3 text-[10px] text-muted-foreground">
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-red-500 inline-block border border-white/30"></span> HOT</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-amber-500 inline-block border border-white/30"></span> Classic</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500 inline-block border border-white/30"></span> Appraised</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-gray-400 inline-block border border-white/30"></span> Regular</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-blue-500 inline-block border border-white/50"></span> HQ</span>
+          <span className="flex items-center gap-1"><span className="w-8 border-t-2 border-dashed border-orange-500/60 inline-block"></span> Search Zone</span>
+        </div>
       </div>
 
-      {/* ── Map area ───────────────────────────────────────────────────────── */}
-      <div className="flex-1 relative min-h-0">
-        {dashLoading ? (
+      {/* ── Map ────────────────────────────────────────────────────────────── */}
+      <div className="flex-1 relative" style={{ minHeight: 0 }}>
+        {isLoading ? (
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="text-center space-y-2">
+            <div className="text-center space-y-3">
               <RefreshCw className="w-6 h-6 text-orange-400 animate-spin mx-auto" />
-              <p className="text-sm text-muted-foreground">Loading lead locations…</p>
+              <p className="text-sm text-muted-foreground">Loading leads…</p>
             </div>
           </div>
         ) : (
@@ -466,29 +569,26 @@ export default function LeadMap() {
             scrapes={scrapes}
             filter={filter}
             showSearchAreas={showSearchAreas}
+            onMappedCount={(m, t) => setMappedCount({ mapped: m, total: t })}
           />
         )}
 
-        {/* No leads notice */}
-        {!dashLoading && allLeads.length === 0 && (
+        {/* Help tip overlay */}
+        {!isLoading && allLeads.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="bg-card border border-border rounded-xl p-6 text-center max-w-sm">
+            <div className="bg-card border border-border rounded-xl p-6 text-center max-w-sm shadow-xl">
               <MapPin className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
               <p className="font-semibold mb-1">No leads yet</p>
-              <p className="text-sm text-muted-foreground">Run a scrape in Lead Hunter to populate the map.</p>
-              <Link href="/">
-                <Button size="sm" className="mt-3 bg-orange-500/20 border border-orange-500/40 text-orange-400 hover:bg-orange-500/30">
-                  Go to Lead Hunter →
-                </Button>
-              </Link>
+              <p className="text-sm text-muted-foreground mb-3">Run a scrape in Lead Hunter and leads will appear here as pins.</p>
+              <Link href="/"><Button size="sm" className="pointer-events-auto bg-orange-500/20 border border-orange-500/40 text-orange-400 hover:bg-orange-500/30">Go to Lead Hunter →</Button></Link>
             </div>
           </div>
         )}
       </div>
 
-      {/* ── Bottom info bar ─────────────────────────────────────────────────── */}
-      <div className="shrink-0 px-4 py-2 border-t border-border/60 flex items-center justify-between text-[11px] text-muted-foreground/60">
-        <span>Map data: OpenStreetMap via CartoCDN (dark mode). Pins show approximate city-level locations.</span>
+      {/* ── Footer ─────────────────────────────────────────────────────────── */}
+      <div className="shrink-0 px-4 py-1.5 border-t border-border/40 flex items-center justify-between text-[10px] text-muted-foreground/50">
+        <span className="flex items-center gap-1"><Info className="w-3 h-3" /> Pins show city-level location. Click any pin to open the lead.</span>
         <span className="hidden sm:block">📍 HQ: Dundee, FL 33838</span>
       </div>
     </div>
