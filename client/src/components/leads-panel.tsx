@@ -904,6 +904,31 @@ function sentinelScoreLabel(score: number | null): { label: string; cls: string 
   return { label: "WEAK", cls: "bg-red-500/20 text-red-400 border-red-500/30" };
 }
 
+// ── Sniper Meter ──────────────────────────────────────────────────────────────
+function calcSniperScore(lead: Lead): { score: number; verdict: string; cls: string } | null {
+  const price = lead.price;
+  const retail =
+    (lead as any).adjMmrManual ||
+    (lead as any).retailCeiling ||
+    (lead as any).marketValue ||
+    (lead as any).estimateHigh;
+  if (!price || !retail || retail <= 0) return null;
+  const score = Math.round((price / retail) * 100);
+  if (score < 70) return { score, verdict: "SNIPE IT", cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" };
+  if (score < 78) return { score, verdict: "BORDERLINE", cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+  return { score, verdict: "RISK", cls: "bg-red-500/20 text-red-400 border-red-500/40" };
+}
+
+// ── HiBid auction urgency based on scrape age ─────────────────────────────────
+function hibidUrgencyBadge(createdAt: string | Date | null): { label: string; cls: string } | null {
+  if (!createdAt) return null;
+  const hoursAgo = (Date.now() - new Date(createdAt).getTime()) / 3_600_000;
+  if (hoursAgo < 6)   return { label: "🚨 Just Listed", cls: "bg-red-500/20 text-red-300 border-red-500/40" };
+  if (hoursAgo < 24)  return { label: "🔥 Fresh Bid",   cls: "bg-orange-500/20 text-orange-300 border-orange-500/40" };
+  if (hoursAgo < 72)  return { label: "⚡ Active Lot",  cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+  return null;
+}
+
 function LeadCard({
   lead, selected, onToggle, onClick, onSendToAppraisal, onTextSeller, onPromote, isPromoting, isPromoted,
 }: {
@@ -912,6 +937,10 @@ function LeadCard({
   onPromote: () => void; isPromoting: boolean; isPromoted: boolean;
 }) {
   const sentinel = sentinelScoreLabel(lead.dealScore ?? null);
+  const sniper = calcSniperScore(lead);
+  const urgency = (lead.source === "hibid" || lead.source === "carsandbids")
+    ? hibidUrgencyBadge((lead as any).createdAt ?? null)
+    : null;
 
   return (
     <div
@@ -959,6 +988,25 @@ function LeadCard({
             {lead.source === "MANUAL_IMPORT" && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0 bg-orange-500/20 text-orange-300 border-orange-500/30" data-testid={`badge-source-${lead.id}`}>
                 MANUAL IMPORT
+              </Badge>
+            )}
+            {sniper && (
+              <Badge
+                variant="outline"
+                className={`text-[10px] px-1.5 py-0 shrink-0 font-bold ${sniper.cls}`}
+                data-testid={`badge-sniper-score-${lead.id}`}
+                title={`Sniper Score: ${sniper.score}% of retail — ${sniper.verdict}`}
+              >
+                🎯 {sniper.score}%
+              </Badge>
+            )}
+            {urgency && (
+              <Badge
+                variant="outline"
+                className={`text-[10px] px-1.5 py-0 shrink-0 ${urgency.cls}`}
+                data-testid={`badge-urgency-${lead.id}`}
+              >
+                {urgency.label}
               </Badge>
             )}
           </div>

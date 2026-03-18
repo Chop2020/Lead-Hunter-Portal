@@ -533,11 +533,20 @@ async function getZipCodeForArea(area: string): Promise<string> {
   return "33801";
 }
 
+const DEFAULT_HIBID_KEYWORDS = ["Lexus", "Toyota", "Clean Title", "No Reserve"];
+const DEFAULT_OFFERUP_MIN_PRICE = 500;
+const DEFAULT_OFFERUP_MAX_PRICE = 15000;
+
 async function runDirectApifyScrape(
   scrapeId: number,
   area: string,
   radius: number,
-  sources: string[]
+  sources: string[],
+  options?: {
+    hibidKeywords?: string[];
+    offerupMinPrice?: number;
+    offerupMaxPrice?: number;
+  }
 ) {
   try {
     if (!process.env.APIFY_API_TOKEN) {
@@ -787,24 +796,34 @@ async function runDirectApifyScrape(
         const offerupRun = await client.actor("igolaizola/offerup-scraper").call(offerupInput, { waitSecs: 120 });
         const { items: offerupItems } = await client.dataset(offerupRun.defaultDatasetId).listItems();
 
-        const offerupLeads = offerupItems.map((item: any) => ({
-          title: item.title || item.name || "Untitled",
-          price: item.price || item.amount || null,
-          url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
-          listing_url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
-          image_url: item.image || item.imageUrl || item.photo || (item.images && item.images[0]) || null,
-          listing_photos: extractListingPhotos(item),
-          location: item.location || item.locationName || area,
-          source: "offerup",
-        }));
+        const ouMinPrice = options?.offerupMinPrice ?? DEFAULT_OFFERUP_MIN_PRICE;
+        const ouMaxPrice = options?.offerupMaxPrice ?? DEFAULT_OFFERUP_MAX_PRICE;
+
+        const offerupLeads = offerupItems
+          .map((item: any) => ({
+            title: item.title || item.name || "Untitled",
+            price: parsePrice(item.price || item.amount),
+            url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
+            listing_url: item.url || item.listingUrl || (item.id ? `https://offerup.com/item/detail/${item.id}` : null),
+            image_url: item.image || item.imageUrl || item.photo || (item.images && item.images[0]) || null,
+            listing_photos: extractListingPhotos(item),
+            location: item.location || item.locationName || area,
+            source: "offerup",
+          }))
+          .filter((item: any) => {
+            const p = item.price;
+            if (p == null || p <= 0) return false;
+            return p >= ouMinPrice && p <= ouMaxPrice;
+          });
 
         allLeads.push(...offerupLeads);
 
-        log(`OfferUp scrape returned ${offerupLeads.length} listings`, "scraper");
+        const filteredOut = offerupItems.length - offerupLeads.length;
+        log(`OfferUp scrape: ${offerupItems.length} raw, ${offerupLeads.length} in $${ouMinPrice}–$${ouMaxPrice} range (${filteredOut} filtered out)`, "scraper");
         broadcastToClients({
           type: "scrape_update",
           scrapeId,
-          message: `OfferUp: found ${offerupLeads.length} listings in ${area}`,
+          message: `OfferUp: found ${offerupLeads.length} listings $${ouMinPrice.toLocaleString()}–$${ouMaxPrice.toLocaleString()} in ${area}`,
           logType: "info",
           status: "running",
         });
@@ -830,15 +849,45 @@ async function runDirectApifyScrape(
       });
 
       try {
-        const hibidInput = {
-          keyword: "car",
-          startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
-          maxPages: 5,
-        };
+        const hibidKeywords = options?.hibidKeywords?.length
+          ? options.hibidKeywords
+          : DEFAULT_HIBID_KEYWORDS;
 
-        log(`Starting HiBid Apify scrape for ${area}...`, "scraper");
-        const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
-        const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+        log(`Starting HiBid Apify scrape for ${area} with keywords: ${hibidKeywords.join(", ")}...`, "scraper");
+
+        const allHibidItems: any[] = [];
+        const seenHibidUrls = new Set<string>();
+
+        for (const keyword of hibidKeywords) {
+          broadcastToClients({
+            type: "scrape_update",
+            scrapeId,
+            message: `HiBid: searching keyword "${keyword}"...`,
+            logType: "searching",
+            status: "running",
+          });
+          try {
+            const hibidInput = {
+              keyword,
+              startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
+              maxPages: 3,
+            };
+            const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
+            const { items } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+            for (const item of items) {
+              const key = String(item.url || item.lotUrl || item.title || JSON.stringify(item).slice(0, 80));
+              if (!seenHibidUrls.has(key)) {
+                seenHibidUrls.add(key);
+                allHibidItems.push(item);
+              }
+            }
+            log(`HiBid keyword "${keyword}": ${items.length} raw results`, "scraper");
+          } catch (kwErr: any) {
+            log(`HiBid keyword "${keyword}" failed: ${kwErr.message}`, "scraper");
+          }
+        }
+
+        const hibidItems = allHibidItems;
 
         const hibidLeads = hibidItems
           .filter((item: any) => {
@@ -1146,6 +1195,20 @@ export async function registerRoutes(
       const requestedSources: string[] = Array.isArray(req.body.sources) ? req.body.sources : ["craigslist"];
       const sourcesStr = requestedSources.join(",");
 
+      // Scraper manager options
+      const hibidKeywordsRaw: string = req.body.hibidKeywords || "";
+      const hibidKeywords: string[] = hibidKeywordsRaw
+        .split(",")
+        .map((k: string) => k.trim())
+        .filter(Boolean);
+      const offerupMinPrice: number = parseInt(req.body.offerupMinPrice) || DEFAULT_OFFERUP_MIN_PRICE;
+      const offerupMaxPrice: number = parseInt(req.body.offerupMaxPrice) || DEFAULT_OFFERUP_MAX_PRICE;
+      const scrapeOptions = {
+        hibidKeywords: hibidKeywords.length ? hibidKeywords : undefined,
+        offerupMinPrice,
+        offerupMaxPrice,
+      };
+
       if (!process.env.APIFY_API_TOKEN) {
         res.status(400).json({ message: "APIFY_API_TOKEN is not configured. Add it as a secret to enable scraping." });
         return;
@@ -1171,7 +1234,7 @@ export async function registerRoutes(
         status: "running",
       });
 
-      runDirectApifyScrape(scrape.id, parsed.targetArea, parsed.searchRadius, requestedSources);
+      runDirectApifyScrape(scrape.id, parsed.targetArea, parsed.searchRadius, requestedSources, scrapeOptions);
 
       res.json({ scrapeId: scrape.id });
     } catch (error: any) {

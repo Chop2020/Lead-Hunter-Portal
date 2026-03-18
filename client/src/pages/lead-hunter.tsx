@@ -28,6 +28,9 @@ export default function LeadHunter() {
   const [targetArea, setTargetArea] = useState("");
   const [searchRadius, setSearchRadius] = useState("25");
   const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; reddit: boolean; offerup: boolean; hibid: boolean; carsandbids: boolean }>({ craigslist: true, facebook: false, reddit: false, offerup: false, hibid: false, carsandbids: false });
+  const [hibidKeywords, setHibidKeywords] = useState("Lexus, Toyota, Clean Title, No Reserve");
+  const [offerupMinPrice, setOfferupMinPrice] = useState("500");
+  const [offerupMaxPrice, setOfferupMaxPrice] = useState("15000");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
   const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
@@ -179,6 +182,9 @@ export default function LeadHunter() {
         targetArea,
         searchRadius: parseInt(searchRadius),
         sources: selectedSources,
+        hibidKeywords: sources.hibid ? hibidKeywords : "",
+        offerupMinPrice: sources.offerup ? parseInt(offerupMinPrice) || 500 : 500,
+        offerupMaxPrice: sources.offerup ? parseInt(offerupMaxPrice) || 15000 : 15000,
       });
       return res.json();
     },
@@ -370,6 +376,32 @@ export default function LeadHunter() {
                       />
                       <span className="text-sm">OfferUp</span>
                     </label>
+                    {sources.offerup && (
+                      <div className="ml-6 space-y-1.5 border-l border-orange-500/20 pl-3">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">Price Range</p>
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            data-testid="input-offerup-min-price"
+                            type="number"
+                            value={offerupMinPrice}
+                            onChange={(e) => setOfferupMinPrice(e.target.value)}
+                            disabled={isHunting}
+                            placeholder="Min"
+                            className="h-7 text-xs px-2 w-20"
+                          />
+                          <span className="text-xs text-muted-foreground">–</span>
+                          <Input
+                            data-testid="input-offerup-max-price"
+                            type="number"
+                            value={offerupMaxPrice}
+                            onChange={(e) => setOfferupMaxPrice(e.target.value)}
+                            disabled={isHunting}
+                            placeholder="Max"
+                            className="h-7 text-xs px-2 w-24"
+                          />
+                        </div>
+                      </div>
+                    )}
                     <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-hibid">
                       <Checkbox
                         checked={sources.hibid}
@@ -378,6 +410,20 @@ export default function LeadHunter() {
                       />
                       <span className="text-sm">HiBid Auctions</span>
                     </label>
+                    {sources.hibid && (
+                      <div className="ml-6 space-y-1.5 border-l border-amber-500/20 pl-3">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">Keywords</p>
+                        <Input
+                          data-testid="input-hibid-keywords"
+                          value={hibidKeywords}
+                          onChange={(e) => setHibidKeywords(e.target.value)}
+                          disabled={isHunting}
+                          placeholder="Lexus, Toyota, Clean Title..."
+                          className="h-7 text-xs px-2"
+                        />
+                        <p className="text-[10px] text-muted-foreground">Comma-separated. Each runs a separate search.</p>
+                      </div>
+                    )}
                     <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-source-carsandbids">
                       <Checkbox
                         checked={sources.carsandbids}
