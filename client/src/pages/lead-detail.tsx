@@ -173,7 +173,6 @@ interface ConsensusValuation {
   sources: {
     a: { label: string; value: number; sampleSize: number; status: "live" | "estimated" };
     b: { label: string; value: number; status: "estimated" };
-    c: { label: string; value: number; status: "estimated" };
   };
   rawAverage: number;
   regionalCorrection: number;
@@ -1290,10 +1289,10 @@ export default function LeadDetail() {
                     </div>
                   )}
 
-                  {/* 3 Sources Grid */}
+                  {/* 2 Sources Grid */}
                   <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 font-semibold">The 3 Sources</p>
-                    <div className="grid grid-cols-3 gap-3">
+                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2 font-semibold">The 2 Sources</p>
+                    <div className="grid grid-cols-2 gap-3">
                       {[
                         {
                           src: consensusData.sources.a,
@@ -1315,15 +1314,6 @@ export default function LeadDetail() {
                           badge: "estimated",
                           badgeColor: "text-muted-foreground/50",
                         },
-                        {
-                          src: consensusData.sources.c,
-                          tag: "C",
-                          short: "Black Book Wholesale",
-                          color: "border-amber-500/40 bg-amber-500/8",
-                          textColor: "text-amber-300",
-                          badge: "estimated",
-                          badgeColor: "text-muted-foreground/50",
-                        },
                       ].map(({ src, tag, short, color, textColor, badge, badgeColor }) => (
                         <div key={tag} className={`rounded-lg border ${color} p-3 text-center`} data-testid={`card-source-${tag.toLowerCase()}`}>
                           <div className="text-[9px] font-bold text-muted-foreground/60 mb-1">SOURCE {tag}</div>
@@ -1340,7 +1330,7 @@ export default function LeadDetail() {
                   {/* Consensus Calculation */}
                   <div className="rounded-lg bg-muted/20 border border-border/50 p-3 space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-muted-foreground">Raw Average (A+B+C ÷ 3)</span>
+                      <span className="text-muted-foreground">Raw Average (A+B ÷ 2)</span>
                       <span className="font-mono font-semibold">${consensusData.rawAverage.toLocaleString()}</span>
                     </div>
                     <div className="flex justify-between text-xs">

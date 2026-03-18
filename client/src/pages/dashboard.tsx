@@ -425,7 +425,6 @@ interface ConsensusData {
   sources: {
     a: { label: string; value: number; sampleSize: number; status: "live" | "estimated" };
     b: { label: string; value: number; status: "estimated" };
-    c: { label: string; value: number; status: "estimated" };
   };
   rawAverage: number;
   regionalCorrection: number;
@@ -479,16 +478,15 @@ function RealityCheckPanel({ make, model, year, mileage }: {
         )}
       </div>
 
-      {/* 3 Sources */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* 2 Sources */}
+      <div className="grid grid-cols-2 gap-2">
         {([
           { key: "a", src: sources.a, color: "text-cyan-300" },
           { key: "b", src: sources.b, color: "text-purple-300" },
-          { key: "c", src: sources.c, color: "text-amber-300" },
         ] as const).map(({ key, src, color }) => (
           <div key={key} className="text-center">
             <div className={`text-[9px] uppercase tracking-wide text-muted-foreground/70 mb-0.5 leading-tight`}>
-              {key === "a" ? "MC FL Retail" : key === "b" ? "NADA Trade-In" : "BB Wholesale"}
+              {key === "a" ? "MC FL Retail" : "NADA Trade-In"}
             </div>
             <div className={`font-bold text-sm font-mono ${color}`} data-testid={`text-consensus-source-${key}`}>
               ${src.value.toLocaleString()}

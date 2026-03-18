@@ -5283,18 +5283,9 @@ Return ONLY valid JSON.`;
         status: "estimated" as const,
       };
 
-      // ── Source C: Black Book Wholesale Rough (Retail × 0.73) ─────────────────
-      // Black Book Wholesale Rough is ~73% of current retail asking price
-      const sourceCBase = sourceA.status === "live" ? sourceA.value : depreciatedRetail;
-      const sourceC = {
-        value: Math.round(sourceCBase * 0.73),
-        sampleSize: 0,
-        status: "estimated" as const,
-      };
-
       // ── Consensus + Regional Correction ──────────────────────────────────────
       const REGIONAL_CORRECTION = 0.12; // 12% FL heavy-supply discount
-      const rawAverage = Math.round((sourceA.value + sourceB.value + sourceC.value) / 3);
+      const rawAverage = Math.round((sourceA.value + sourceB.value) / 2);
       const consensusValue = Math.round(rawAverage * (1 - REGIONAL_CORRECTION));
 
       // ── Safe Buy Offer ────────────────────────────────────────────────────────
@@ -5318,7 +5309,6 @@ Return ONLY valid JSON.`;
         sources: {
           a: { label: "MarketCheck FL Avg Retail", ...sourceA },
           b: { label: "NADA Clean Trade-In (Est.)", ...sourceB },
-          c: { label: "Black Book Wholesale Rough (Est.)", ...sourceC },
         },
         rawAverage,
         regionalCorrection: REGIONAL_CORRECTION,
