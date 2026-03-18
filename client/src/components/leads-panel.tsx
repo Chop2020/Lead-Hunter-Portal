@@ -1088,16 +1088,14 @@ function LeadCard({
             <ExternalLink className="w-3 h-3" />
           </a>
         )}
-        {(lead.year || lead.make || lead.model) && (
-          <button
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
-            data-testid={`button-appraise-${lead.id}`}
-            onClick={(e) => { e.stopPropagation(); onSendToAppraisal(); }}
-          >
-            <ClipboardCheck className="w-3 h-3" />
-            Appraise
-          </button>
-        )}
+        <button
+          className="inline-flex items-center gap-1 text-xs text-primary font-medium hover:underline transition-colors"
+          data-testid={`button-appraise-${lead.id}`}
+          onClick={(e) => { e.stopPropagation(); onSendToAppraisal(); }}
+        >
+          <ClipboardCheck className="w-3 h-3" />
+          Send to Appraiser
+        </button>
         {lead.dealerPhone && (
           <button
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
