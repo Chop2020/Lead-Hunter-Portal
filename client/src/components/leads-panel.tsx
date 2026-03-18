@@ -551,18 +551,16 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
-              {(detailLead.year || detailLead.make || detailLead.model) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => sendToAppraisal(detailLead)}
-                  data-testid="button-send-to-appraisal"
-                  className="text-xs"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
-                  Send to Appraisal
-                </Button>
-              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => sendToAppraisal(detailLead)}
+                data-testid="button-send-to-appraisal"
+                className="text-xs"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
+                Send to Appraiser
+              </Button>
               {detailLead.dealerPhone && (
                 <Button
                   size="sm"
