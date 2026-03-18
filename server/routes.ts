@@ -2383,7 +2383,8 @@ Respond ONLY with valid JSON (no markdown):
     radius: number,
     sources: string[],
     searchKeywords: string,
-    era: string
+    era: string,
+    hibidKeywords?: string[]
   ) {
     try {
       if (!process.env.APIFY_API_TOKEN) {
@@ -2866,18 +2867,37 @@ Respond ONLY with valid JSON (no markdown):
         });
 
         try {
-          const hibidSearch = customTerms[0] || "classic car";
+          const hibidSearchTerms = (hibidKeywords && hibidKeywords.length > 0)
+            ? hibidKeywords
+            : (customTerms.length > 0 ? customTerms.slice(0, 3) : ["classic car"]);
 
-          const hibidInput = {
-            keyword: hibidSearch,
-            startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
-            maxPages: 5,
-          };
+          const seenHibidUrls = new Set<string>();
+          let allHibidItems: any[] = [];
 
-          const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
-          const { items: hibidItems } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+          for (const keyword of hibidSearchTerms) {
+            broadcastToClients({
+              type: "classic_scrape_update",
+              scrapeId,
+              message: `HiBid: searching "${keyword}"...`,
+              logType: "searching",
+              status: "running",
+            });
+            const hibidInput = {
+              keyword,
+              startUrls: [{ url: "https://hibid.com/lots/40010/cars-and-vehicles/cars" }],
+              maxPages: 5,
+            };
+            const hibidRun = await client.actor("lexis-solutions/hibid-com-scraper").call(hibidInput, { waitSecs: 120 });
+            const { items } = await client.dataset(hibidRun.defaultDatasetId).listItems();
+            for (const item of items as any[]) {
+              const dedupeKey = String(item.url || item.lotUrl || item.lotNumber || item.title || "");
+              if (!dedupeKey || seenHibidUrls.has(dedupeKey)) continue;
+              seenHibidUrls.add(dedupeKey);
+              allHibidItems.push(item);
+            }
+          }
 
-          const hibidLeads = hibidItems
+          const hibidLeads = allHibidItems
             .filter((item: any) => {
               const hasBid = item.currentBid || item.highBid;
               const price = parseFloat(String(item.currentBid || item.highBid || item.price || 0));
@@ -2902,7 +2922,7 @@ Respond ONLY with valid JSON (no markdown):
 
           allLeads.push(...hibidLeads);
 
-          const auctionCompsToStore = hibidItems
+          const auctionCompsToStore = allHibidItems
             .filter((item: any) => {
               const status = (item.status || item.lotStatus || "").toLowerCase();
               return status.includes("sold") || status.includes("closed") || status.includes("ended");
@@ -2932,7 +2952,7 @@ Respond ONLY with valid JSON (no markdown):
           broadcastToClients({
             type: "classic_scrape_update",
             scrapeId,
-            message: `HiBid returned ${hibidLeads.length} auction listings (${auctionCompsToStore.length} completed sales stored as comps)`,
+            message: `HiBid returned ${hibidLeads.length} auction listings across ${hibidSearchTerms.length} keyword(s) (${auctionCompsToStore.length} completed sales stored as comps)`,
             logType: "info",
             status: "running",
           });
@@ -3115,6 +3135,9 @@ Respond ONLY with valid JSON (no markdown):
       const sourcesStr = requestedSources.join(",");
       const searchKeywords = req.body.searchKeywords || "";
       const era = req.body.era || "all";
+      const hibidKeywordsRaw: string = req.body.hibidKeywords || "";
+      const hibidKeywords: string[] = hibidKeywordsRaw
+        .split(",").map((s: string) => s.trim()).filter(Boolean);
 
       if (!process.env.APIFY_API_TOKEN) {
         res.status(400).json({ message: "APIFY_API_TOKEN is not configured. Add it as a secret to enable scraping." });
@@ -3133,7 +3156,7 @@ Respond ONLY with valid JSON (no markdown):
         totalListings: 0,
       });
 
-      runClassicCarScrape(scrape.id, parsed.targetArea, parsed.searchRadius, requestedSources, searchKeywords, era);
+      runClassicCarScrape(scrape.id, parsed.targetArea, parsed.searchRadius, requestedSources, searchKeywords, era, hibidKeywords.length ? hibidKeywords : undefined);
 
       res.json({ scrapeId: scrape.id });
     } catch (error: any) {

@@ -598,6 +598,9 @@ export default function AppraisalTool() {
   const [leadAskingPrice, setLeadAskingPrice] = useState<number | null>(s?.leadAskingPrice ?? null);
   const [leadListingUrl, setLeadListingUrl] = useState<string | null>(s?.leadListingUrl ?? null);
   const [leadTitle, setLeadTitle] = useState<string | null>(s?.leadTitle ?? null);
+  const [leadPhotos, setLeadPhotos] = useState<string[]>(() => {
+    try { return JSON.parse(sessionStorage.getItem("lead_listing_photos") || "[]"); } catch { return []; }
+  });
   const [prefillApplied, setPrefillApplied] = useState(s?.prefillApplied ?? false);
   const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
   const [bidTargetProfit, setBidTargetProfit] = useState(s?.bidTargetProfit ?? "2000");
@@ -1950,18 +1953,60 @@ export default function AppraisalTool() {
         </div>
 
         {prefillApplied && (
-          <div data-testid="lead-prefill-banner" className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 text-sm">
-              <ClipboardCheck className="w-4 h-4 text-primary shrink-0" />
-              <span>
-                <span className="font-medium">Sent from Lead Hunter</span>
-                {leadTitle && <span className="text-muted-foreground"> — {leadTitle}</span>}
-                {leadAskingPrice && <span className="text-muted-foreground"> — Asking ${leadAskingPrice.toLocaleString()}</span>}
-              </span>
+          <div data-testid="lead-prefill-banner" className="rounded-lg border border-primary/30 bg-primary/5 overflow-hidden">
+            <div className="p-3 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-sm">
+                <ClipboardCheck className="w-4 h-4 text-primary shrink-0" />
+                <span>
+                  <span className="font-medium">Sent from Lead Hunter</span>
+                  {leadTitle && <span className="text-muted-foreground"> — {leadTitle}</span>}
+                  {leadAskingPrice && <span className="text-muted-foreground"> — Asking ${leadAskingPrice.toLocaleString()}</span>}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {leadListingUrl && (
+                  <a
+                    href={leadListingUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="link-view-original-listing"
+                  >
+                    <Button size="sm" variant="outline" className="text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10">
+                      <ExternalLink className="w-3 h-3" />
+                      View Original Listing
+                    </Button>
+                  </a>
+                )}
+                <Button size="sm" variant="ghost" className="text-xs" onClick={() => {
+                  setPrefillApplied(false);
+                  setLeadAskingPrice(null);
+                  setLeadListingUrl(null);
+                  setLeadTitle(null);
+                  setLeadPhotos([]);
+                  try { sessionStorage.removeItem("lead_listing_photos"); } catch {}
+                }}>
+                  <X className="w-3 h-3 mr-1" /> Dismiss
+                </Button>
+              </div>
             </div>
-            <Button size="sm" variant="ghost" className="text-xs shrink-0" onClick={() => { setPrefillApplied(false); setLeadAskingPrice(null); setLeadListingUrl(null); setLeadTitle(null); }}>
-              <X className="w-3 h-3 mr-1" /> Dismiss
-            </Button>
+            {leadPhotos.length > 0 && (
+              <div className="border-t border-primary/20 px-3 py-2">
+                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin">
+                  {leadPhotos.map((src, i) => (
+                    <a key={i} href={src} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                      <img
+                        src={src}
+                        alt={`Listing photo ${i + 1}`}
+                        className="h-20 w-28 object-cover rounded border border-primary/20 hover:opacity-80 transition-opacity"
+                        data-testid={`lead-photo-${i}`}
+                        onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                      />
+                    </a>
+                  ))}
+                </div>
+                <p className="text-[10px] text-muted-foreground mt-1">{leadPhotos.length} listing photo{leadPhotos.length !== 1 ? "s" : ""} — click any to open full size</p>
+              </div>
+            )}
           </div>
         )}
 

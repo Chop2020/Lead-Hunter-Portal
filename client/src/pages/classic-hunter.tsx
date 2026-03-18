@@ -494,6 +494,7 @@ export default function ClassicHunter() {
   const [searchRadius, setSearchRadius] = useState("50");
   const [sources, setSources] = useState<{ craigslist: boolean; facebook: boolean; hemmings: boolean; classiccars: boolean; copart: boolean; bat: boolean; carsandbids: boolean; hibid: boolean }>({ craigslist: true, facebook: false, hemmings: false, classiccars: false, copart: false, bat: false, carsandbids: false, hibid: false });
   const [searchKeywords, setSearchKeywords] = useState("");
+  const [hibidKeywords, setHibidKeywords] = useState("classic car, muscle car, barn find, no reserve");
   const [era, setEra] = useState("all");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isHunting, setIsHunting] = useState(false);
@@ -634,6 +635,7 @@ export default function ClassicHunter() {
         sources: selectedSources,
         searchKeywords,
         era,
+        hibidKeywords: sources.hibid ? hibidKeywords : "",
       });
       return res.json();
     },
@@ -815,10 +817,26 @@ export default function ClassicHunter() {
                       <Checkbox checked={sources.copart} onCheckedChange={(checked) => setSources(s => ({ ...s, copart: !!checked }))} disabled={isHunting} />
                       <span className="text-sm">Copart</span>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hibid">
-                      <Checkbox checked={sources.hibid} onCheckedChange={(checked) => setSources(s => ({ ...s, hibid: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">HiBid</span>
-                    </label>
+                    <div>
+                      <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hibid">
+                        <Checkbox checked={sources.hibid} onCheckedChange={(checked) => setSources(s => ({ ...s, hibid: !!checked }))} disabled={isHunting} />
+                        <span className="text-sm">HiBid</span>
+                      </label>
+                      {sources.hibid && (
+                        <div className="ml-5 mt-1.5 space-y-1 border-l-2 border-amber-500/20 pl-2.5">
+                          <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Keywords</p>
+                          <Input
+                            data-testid="input-classic-hibid-keywords"
+                            value={hibidKeywords}
+                            onChange={(e) => setHibidKeywords(e.target.value)}
+                            disabled={isHunting}
+                            placeholder="classic car, muscle car..."
+                            className="h-6 text-xs px-1.5"
+                          />
+                          <p className="text-[10px] text-muted-foreground">Comma-separated</p>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 

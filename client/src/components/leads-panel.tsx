@@ -289,6 +289,10 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [, setLocation] = useLocation();
 
   const sendToAppraisal = (lead: Lead) => {
+    const photos: string[] = Array.isArray(lead.listingPhotos) ? [...lead.listingPhotos] : [];
+    if (lead.imageUrl && !photos.includes(lead.imageUrl)) photos.unshift(lead.imageUrl);
+    try { sessionStorage.setItem("lead_listing_photos", JSON.stringify(photos)); } catch {}
+
     const params = new URLSearchParams();
     if (lead.year) params.set("year", String(lead.year));
     if (lead.make) params.set("make", lead.make);
