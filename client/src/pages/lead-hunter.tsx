@@ -608,6 +608,7 @@ export default function LeadHunter() {
         {/* Center — leads panel, always visible */}
         <main className="flex-1 overflow-hidden">
           <LeadsPanel
+            key={selectedScrapeId ?? "none"}
             scrapeId={selectedScrapeId}
             targetArea={selectedScrapeArea}
             onClose={() => setSelectedScrapeId(null)}
