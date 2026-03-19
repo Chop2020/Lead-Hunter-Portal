@@ -11,6 +11,13 @@ export function useMmr(lead: Lead): MmrResult | null {
       lead.year,
       lead.mileage,
       lead.price ?? null,
+      lead.mmrConditionGrade ?? null,
+      lead.title ?? null,
+      lead.aiReasoning ?? null,
+      lead.dealerName ?? null,
     );
-  }, [lead.year, lead.make, lead.model, lead.mileage, lead.price]);
+  }, [
+    lead.year, lead.make, lead.model, lead.mileage, lead.price,
+    lead.mmrConditionGrade, lead.title, lead.aiReasoning, lead.dealerName,
+  ]);
 }

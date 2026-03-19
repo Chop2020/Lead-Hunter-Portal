@@ -75,7 +75,7 @@ function getVehicleType(make: string, model: string): string {
   const TRUCK_KW = ["F-150","F-250","F-350","F-450","Silverado","Tacoma","Tundra","Ranger","Frontier","Ridgeline","Colorado","Sierra","Canyon","1500","2500","3500","Maverick","Gladiator","Dakota","Titan","Cybertruck","R1T","ProMaster"];
   const SPORT_MAKES = new Set(["Ferrari","Lamborghini","McLaren","Aston Martin","Lotus"]);
   const SPORT_KW = ["911","718","Boxster","Cayman","MX-5 Miata","BRZ","GR86","FR-S","Mustang","Challenger","Corvette","Camaro","Viper","R8","TT","M2","M3","M4","M8","AMG GT","SLS","NSX","S2000","RX-7","GR Supra","Civic Type R","Lancer Evolution","WRX STI","Golf R","Stinger","LC 500","IS F","RC F","CT4-V Blackwing","CT5-V Blackwing","GranTurismo","Firebird","GTO","Solstice"];
-  const SUV_KW = ["RAV4","CR-V","Highlander","4Runner","Pilot","Passport","MDX","RDX","CX-5","CX-50","CX-9","CX-90","Forester","Outback","Ascent","Crosstrek","X5","X3","X1","X7","X4","X6","Q5","Q7","Q8","Q3","GLE","GLC","GLS","G-Class","GLB","GLA","Cayenne","Macan","RX","NX","GX","LX","TX","UX","XT5","XT4","XT6","Escalade","SRX","QX60","QX50","QX70","QX80","Murano","Rogue","Pathfinder","Armada","Wrangler","Cherokee","Grand Cherokee","Compass","Renegade","Wagoneer","Equinox","Traverse","Blazer","Tahoe","Suburban","Yukon","Expedition","Explorer","Edge","Escape","Bronco Sport","Navigator","Aviator","Nautilus","Corsair","MKX","MKT","Terrain","Acadia","Envoy","Trailblazer","Trax","Encore","Envision","Enclave","Tucson","Santa Fe","Santa Fe Sport","Palisade","Venue","Kona","Seltos","Telluride","Sorento","Sportage","Soul","Carnival","Niro","Stonic","EV9","Tucson","Ioniq 5","Ioniq 6","Ioniq 7","Veloster","Nexo","Tucson","Veracruz","Terracan","Outlander","Outlander Sport","Eclipse Cross","Galant","Montero","ASX","Pajero","JUKE","KICKS","Murano","Rogue","Rogue Sport","Armada","Pathfinder","Xterra","Quest","Terra","Sentra","Altima","Maxima","NV","NV200","Frontier","Titan","GT-R","Z","350Z","370Z","Skyline","Patrol","Safari","Armada","Endeavor","Galant"];
+  const SUV_KW = ["RAV4","CR-V","Highlander","4Runner","Pilot","Passport","MDX","RDX","CX-5","CX-50","CX-9","CX-90","Forester","Outback","Ascent","Crosstrek","X5","X3","X1","X7","X4","X6","Q5","Q7","Q8","Q3","GLE","GLC","GLS","G-Class","GLB","GLA","Cayenne","Macan","RX","NX","GX","LX","TX","UX","XT5","XT4","XT6","Escalade","SRX","QX60","QX50","QX70","QX80","Murano","Rogue","Pathfinder","Armada","Wrangler","Cherokee","Grand Cherokee","Compass","Renegade","Wagoneer","Equinox","Traverse","Blazer","Tahoe","Suburban","Yukon","Expedition","Explorer","Edge","Escape","Bronco Sport","Navigator","Aviator","Nautilus","Corsair","MKX","MKT","Terrain","Acadia","Envoy","Trailblazer","Trax","Encore","Envision","Enclave","Tucson","Santa Fe","Santa Fe Sport","Palisade","Venue","Kona","Seltos","Telluride","Sorento","Sportage","Soul","Carnival","Niro","Stonic","EV9","Ioniq 5","Ioniq 6","Ioniq 7","Veloster","Nexo","Veracruz","Outlander","Outlander Sport","Eclipse Cross","Galant","Montero","ASX","Pajero","JUKE","KICKS","Rogue Sport","Xterra","Quest","Terra","Sentra","Altima","Maxima","NV","NV200","Frontier","Titan","GT-R","Z","350Z","370Z","Skyline","Patrol","Safari","Endeavor"];
 
   if (EV_MAKES.has(make)) return "ev";
   if (EV_KW.some(k => m.includes(k))) return "ev";
@@ -99,12 +99,121 @@ export interface MmrResult {
   verdictColor: string;
 }
 
+// TIER 1B — Condition grade extraction from listing text
+export function extractConditionGrade(title: string, description: string): number {
+  const text = `${title} ${description}`.toLowerCase();
+
+  const roughSignals = [
+    "salvage","flood","fire damage","frame damage","structural damage",
+    "parts only","not running","does not run","engine blown","transmission gone",
+    "needs engine","needs transmission","major damage","totaled","rebuilt title",
+    "lemon","as-is","as is project","project car","mechanic special",
+  ];
+
+  const belowAvgSignals = [
+    "needs work","needs tlc","needs repair","needs brakes","needs tires",
+    "high mileage","rough shape","body damage","dented","rusted","rust",
+    "needs paint","peeling","cracked","needs ac","ac not working",
+    "check engine","check engine light","cel on","oil leak","leaks",
+    "salvage title","rebuilt","branded title",
+  ];
+
+  const cleanSignals = [
+    "one owner","1 owner","garage kept","low miles","low mileage",
+    "no accidents","accident free","clean carfax","clean title",
+    "well maintained","fully serviced","dealer maintained","all records",
+    "like new","excellent condition","pristine","immaculate","showroom",
+    "non smoker","non-smoker","no smoke","pet free","no pets",
+  ];
+
+  const extraCleanSignals = [
+    "new tires","new brakes","new battery","just serviced","recently serviced",
+    "fully loaded","loaded","all options","every option","original miles",
+    "low owner","adult driven","highway miles","highway driven",
+    "mint condition","museum quality","collector","show car",
+  ];
+
+  const roughCount = roughSignals.filter(s => text.includes(s)).length;
+  const belowCount = belowAvgSignals.filter(s => text.includes(s)).length;
+  const cleanCount = cleanSignals.filter(s => text.includes(s)).length;
+  const extraCount = extraCleanSignals.filter(s => text.includes(s)).length;
+
+  if (roughCount >= 1) return 1.5;
+
+  const score = (extraCount * 2) + (cleanCount * 1) - (belowCount * 1.5);
+
+  if (score >= 4)  return 4.8;
+  if (score >= 2)  return 4.0;
+  if (score >= 0)  return 3.0;
+  if (score >= -2) return 2.2;
+  return 1.5;
+}
+
+// TIER 1C — Regional market index
+export function getRegionalMultiplier(location: string, vType: string): number {
+  if (!location) return 1.0;
+  const loc = location.toLowerCase();
+
+  const isSoutheast = ["fl","florida","ga","georgia","sc","south carolina","nc","north carolina","al","alabama","ms","mississippi","tn","tennessee"].some(s => loc.includes(s));
+  const isSouthwest = ["tx","texas","az","arizona","nm","new mexico","ok","oklahoma","las vegas","nevada","nv"].some(s => loc.includes(s));
+  const isWest      = ["ca","california","los angeles","san francisco","seattle","wa","washington","or","oregon","portland"].some(s => loc.includes(s));
+  const isPacificNW = ["seattle","portland","wa","washington","or","oregon"].some(s => loc.includes(s));
+  const isMidwest   = ["il","illinois","oh","ohio","mi","michigan","in","indiana","wi","wisconsin","mn","minnesota","mo","missouri","ia","iowa","ks","kansas","ne","nebraska"].some(s => loc.includes(s));
+  const isNortheast = ["ny","new york","nj","new jersey","ct","connecticut","ma","massachusetts","pa","pennsylvania","boston","philadelphia","nyc"].some(s => loc.includes(s));
+
+  if (vType === "truck") {
+    if (isSouthwest) return 1.07;
+    if (isSoutheast) return 1.05;
+    if (isMidwest)   return 1.04;
+    if (isWest)      return 0.97;
+    if (isNortheast) return 0.95;
+    return 1.0;
+  }
+
+  if (vType === "ev") {
+    if (isPacificNW) return 1.08;
+    if (isWest)      return 1.06;
+    if (isNortheast) return 1.04;
+    if (isSouthwest) return 0.96;
+    if (isSoutheast) return 0.94;
+    return 1.0;
+  }
+
+  if (vType === "conv") {
+    if (isSoutheast) return 1.06;
+    if (isSouthwest) return 1.05;
+    if (isWest)      return 1.04;
+    if (isNortheast) return 0.96;
+    if (isMidwest)   return 0.97;
+    return 1.0;
+  }
+
+  if (vType === "suv") {
+    if (isSoutheast) return 1.03;
+    if (isSouthwest) return 1.03;
+    if (isMidwest)   return 1.02;
+    if (isWest)      return 0.98;
+    if (isNortheast) return 0.97;
+    return 1.0;
+  }
+
+  // sedan / default
+  if (isWest)      return 1.02;
+  if (isNortheast) return 0.97;
+  if (isSoutheast) return 1.01;
+  return 1.0;
+}
+
 export function calcMmr(
   make: string,
   model: string,
   year: number,
   mileage: number,
   askingPrice?: number | null,
+  conditionGrade?: number | null,
+  listingTitle?: string | null,
+  listingDescription?: string | null,
+  location?: string | null,
 ): MmrResult | null {
   if (!make || !model || !year || !mileage) return null;
 
@@ -130,16 +239,49 @@ export function calcMmr(
 
   let val = base * dep;
 
+  // TIER 1B — Condition grade multiplier (before mileage adjustment)
+  const grade = conditionGrade
+    ?? (listingTitle || listingDescription
+        ? extractConditionGrade(listingTitle ?? "", listingDescription ?? "")
+        : 3.0);
+  const conditionMultiplier = 1 + ((grade - 3.0) * 0.08);
+  val *= conditionMultiplier;
+
+  // TIER 1A — Segment-specific per-band mileage curves
   const avgMiles = age * 12000;
   const mDiff = mileage - avgMiles;
-  const mRate = vType === "truck" ? 22 : vType === "ev" ? 25 : vType === "suv" ? 20 : 18;
+
+  function getMileageRate(vt: string, mi: number): number {
+    const bands: Record<string, number[]> = {
+      truck: [18, 20, 22, 16],
+      suv:   [16, 19, 21, 15],
+      sedan: [15, 18, 20, 12],
+      ev:    [22, 26, 28, 18],
+      conv:  [14, 17, 19, 11],
+    };
+    const b = bands[vt] || bands.sedan;
+    if (mi < 50000)  return b[0];
+    if (mi < 100000) return b[1];
+    if (mi < 150000) return b[2];
+    return b[3];
+  }
+
+  const mRate = getMileageRate(vType, mileage);
   val -= (mDiff / 1000) * mRate;
 
+  // Seasonal correction
   const mon = MONTHS[new Date().getMonth()];
   const seasonKey = vType === "conv" ? "conv" : vType;
   val *= SEASONAL[mon]?.[seasonKey] ?? 1.0;
 
+  // TIER 1C — Regional market index
+  if (location) {
+    val *= getRegionalMultiplier(location, vType);
+  }
+
+  // EV battery degradation penalty
   if (vType === "ev" && age > 3) val -= age * 360;
+
   val = Math.max(val, 1500);
 
   const spread = val * (0.04 + Math.min(age * 0.003, 0.045));

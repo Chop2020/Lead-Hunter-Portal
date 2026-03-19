@@ -1,0 +1,157 @@
+I need you to improve the MMR valuation accuracy in client/src/lib/mmr.ts by implementing all four Tier 1 enhancements. Do not change any other files except where noted below.
+
+TIER 1A — Segment-specific mileage depreciation curves
+---------------------------------------------------------
+Replace the current flat mileage rate logic in calcMmr with segment-specific per-10k-mile band curves.
+
+Find this section in calcMmr:
+  const avgMiles = age * 12000;
+  const mDiff = mileage - avgMiles;
+  const mRate = vType === "truck" ? 22 : vType === "ev" ? 25 : vType === "suv" ? 20 : 18;
+  val -= (mDiff / 1000) * mRate;
+
+Replace it with this more accurate curve-based logic:
+
+  const avgMiles = age * 12000;
+  const mDiff = mileage - avgMiles;
+  
+  function getMileageRate(vType: string, mileage: number): number {
+    // Rate per 1,000 miles deviation — steeper at high mileage bands
+    const bands: Record<string, number[]> = {
+      // [0-50k, 50-100k, 100-150k, 150k+] rate per 1k miles
+      truck:   [18, 20, 22, 16],
+      suv:     [16, 19, 21, 15],
+      sedan:   [15, 18, 20, 12],
+      ev:      [22, 26, 28, 18],
+      conv:    [14, 17, 19, 11],
+    };
+    const b = bands[vType] || bands.sedan;
+    if (mileage < 50000)  return b[0];
+    if (mileage < 100000) return b[1];
+    if (mileage < 150000) return b[2];
+    return b[3];
+  }
+  
+  const mRate = getMileageRate(vType, mileage);
+  val -= (mDiff / 1000) * mRate;
+
+
+TIER 1B — AI condition grade extraction from listing text
+----------------------------------------------------------
+Add a new exported function to mmr.ts called extractConditionGrade that analyzes listing title and description text and returns a numeric MMR condition grade between 1.0 and 5.0.
+
+Add this function to mmr.ts:
+
+export function extractConditionGrade(title: string, description: string): number {
+  const text = `${title} ${description}`.toLowerCase();
+  
+  // Rough / salvage signals → grade 1.5
+  const roughSignals = [
+    "salvage","flood","fire damage","frame damage","structural damage",
+    "parts only","not running","does not run","engine blown","transmission gone",
+    "needs engine","needs transmission","major damage","totaled","rebuilt title",
+    "lemon","as-is","as is project","project car","mechanic special",
+  ];
+  
+  // Below average signals → grade 2.2
+  const belowAvgSignals = [
+    "needs work","needs tlc","needs repair","needs brakes","needs tires",
+    "high mileage","rough shape","body damage","dented","rusted","rust",
+    "needs paint","peeling","cracked","needs ac","ac not working",
+    "check engine","check engine light","cel on","oil leak","leaks",
+    "salvage title","rebuilt","branded title",
+  ];
+  
+  // Above average signals → grade 4.0
+  const cleanSignals = [
+    "one owner","1 owner","garage kept","low miles","low mileage",
+    "no accidents","accident free","clean carfax","clean title",
+    "well maintained","fully serviced","dealer maintained","all records",
+    "like new","excellent condition","pristine","immaculate","showroom",
+    "non smoker","non-smoker","no smoke","pet free","no pets",
+  ];
+  
+  // Extra clean signals → grade 4.8
+  const extraCleanSignals = [
+    "new tires","new brakes","new battery","just serviced","recently serviced",
+    "fully loaded","loaded","all options","every option","original miles",
+    "low owner","adult driven","highway miles","highway driven",
+    "mint condition","museum quality","collector","show car",
+  ];
+  
+  let roughCount = roughSignals.filter(s => text.includes(s)).length;
+  let belowCount = belowAvgSignals.filter(s => text.includes(s)).length;
+  let cleanCount = cleanSignals.filter(s => text.includes(s)).length;
+  let extraCount = extraCleanSignals.filter(s => text.includes(s)).length;
+  
+  // Rough overrides everything
+  if (roughCount >= 1) return 1.5;
+  
+  // Score-based grading
+  const score = (extraCount * 2) + (cleanCount * 1) - (belowCount * 1.5);
+  
+  if (score >= 4)       return 4.8;
+  if (score >= 2)       return 4.0;
+  if (score >= 0)       return 3.0;
+  if (score >= -2)      return 2.2;
+  return 1.5;
+}
+
+Then update the calcMmr function signature to accept an optional conditionGrade parameter and use it:
+
+Change the function signature from:
+  export function calcMmr(
+    make: string,
+    model: string,
+    year: number,
+    mileage: number,
+    askingPrice?: number | null,
+  ): MmrResult | null {
+
+To:
+  export function calcMmr(
+    make: string,
+    model: string,
+    year: number,
+    mileage: number,
+    askingPrice?: number | null,
+    conditionGrade?: number | null,
+    listingTitle?: string | null,
+    listingDescription?: string | null,
+  ): MmrResult | null {
+
+Then inside calcMmr, after the depreciation section and before the mileage adjustment, add:
+
+  // Condition grade — extract from text if not provided, default to 3.0
+  const grade = conditionGrade
+    ?? (listingTitle || listingDescription
+        ? extractConditionGrade(listingTitle ?? "", listingDescription ?? "")
+        : 3.0);
+  const conditionMultiplier = 1 + ((grade - 3.0) * 0.08);
+  val *= conditionMultiplier;
+
+
+TIER 1C — Regional market index from targetArea/location
+---------------------------------------------------------
+Add a regional multiplier lookup to mmr.ts based on city/state string.
+
+Add this function to mmr.ts before calcMmr:
+
+export function getRegionalMultiplier(location: string, vType: string): number {
+  if (!location) return 1.0;
+  const loc = location.toLowerCase();
+
+  // State/region detection
+  const isSoutheast = ["fl","florida","ga","georgia","sc","south carolina","nc","north carolina","al","alabama","ms","mississippi","tn","tennessee"].some(s => loc.includes(s));
+  const isSouthwest = ["tx","texas","az","arizona","nm","new mexico","ok","oklahoma","las vegas","nevada","nv"].some(s => loc.includes(s));
+  const isWest = ["ca","california","los angeles","san francisco","seattle","wa","washington","or","oregon","portland"].some(s => loc.includes(s));
+  const isPacificNW = ["seattle","portland","wa","washington","or","oregon"].some(s => loc.includes(s));
+  const isMidwest = ["il","illinois","oh","ohio","mi","michigan","in","indiana","wi","wisconsin","mn","minnesota","mo","missouri","ia","iowa","ks","kansas","ne","nebraska"].some(s => loc.includes(s));
+  const isNortheast = ["ny","new york","nj","new jersey","ct","connecticut","ma","massachusetts","pa","pennsylvania","boston","philadelphia","nyc"].some(s => loc.includes(s));
+
+  // Truck regional multipliers
+  if (vType === "truck") {
+    if (isSouthwest) return 1.07;
+    if (isSoutheast) return 1.05;
+    if (isMidwest)   return 1.04;
+    if (isWe
