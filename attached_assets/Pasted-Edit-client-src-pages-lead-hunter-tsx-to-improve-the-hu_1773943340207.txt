@@ -1,0 +1,42 @@
+Edit client/src/pages/lead-hunter.tsx to improve the hunt history and active hunt visibility directly in the left sidebar, underneath the Launch Hunt button.
+
+CURRENT BEHAVIOR:
+- History is hidden behind a "History" button in the top bar
+- There is no persistent visible list of past and active hunts in the sidebar
+
+DESIRED BEHAVIOR:
+Replace the current history panel (the collapsible one triggered by the History button in the top bar) with a persistent "Hunts" section that lives directly in the left sidebar underneath the Launch Hunt / Stop / Save buttons. It should always be visible without needing to click anything.
+
+EXACT REQUIREMENTS:
+
+1. Add a "Hunts" section label underneath the launch/stop/save button row in the sidebar. Style it like the other section labels (text-[10px] font-semibold text-muted-foreground uppercase tracking-wider).
+
+2. Show ALL scrapes from the existing "scrapes" query in this section as a vertical list of clickable rows. Each row should show:
+   - A status indicator dot on the left: green pulsing dot if status is "running", green solid dot if "completed", red dot if "failed"
+   - The targetArea name (bold, truncated if too long)
+   - The date/time it was run (small, muted, formatted as "Mar 19 · 2:45pm")
+   - A small lead count badge if status is "completed" (show leadsFound or similar field if available)
+   - A trash icon on the right that appears on hover to delete that hunt (use existing deleteMutation)
+   - A stop icon on the right if status is "running" (use existing stopMutation)
+
+3. Clicking any completed hunt row should:
+   - Set selectedScrapeId to that scrape's id
+   - Set selectedScrapeArea to that scrape's targetArea
+   - Close the history panel if it was open
+   - Replace whatever is currently showing on the right panel with the leads from that scrape
+
+4. The currently selected/active hunt should be visually highlighted (use border-primary/50 bg-primary/5 or similar).
+
+5. The currently running hunt (if any) should appear at the top of the list with the pulsing indicator, above completed hunts.
+
+6. If there are no hunts yet, show a small empty state: a muted text line saying "No hunts yet — launch one above"
+
+7. The list should be scrollable if there are many hunts (max-height around 280px with overflow-y-auto).
+
+8. Remove the "History" button from the top bar entirely since history is now always visible in the sidebar. Also remove the showHistory state and the collapsible history panel that appears below the top bar.
+
+9. Keep the "Live Log" button in the top bar — only remove the History button.
+
+10. Keep all existing functionality intact — deleteMutation, stopMutation, handleScrapeClick, selectedScrapeId highlighting all still work the same way, just triggered from the new sidebar list instead of the old collapsible panel.
+
+Make sure the app compiles with no TypeScript errors after these changes.
