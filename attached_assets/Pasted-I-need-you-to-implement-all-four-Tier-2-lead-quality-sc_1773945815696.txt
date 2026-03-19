@@ -1,0 +1,371 @@
+I need you to implement all four Tier 2 lead quality scoring improvements. Complete all steps in order.
+
+CONTEXT:
+- The app uses React + TypeScript + Express + Drizzle ORM
+- Frontend is in client/src/
+- Backend/server is in server/
+- Shared schema is in shared/schema.ts
+- The leads table already exists with fields: id, title, make, model, year, mileage, price, source, listingUrl, dealScore, motivationScore, isHot, scrapeId, dealerName, dealerPhone, location, vin, description, imageUrl
+- API routes are in server/routes.ts or similar
+- We already have calcMmr in client/src/lib/mmr.ts
+
+
+TIER 2A — Price Drop Detection
+--------------------------------
+Goal: When a lead is re-scraped and its price has dropped since first seen, flag it as a motivated seller signal and boost its deal score.
+
+STEP A1 — Check the shared/schema.ts file. Add these fields to the leads table if they don't already exist:
+  priceHistory: text("price_history").default("[]"),     // JSON array of {price, seenAt} objects
+  priceDropCount: integer("price_drop_count").default(0),
+  originalPrice: integer("original_price"),
+  lastPriceDrop: integer("last_price_drop"),             // amount of last drop in dollars
+  priceDropPct: integer("price_drop_pct"),               // percentage drop from original
+
+STEP A2 — In the server scraping logic (wherever leads are saved/upserted), add price drop tracking:
+When a lead already exists in the database (matched by listingUrl or vin):
+  - Read its current priceHistory JSON array
+  - If the new price is different from the last recorded price, append {price: newPrice, seenAt: new Date().toISOString()} to the array
+  - If the new price is LOWER than the previous price:
+    - Increment priceDropCount
+    - Set lastPriceDrop to (previousPrice - newPrice)
+    - Set priceDropPct to Math.round(((previousPrice - newPrice) / previousPrice) * 100)
+    - If originalPrice is not set, set it to the first price in history
+  - Save the updated lead
+
+STEP A3 — In client/src/components/leads-panel.tsx, add a price drop badge to LeadCard.
+In the LeadCard badges row (where isHot, High Intent, sentinel badges are), add this after the existing badges:
+
+{(lead as any).priceDropCount > 0 && (
+  <Badge
+    variant="outline"
+    className="text-[10px] px-1.5 py-0 shrink-0 bg-purple-500/20 text-purple-300 border-purple-500/30 font-bold"
+    title={`Price dropped ${(lead as any).priceDropCount} time(s). Last drop: $${(lead as any).lastPriceDrop?.toLocaleString()}`}
+  >
+    📉 -{(lead as any).priceDropPct}% Price Drop
+  </Badge>
+)}
+
+STEP A4 — In the lead detail view MMR card, add a price history section after the gap bar:
+
+{(detailLead as any).priceDropCount > 0 && (
+  <div className="space-y-1.5 border-t border-primary/10 pt-2">
+    <div className="flex items-center gap-2">
+      <TrendingDown className="w-3.5 h-3.5 text-purple-400" />
+      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Price History</span>
+      <span className="text-xs text-purple-300 font-bold ml-auto">
+        {(detailLead as any).priceDropCount} drop{(detailLead as any).priceDropCount > 1 ? "s" : ""} detected
+      </span>
+    </div>
+    <div className="flex items-center justify-between text-xs">
+      <span className="text-muted-foreground">Original ask:</span>
+      <span className="font-mono line-through text-muted-foreground">
+        ${(detailLead as any).originalPrice?.toLocaleString()}
+      </span>
+    </div>
+    <div className="flex items-center justify-between text-xs">
+      <span className="text-muted-foreground">Current ask:</span>
+      <span className="font-mono text-foreground font-bold">
+        ${detailLead.price?.toLocaleString()}
+      </span>
+    </div>
+    <div className="flex items-center justify-between text-xs">
+      <span className="text-muted-foreground">Total dropped:</span>
+      <span className="font-mono text-purple-300 font-bold">
+        -${((detailLead as any).originalPrice - (detailLead.price ?? 0))?.toLocaleString()} ({(detailLead as any).priceDropPct}% off ask)
+      </span>
+    </div>
+    <div className="text-[10px] text-purple-300/70 italic">
+      ⚡ Repeated price drops indicate a motivated seller — prioritize contact
+    </div>
+  </div>
+)}
+
+
+TIER 2B — Comparable Sales Engine (Comps)
+------------------------------------------
+Goal: For any lead, query your own leads database to find similar year/make/model listings and show avg asking price vs this listing.
+
+STEP B1 — Add a new API route to the server.
+In the server routes file, add:
+
+GET /api/leads/:id/comps
+
+Logic:
+- Accept query params: make, model, yearMin, yearMax, mileageMin, mileageMax
+- Query the leads table for leads where:
+    make = requested make (case insensitive)
+    model = requested model (case insensitive)  
+    year BETWEEN yearMin AND yearMax (default: lead year -2 to +2)
+    mileage BETWEEN mileageMin AND mileageMax (default: lead mileage -30000 to +30000)
+    price IS NOT NULL
+    id != the requested lead id
+    status = completed (only from completed scrapes)
+- Return: {
+    count: number,
+    avgPrice: number,
+    minPrice: number,
+    maxPrice: number,
+    medianPrice: number,
+    comps: Array<{id, title, price, mileage, year, source, listingUrl, scrapeDate}>
+  }
+- Limit to 10 most recent comps
+- If fewer than 2 comps found return { count: 0 }
+
+STEP B2 — Add a useComps hook at client/src/hooks/use-comps.ts:
+
+import { useQuery } from "@tanstack/react-query";
+import type { Lead } from "@shared/schema";
+
+export interface CompsResult {
+  count: number;
+  avgPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  medianPrice: number;
+  comps: Array<{
+    id: number;
+    title: string;
+    price: number;
+    mileage: number;
+    year: number;
+    source: string;
+    listingUrl: string;
+  }>;
+}
+
+export function useComps(lead: Lead | null): CompsResult | null {
+  const { data } = useQuery<CompsResult>({
+    queryKey: ["/api/leads", lead?.id, "comps", lead?.make, lead?.model, lead?.year],
+    queryFn: async () => {
+      if (!lead?.make || !lead?.model || !lead?.year) return { count: 0 };
+      const params = new URLSearchParams({
+        make: lead.make,
+        model: lead.model,
+        yearMin: String((lead.year ?? 2020) - 2),
+        yearMax: String((lead.year ?? 2020) + 2),
+        mileageMin: String(Math.max(0, (lead.mileage ?? 50000) - 30000)),
+        mileageMax: String((lead.mileage ?? 50000) + 30000),
+      });
+      const res = await fetch(`/api/leads/${lead.id}/comps?${params}`);
+      return res.json();
+    },
+    enabled: !!lead?.make && !!lead?.model && !!lead?.year,
+    staleTime: 5 * 60 * 1000,
+  });
+  return data?.count ? data : null;
+}
+
+STEP B3 — In the lead detail view in leads-panel.tsx, add comps display.
+
+First add the import at the top:
+  import { useComps } from "@/hooks/use-comps";
+
+Then inside the LeadsPanel component where detailLead is rendered, add alongside detailMmr:
+  const comps = useComps(detailLead);
+
+Then add this comps section in the detail view JSX, after the MMR valuation card:
+
+{comps && comps.count >= 2 && (
+  <div className="space-y-2">
+    <div className="flex items-center gap-2">
+      <Target className="w-4 h-4 text-primary" />
+      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+        Market Comps ({comps.count} similar listings)
+      </span>
+    </div>
+    <div className="rounded-md border border-primary/20 bg-primary/5 p-3 space-y-2">
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Avg Ask</div>
+          <div className="text-sm font-bold font-mono text-foreground">${comps.avgPrice.toLocaleString()}</div>
+        </div>
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Lowest</div>
+          <div className="text-sm font-bold font-mono text-emerald-400">${comps.minPrice.toLocaleString()}</div>
+        </div>
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Highest</div>
+          <div className="text-sm font-bold font-mono text-red-400">${comps.maxPrice.toLocaleString()}</div>
+        </div>
+      </div>
+      {detailLead.price && comps.avgPrice && (
+        <div className="flex items-center justify-between text-xs border-t border-primary/10 pt-2">
+          <span className="text-muted-foreground">This listing vs avg:</span>
+          <span className={`font-bold ${detailLead.price < comps.avgPrice ? "text-emerald-400" : "text-red-400"}`}>
+            {detailLead.price < comps.avgPrice
+              ? `$${(comps.avgPrice - detailLead.price).toLocaleString()} below market avg`
+              : `$${(detailLead.price - comps.avgPrice).toLocaleString()} above market avg`}
+          </span>
+        </div>
+      )}
+      <div className="space-y-1 border-t border-primary/10 pt-2">
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Recent Comps</div>
+        {comps.comps.slice(0, 4).map((comp) => (
+          <div key={comp.id} className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground truncate flex-1 mr-2">
+              {comp.year} · {comp.mileage?.toLocaleString()} mi · {comp.source}
+            </span>
+            <span className="font-mono font-bold shrink-0">${comp.price.toLocaleString()}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+)}
+
+
+TIER 2C — Auto VIN Extraction from Listing Text
+-------------------------------------------------
+Goal: During scraping, auto-detect VINs embedded in listing titles or descriptions and populate the vin field automatically.
+
+STEP C1 — Add a VIN extraction utility on the server.
+Create a new file server/lib/vin-extractor.ts:
+
+export function extractVinFromText(text: string): string | null {
+  if (!text) return null;
+  // Standard 17-char VIN pattern — excludes I, O, Q
+  const vinPattern = /\b([A-HJ-NPR-Z0-9]{17})\b/gi;
+  const matches = text.match(vinPattern);
+  if (!matches) return null;
+  // Filter out obvious non-VINs (all same char, all numbers)
+  const valid = matches.filter(v => {
+    if (/^\d+$/.test(v)) return false;           // all numbers
+    if (/^(.)\1+$/.test(v)) return false;         // all same character
+    if (v.includes('IIIIIII')) return false;       // repeated I
+    return true;
+  });
+  return valid[0]?.toUpperCase() ?? null;
+}
+
+STEP C2 — In the server scraping logic, when saving each lead:
+- If the lead.vin is empty or null, call extractVinFromText on the lead title + " " + lead description
+- If a VIN is found, set lead.vin to the extracted VIN
+- Log: "VIN auto-extracted from listing text: [VIN]"
+
+STEP C3 — In leads-panel.tsx LeadCard, show a VIN badge if vin is present and was auto-extracted.
+Add to the badges row after the source badge:
+
+{lead.vin && (
+  <Badge
+    variant="outline"
+    className="text-[10px] px-1.5 py-0 shrink-0 bg-slate-500/20 text-slate-300 border-slate-500/30 font-mono"
+    title={`VIN: ${lead.vin}`}
+  >
+    VIN ✓
+  </Badge>
+)}
+
+STEP C4 — In the lead detail view, add VIN display with a copy button in the vehicle specs grid:
+
+{detailLead.vin && (
+  <div className="col-span-2">
+    <span className="text-xs text-muted-foreground block">VIN</span>
+    <div className="flex items-center gap-2">
+      <span className="font-mono text-sm tracking-wider">{detailLead.vin}</span>
+      <button
+        onClick={() => {
+          navigator.clipboard.writeText(detailLead.vin!);
+          toast({ title: "VIN copied" });
+        }}
+        className="text-[10px] text-primary hover:underline"
+      >
+        Copy
+      </button>
+      
+        href={`https://vpic.nhtsa.dot.gov/api/vehicles/decodevinvalues/${detailLead.vin}?format=json`}
+        target="_blank"
+        rel="noreferrer"
+        className="text-[10px] text-primary hover:underline flex items-center gap-0.5"
+      >
+        Decode
+        <ExternalLink className="w-2.5 h-2.5" />
+      </a>
+    </div>
+  </div>
+)}
+
+
+TIER 2D — Deal Alert Watchlist
+--------------------------------
+Goal: Let users save a vehicle search profile and get alerted when a matching lead comes in that scores GOOD DEAL or better.
+
+STEP D1 — Add a watchlist table to shared/schema.ts:
+
+export const watchlistItems = pgTable("watchlist_items", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  make: text("make"),
+  model: text("model"),
+  yearMin: integer("year_min"),
+  yearMax: integer("year_max"),
+  mileageMax: integer("mileage_max"),
+  priceMax: integer("price_max"),
+  minDealScore: integer("min_deal_score").default(60),
+  location: text("location"),
+  radiusMiles: integer("radius_miles").default(100),
+  isActive: integer("is_active").default(1),
+  createdAt: text("created_at").default(sql`CURRENT_TIMESTAMP`),
+  lastTriggered: text("last_triggered"),
+  triggerCount: integer("trigger_count").default(0),
+});
+
+STEP D2 — Add API routes in the server:
+
+GET /api/watchlist — return all watchlist items ordered by createdAt desc
+POST /api/watchlist — create a new watchlist item, validate required fields
+PATCH /api/watchlist/:id — update isActive toggle
+DELETE /api/watchlist/:id — delete watchlist item
+
+STEP D3 — Add watchlist matching logic on the server.
+After any scrape completes and leads are saved, run a watchlist check:
+- For each active watchlist item, query leads from the completed scrape where:
+    make ILIKE watchlist.make (if set)
+    model ILIKE watchlist.model (if set)
+    year BETWEEN yearMin AND yearMax (if set)
+    mileage <= mileageMax (if set)
+    price <= priceMax (if set)
+    dealScore >= minDealScore (if set)
+- If any matches found:
+    Update watchlist item lastTriggered = now() and increment triggerCount
+    Log a notification: "Watchlist alert: [name] — [count] matches found in [scrape area]"
+    Add a notification to the audit feed (use existing audit/notification system if present)
+
+STEP D4 — Create a new page client/src/pages/watchlist.tsx:
+
+The page should:
+- Show a list of all watchlist items as cards
+- Each card shows: name, make/model/year range, price max, deal score threshold, active/inactive toggle, last triggered date, trigger count, delete button
+- Have an "Add Alert" button that opens a dialog/form with fields:
+    Alert Name (text input)
+    Make (text input or select)
+    Model (text input)
+    Year Min / Year Max (number inputs side by side)
+    Max Mileage (number input)
+    Max Price (number input)
+    Min Deal Score (slider 40-90, default 60)
+    Location (text input)
+- On submit, POST to /api/watchlist
+- Empty state: "No alerts set — add one to get notified when deals match your criteria"
+- Style consistently with the rest of the app (dark theme, same card/badge components)
+
+STEP D5 — Add the watchlist route to client/src/App.tsx:
+Add this import:
+  import Watchlist from "@/pages/watchlist";
+
+Add this route inside the Switch:
+  <Route path="/watchlist" component={Watchlist} />
+
+STEP D6 — Add a watchlist nav link to client/src/components/nav-bar.tsx:
+Find where other nav links are defined and add:
+  { path: "/watchlist", label: "Alerts", icon: Bell }
+Use the Bell icon from lucide-react (already imported in the app).
+
+
+FINAL CHECKS:
+- Run database migrations if using drizzle: npx drizzle-kit push
+- Make sure all new API routes are properly registered
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Do not break any existing functionality
+- All new schema fields should have sensible defaults so existing data is not affected
+- The watchlist page should be fully functional as a standalone page

@@ -8,6 +8,7 @@ import { log } from "./index";
 import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-sheets";
 import { analyzeLeadsBatched } from "./ai-analysis";
 import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
+import { extractVinFromText } from "./lib/vin-extractor";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -429,15 +430,66 @@ async function processIncomingLeads(
   sourceName: string | null
 ) {
   let hotLeadCount = 0;
-  const leadsToInsert = incomingLeads.map((item: any) => {
+
+  // Collect listing URLs to check for existing leads (price drop detection)
+  const incomingUrls = incomingLeads
+    .map((item: any) => item.listing_url || item.listingUrl || item.url || null)
+    .filter(Boolean) as string[];
+
+  const existingLeads = await storage.getLeadsByListingUrls(incomingUrls);
+  const existingByUrl = new Map<string, any>();
+  for (const el of existingLeads) {
+    if (el.listingUrl) existingByUrl.set(el.listingUrl, el);
+  }
+
+  const leadsToInsert: any[] = [];
+  const priceDropUpdates: Promise<any>[] = [];
+
+  for (const item of incomingLeads) {
     const title = item.title || item.name || "Untitled";
     const price = parsePrice(item.price);
+    const listingUrl = item.listing_url || item.listingUrl || item.url || null;
     const isHot = classifyHotLead(title, price);
     if (isHot) hotLeadCount++;
 
     const parsed = parseTitleForVehicleInfo(title);
 
-    return {
+    // If this URL already exists, do price drop tracking instead of re-inserting
+    const existing = listingUrl ? existingByUrl.get(listingUrl) : null;
+    if (existing) {
+      if (price != null && existing.price != null) {
+        const history: { price: number; seenAt: string }[] = JSON.parse(existing.priceHistory || "[]");
+        const lastHistoryPrice = history.length > 0 ? history[history.length - 1].price : existing.price;
+
+        if (price !== lastHistoryPrice) {
+          history.push({ price, seenAt: new Date().toISOString() });
+          const updates: any = { priceHistory: JSON.stringify(history) };
+
+          if (price < lastHistoryPrice) {
+            updates.priceDropCount = (existing.priceDropCount || 0) + 1;
+            updates.lastPriceDrop = lastHistoryPrice - price;
+            updates.priceDropPct = Math.round(((lastHistoryPrice - price) / lastHistoryPrice) * 100);
+            updates.originalPrice = existing.originalPrice ?? (history.length > 1 ? history[0].price : lastHistoryPrice);
+            log(`Price drop detected on "${title}": $${lastHistoryPrice} → $${price} (-$${updates.lastPriceDrop})`, "scraper");
+          }
+
+          priceDropUpdates.push(storage.updateLead(existing.id, updates));
+        }
+      }
+      continue; // don't re-insert
+    }
+
+    // New lead — auto-extract VIN from text if not provided
+    let vin = item.vin || null;
+    if (!vin) {
+      const extracted = extractVinFromText(`${title} ${item.description || ""}`);
+      if (extracted) {
+        vin = extracted;
+        log(`VIN auto-extracted from listing text: ${vin}`, "scraper");
+      }
+    }
+
+    leadsToInsert.push({
       scrapeId,
       title,
       price,
@@ -446,7 +498,7 @@ async function processIncomingLeads(
       make: item.make || parsed.make,
       model: item.model || parsed.model,
       trim: item.trim || null,
-      vin: item.vin || null,
+      vin,
       exteriorColor: item.exterior_color || item.exteriorColor || null,
       interiorColor: item.interior_color || item.interiorColor || null,
       engine: item.engine || null,
@@ -456,7 +508,7 @@ async function processIncomingLeads(
       dealerName: item.dealer_name || item.dealerName || item.location || null,
       dealerPhone: item.dealer_phone || item.dealerPhone || null,
       dealerAddress: item.dealer_address || item.dealerAddress || null,
-      listingUrl: item.listing_url || item.listingUrl || item.url || null,
+      listingUrl,
       imageUrl: item.image_url || item.imageUrl || null,
       listingPhotos: (item.listing_photos as string[] | undefined) || extractListingPhotos(item) || [],
       source: item.source || sourceName || null,
@@ -465,8 +517,14 @@ async function processIncomingLeads(
       motivationScore: null as number | null,
       aiReasoning: null as string | null,
       agentStatus: "Analyzing" as "Analyzing" | "Completed" | "Flagged",
-    };
-  });
+    });
+  }
+
+  // Flush price drop updates
+  if (priceDropUpdates.length > 0) {
+    await Promise.all(priceDropUpdates);
+    log(`Updated ${priceDropUpdates.length} existing leads with price change data`, "scraper");
+  }
 
   const insertedLeads = await storage.createLeads(leadsToInsert);
 
@@ -491,6 +549,44 @@ async function processIncomingLeads(
   });
 
   return { insertedLeads, hotLeadCount };
+}
+
+async function checkWatchlistMatches(scrapeId: number, insertedLeads: any[]) {
+  try {
+    const activeItems = await storage.getActiveWatchlistItems();
+    if (activeItems.length === 0) return;
+
+    for (const item of activeItems) {
+      const matches = insertedLeads.filter((lead) => {
+        if (item.make && lead.make && !lead.make.toLowerCase().includes(item.make.toLowerCase())) return false;
+        if (item.model && lead.model && !lead.model.toLowerCase().includes(item.model.toLowerCase())) return false;
+        if (item.yearMin && lead.year && lead.year < item.yearMin) return false;
+        if (item.yearMax && lead.year && lead.year > item.yearMax) return false;
+        if (item.mileageMax && lead.mileage && lead.mileage > item.mileageMax) return false;
+        if (item.priceMax && lead.price && lead.price > item.priceMax) return false;
+        if (item.minDealScore && lead.dealScore && lead.dealScore < item.minDealScore) return false;
+        return true;
+      });
+
+      if (matches.length > 0) {
+        await storage.updateWatchlistItem(item.id, {
+          lastTriggered: new Date().toISOString(),
+          triggerCount: (item.triggerCount || 0) + 1,
+        });
+        const alertMsg = `🔔 Watchlist alert: "${item.name}" — ${matches.length} match${matches.length > 1 ? "es" : ""} found in scrape #${scrapeId}`;
+        log(alertMsg, "watchlist");
+        await storage.createAuditLog({ message: alertMsg, level: "Success" });
+        broadcastToClients({
+          type: "audit_log",
+          message: alertMsg,
+          level: "Success",
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+  } catch (err: any) {
+    log(`Watchlist check error: ${err.message}`, "watchlist");
+  }
 }
 
 const AREA_ZIP_MAP: Record<string, string> = {
@@ -1066,6 +1162,8 @@ async function runDirectApifyScrape(
     });
 
     const { insertedLeads, hotLeadCount } = await processIncomingLeads(allLeads, scrapeId, null);
+
+    checkWatchlistMatches(scrapeId, insertedLeads).catch(() => {});
 
     broadcastToClients({
       type: "scrape_update",
@@ -3455,6 +3553,113 @@ Return ONLY valid JSON.`;
     } catch (error: any) {
       log(`Classic Valuator error: ${error.message}`, "vin");
       res.status(500).json({ message: `Valuation failed: ${error.message}` });
+    }
+  });
+
+  // ===== LEAD COMPS =====
+
+  app.get("/api/leads/:id/comps", async (req: Request, res: Response) => {
+    try {
+      const leadId = parseInt(req.params.id as string);
+      if (isNaN(leadId)) return res.status(400).json({ message: "Invalid lead ID" });
+
+      const { make, model, yearMin, yearMax, mileageMin, mileageMax } = req.query as Record<string, string>;
+      if (!make || !model) return res.json({ count: 0 });
+
+      const comps = await storage.getLeadComps(
+        leadId,
+        make,
+        model,
+        parseInt(yearMin) || 2000,
+        parseInt(yearMax) || new Date().getFullYear() + 1,
+        parseInt(mileageMin) || 0,
+        parseInt(mileageMax) || 300000,
+      );
+
+      if (comps.length < 2) return res.json({ count: 0 });
+
+      const prices = comps.map((c) => c.price!).filter(Boolean).sort((a, b) => a - b);
+      const avgPrice = Math.round(prices.reduce((s, p) => s + p, 0) / prices.length);
+      const minPrice = prices[0];
+      const maxPrice = prices[prices.length - 1];
+      const mid = Math.floor(prices.length / 2);
+      const medianPrice = prices.length % 2 === 0 ? Math.round((prices[mid - 1] + prices[mid]) / 2) : prices[mid];
+
+      res.json({
+        count: comps.length,
+        avgPrice,
+        minPrice,
+        maxPrice,
+        medianPrice,
+        comps: comps.slice(0, 10).map((c) => ({
+          id: c.id,
+          title: c.title,
+          price: c.price,
+          mileage: c.mileage,
+          year: c.year,
+          source: c.source,
+          listingUrl: c.listingUrl,
+        })),
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== WATCHLIST ALERTS =====
+
+  app.get("/api/watchlist", async (_req: Request, res: Response) => {
+    try {
+      const items = await storage.getWatchlistItems();
+      res.json(items);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/watchlist", async (req: Request, res: Response) => {
+    try {
+      const { name, make, model, yearMin, yearMax, mileageMax, priceMax, minDealScore, location } = req.body;
+      if (!name) return res.status(400).json({ message: "Alert name is required" });
+      const item = await storage.createWatchlistItem({
+        name,
+        make: make || null,
+        model: model || null,
+        yearMin: yearMin ? parseInt(yearMin) : null,
+        yearMax: yearMax ? parseInt(yearMax) : null,
+        mileageMax: mileageMax ? parseInt(mileageMax) : null,
+        priceMax: priceMax ? parseInt(priceMax) : null,
+        minDealScore: minDealScore ? parseInt(minDealScore) : 60,
+        location: location || null,
+        isActive: 1,
+        triggerCount: 0,
+      });
+      res.json(item);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/watchlist/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid ID" });
+      const updated = await storage.updateWatchlistItem(id, req.body);
+      if (!updated) return res.status(404).json({ message: "Watchlist item not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/watchlist/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid ID" });
+      await storage.deleteWatchlistItem(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

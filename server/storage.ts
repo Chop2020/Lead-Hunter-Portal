@@ -1,6 +1,6 @@
-import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, type RetailEstimate, type InsertRetailEstimate, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles, retailEstimates } from "@shared/schema";
+import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, type RetailEstimate, type InsertRetailEstimate, type WatchlistItem, type InsertWatchlistItem, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles, retailEstimates, watchlistItems } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { desc, eq, inArray, and, gte, isNotNull, or } from "drizzle-orm";
+import { desc, eq, inArray, and, gte, lte, ne, ilike, isNotNull, or } from "drizzle-orm";
 import pg from "pg";
 
 const pool = new pg.Pool({
@@ -76,6 +76,13 @@ export interface IStorage {
   createRetailEstimate(estimate: InsertRetailEstimate): Promise<RetailEstimate>;
   getRetailEstimatesByVin(vin: string): Promise<RetailEstimate[]>;
   getRetailEstimatesByVins(vins: string[]): Promise<RetailEstimate[]>;
+  getLeadsByListingUrls(urls: string[]): Promise<Lead[]>;
+  getLeadComps(leadId: number, make: string, model: string, yearMin: number, yearMax: number, mileageMin: number, mileageMax: number): Promise<Lead[]>;
+  getWatchlistItems(): Promise<WatchlistItem[]>;
+  getActiveWatchlistItems(): Promise<WatchlistItem[]>;
+  createWatchlistItem(item: InsertWatchlistItem): Promise<WatchlistItem>;
+  updateWatchlistItem(id: number, updates: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined>;
+  deleteWatchlistItem(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -385,6 +392,55 @@ export class DatabaseStorage implements IStorage {
   async getRetailEstimatesByVins(vins: string[]): Promise<RetailEstimate[]> {
     if (vins.length === 0) return [];
     return db.select().from(retailEstimates).where(inArray(retailEstimates.vin, vins)).orderBy(desc(retailEstimates.createdAt));
+  }
+
+  async getLeadsByListingUrls(urls: string[]): Promise<Lead[]> {
+    if (urls.length === 0) return [];
+    const filtered = urls.filter(Boolean);
+    if (filtered.length === 0) return [];
+    return db.select().from(leads).where(inArray(leads.listingUrl, filtered));
+  }
+
+  async getLeadComps(leadId: number, make: string, model: string, yearMin: number, yearMax: number, mileageMin: number, mileageMax: number): Promise<Lead[]> {
+    const completedScrapes = await db.select({ id: scrapes.id }).from(scrapes).where(eq(scrapes.status, "completed"));
+    const scrapeIds = completedScrapes.map((s) => s.id);
+    if (scrapeIds.length === 0) return [];
+    return db.select().from(leads)
+      .where(and(
+        ilike(leads.make, make),
+        ilike(leads.model, model),
+        gte(leads.year, yearMin),
+        lte(leads.year, yearMax),
+        gte(leads.mileage, mileageMin),
+        lte(leads.mileage, mileageMax),
+        isNotNull(leads.price),
+        ne(leads.id, leadId),
+        inArray(leads.scrapeId, scrapeIds),
+      ))
+      .orderBy(desc(leads.createdAt))
+      .limit(10);
+  }
+
+  async getWatchlistItems(): Promise<WatchlistItem[]> {
+    return db.select().from(watchlistItems).orderBy(desc(watchlistItems.id));
+  }
+
+  async getActiveWatchlistItems(): Promise<WatchlistItem[]> {
+    return db.select().from(watchlistItems).where(eq(watchlistItems.isActive, 1));
+  }
+
+  async createWatchlistItem(item: InsertWatchlistItem): Promise<WatchlistItem> {
+    const result = await db.insert(watchlistItems).values(item).returning();
+    return result[0];
+  }
+
+  async updateWatchlistItem(id: number, updates: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined> {
+    const result = await db.update(watchlistItems).set(updates).where(eq(watchlistItems.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteWatchlistItem(id: number): Promise<void> {
+    await db.delete(watchlistItems).where(eq(watchlistItems.id, id));
   }
 }
 

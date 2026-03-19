@@ -97,6 +97,11 @@ export const leads = pgTable("leads", {
   classicAuctionAvg: integer("classic_auction_avg"),
   classicPromotedAt: timestamp("classic_promoted_at"),
   sentinelAddedAt: timestamp("sentinel_added_at"),
+  priceHistory: text("price_history").default("[]"),
+  priceDropCount: integer("price_drop_count").default(0),
+  originalPrice: integer("original_price"),
+  lastPriceDrop: integer("last_price_drop"),
+  priceDropPct: integer("price_drop_pct"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -385,3 +390,29 @@ export const insertRetailEstimateSchema = createInsertSchema(retailEstimates).om
 
 export type InsertRetailEstimate = z.infer<typeof insertRetailEstimateSchema>;
 export type RetailEstimate = typeof retailEstimates.$inferSelect;
+
+export const watchlistItems = pgTable("watchlist_items", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  make: text("make"),
+  model: text("model"),
+  yearMin: integer("year_min"),
+  yearMax: integer("year_max"),
+  mileageMax: integer("mileage_max"),
+  priceMax: integer("price_max"),
+  minDealScore: integer("min_deal_score").default(60),
+  location: text("location"),
+  radiusMiles: integer("radius_miles").default(100),
+  isActive: integer("is_active").default(1),
+  createdAt: text("created_at").default(sql`CURRENT_TIMESTAMP`),
+  lastTriggered: text("last_triggered"),
+  triggerCount: integer("trigger_count").default(0),
+});
+
+export const insertWatchlistItemSchema = createInsertSchema(watchlistItems).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertWatchlistItem = z.infer<typeof insertWatchlistItemSchema>;
+export type WatchlistItem = typeof watchlistItems.$inferSelect;

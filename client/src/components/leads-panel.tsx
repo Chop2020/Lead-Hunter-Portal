@@ -15,6 +15,7 @@ import type { Lead, LeadNote } from "@shared/schema";
 import { useLocation } from "wouter";
 import { useMmr } from "@/hooks/use-mmr";
 import type { MmrResult } from "@/lib/mmr";
+import { useComps } from "@/hooks/use-comps";
 import {
   Flame,
   ExternalLink,
@@ -309,6 +310,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   };
 
   const detailMmr = useMmr((detailLead ?? {}) as Lead);
+  const comps = useComps(detailLead);
 
   const { data: leads = [], isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/scrapes", scrapeId, "leads"],
@@ -532,6 +534,83 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     </div>
                   </div>
                 )}
+
+                {(detailLead as any).priceDropCount > 0 && (
+                  <div className="space-y-1.5 border-t border-primary/10 pt-2">
+                    <div className="flex items-center gap-2">
+                      <TrendingDown className="w-3.5 h-3.5 text-purple-400" />
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Price History</span>
+                      <span className="text-xs text-purple-300 font-bold ml-auto">
+                        {(detailLead as any).priceDropCount} drop{(detailLead as any).priceDropCount > 1 ? "s" : ""} detected
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">Original ask:</span>
+                      <span className="font-mono line-through text-muted-foreground">${(detailLead as any).originalPrice?.toLocaleString()}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">Current ask:</span>
+                      <span className="font-mono text-foreground font-bold">${detailLead.price?.toLocaleString()}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">Total dropped:</span>
+                      <span className="font-mono text-purple-300 font-bold">
+                        -${((detailLead as any).originalPrice - (detailLead.price ?? 0))?.toLocaleString()} ({(detailLead as any).priceDropPct}% off ask)
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-purple-300/70 italic">
+                      ⚡ Repeated price drops indicate a motivated seller — prioritize contact
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {comps && comps.count >= 2 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-primary" />
+                  <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Market Comps ({comps.count} similar listings)
+                  </span>
+                </div>
+                <div className="rounded-md border border-primary/20 bg-primary/5 p-3 space-y-2">
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded bg-background/60 p-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Avg Ask</div>
+                      <div className="text-sm font-bold font-mono text-foreground">${comps.avgPrice.toLocaleString()}</div>
+                    </div>
+                    <div className="rounded bg-background/60 p-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Lowest</div>
+                      <div className="text-sm font-bold font-mono text-emerald-400">${comps.minPrice.toLocaleString()}</div>
+                    </div>
+                    <div className="rounded bg-background/60 p-2 space-y-0.5">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Highest</div>
+                      <div className="text-sm font-bold font-mono text-red-400">${comps.maxPrice.toLocaleString()}</div>
+                    </div>
+                  </div>
+                  {detailLead.price && comps.avgPrice && (
+                    <div className="flex items-center justify-between text-xs border-t border-primary/10 pt-2">
+                      <span className="text-muted-foreground">This listing vs avg:</span>
+                      <span className={`font-bold ${detailLead.price < comps.avgPrice ? "text-emerald-400" : "text-red-400"}`}>
+                        {detailLead.price < comps.avgPrice
+                          ? `$${(comps.avgPrice - detailLead.price).toLocaleString()} below market avg`
+                          : `$${(detailLead.price - comps.avgPrice).toLocaleString()} above market avg`}
+                      </span>
+                    </div>
+                  )}
+                  <div className="space-y-1 border-t border-primary/10 pt-2">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Recent Comps</div>
+                    {comps.comps.slice(0, 4).map((comp) => (
+                      <div key={comp.id} className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground truncate flex-1 mr-2">
+                          {comp.year} · {comp.mileage?.toLocaleString()} mi · {comp.source}
+                        </span>
+                        <span className="font-mono font-bold shrink-0">${comp.price.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -582,6 +661,29 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 <div>
                   <span className="text-xs text-muted-foreground block">Engine</span>
                   <span>{detailLead.engine}</span>
+                </div>
+              )}
+              {detailLead.vin && (
+                <div className="col-span-2">
+                  <span className="text-xs text-muted-foreground block">VIN</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-sm tracking-wider">{detailLead.vin}</span>
+                    <button
+                      onClick={() => { navigator.clipboard.writeText(detailLead.vin!); toast({ title: "VIN copied" }); }}
+                      className="text-[10px] text-yellow-400 hover:underline"
+                      data-testid="button-copy-vin"
+                    >
+                      Copy
+                    </button>
+                    <a
+                      href={`https://vpic.nhtsa.dot.gov/api/vehicles/decodevinvalues/${detailLead.vin}?format=json`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[10px] text-primary hover:underline flex items-center gap-0.5"
+                    >
+                      Decode <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  </div>
                 </div>
               )}
             </div>
@@ -1073,6 +1175,26 @@ function LeadCard({
                 data-testid={`badge-urgency-${lead.id}`}
               >
                 {urgency.label}
+              </Badge>
+            )}
+            {(lead as any).priceDropCount > 0 && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 shrink-0 bg-purple-500/20 text-purple-300 border-purple-500/30 font-bold"
+                title={`Price dropped ${(lead as any).priceDropCount} time(s). Last drop: $${(lead as any).lastPriceDrop?.toLocaleString()}`}
+                data-testid={`badge-price-drop-${lead.id}`}
+              >
+                📉 -{(lead as any).priceDropPct}% Price Drop
+              </Badge>
+            )}
+            {lead.vin && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 shrink-0 bg-slate-500/20 text-slate-300 border-slate-500/30 font-mono"
+                title={`VIN: ${lead.vin}`}
+                data-testid={`badge-vin-${lead.id}`}
+              >
+                VIN ✓
               </Badge>
             )}
           </div>

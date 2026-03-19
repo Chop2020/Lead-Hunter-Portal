@@ -19,6 +19,11 @@ The application features a React, TypeScript, Vite, and `shadcn/ui` based fronte
     -   **Tier 1B**: `extractConditionGrade(title, description)` — parses listing text for rough/below-avg/clean/extra-clean signals and returns a grade (1.5–4.8) applied as an 8%/grade-point multiplier.
     -   **Tier 1C**: `getRegionalMultiplier(location, vType)` — region-aware market index (Southeast, Southwest, West, Midwest, Northeast) per vehicle segment, wired into every `calcMmr()` call.
     -   `useMmr` hook auto-passes `lead.title`, `lead.aiReasoning`, and `lead.dealerName` (location) so every lead card and lead detail panel benefits automatically.
+-   **Intelligence Engine (Tier 2)**: Advanced lead analysis layer built on top of core scraping:
+    -   **Tier 2A – Price Drop Detection**: `processIncomingLeads` tracks price history per listing URL. Detects price drops, stores `priceDropCount`, `originalPrice`, `lastPriceDrop`, `priceDropPct`. Purple 📉 badge on cards; full price history timeline in detail panel.
+    -   **Tier 2B – VIN Auto-Extraction**: `server/lib/vin-extractor.ts` auto-extracts 17-char VINs from listing title+description. VIN ✓ badge on cards; VIN display with Copy + NHTSA Decode link in detail specs grid.
+    -   **Tier 2C – Market Comps Engine**: `GET /api/leads/:id/comps` returns similar sold listings. `useComps` hook. Detail panel shows avg/min/max market prices, vs-avg delta, and up to 4 recent comps.
+    -   **Tier 2D – Watchlist/Deal Alerts**: `watchlist_items` table; `POST/GET/PATCH/DELETE /api/watchlist` routes; `checkWatchlistMatches()` fires after every scrape and broadcasts matches via WebSocket audit feed. `/watchlist` page with full alert CRUD UI and Min Deal Score slider.
 -   **Communication**: Integrated SMS messaging via Twilio for lead communication.
 -   **Dealer Command Dashboard**: A centralized dashboard consolidating various lead types (street, auction) and appraisal valuations. It features an Evaluation Grid with profit spread, Risk Factor, and a Margin Meter (Deal Score), and a Triage Deal Sheet with AI damage tags and a Net Offer Calculator. The Arbitrage Engine highlights "High-Value Deals."
 -   **Live Inspection Tool & Legal Engine**: A mobile-optimized page for on-site inspections, featuring real-time offer adjustments, a digital signature pad, and automatic generation of Bill of Sale PDFs, moving leads to `BoughtInventory` status.
@@ -38,14 +43,17 @@ The application features a React, TypeScript, Vite, and `shadcn/ui` based fronte
 # Key Files
 -   `client/src/lib/mmr.ts` — MMR valuation engine (Tier 1A/B/C). Exports: `calcMmr`, `extractConditionGrade`, `getRegionalMultiplier`.
 -   `client/src/hooks/use-mmr.ts` — React hook wiring lead fields into `calcMmr`.
+-   `client/src/hooks/use-comps.ts` — React hook for Tier 2C Market Comps Engine.
+-   `server/lib/vin-extractor.ts` — Tier 2B VIN auto-extraction utility.
 -   `client/src/pages/lead-hunter.tsx` — Lead Hunter with HiBid multi-keyword support.
 -   `client/src/pages/classic-hunter.tsx` — Classic Hunter with HiBid multi-keyword support.
--   `client/src/components/leads-panel.tsx` — Lead detail panel with MMR card.
+-   `client/src/pages/watchlist.tsx` — Deal Alerts / Watchlist management page (`/watchlist`).
+-   `client/src/components/leads-panel.tsx` — Lead detail panel with MMR card, price history, comps, VIN.
 -   `client/src/pages/appraisal-tool.tsx` — Full appraisal tool (Single-View Toolbox removed).
 -   `client/src/pages/sell.tsx` — Public /sell wizard.
 -   `server/routes.ts` — All API routes.
 -   `server/storage.ts` — Database storage interface.
--   `shared/schema.ts` — Drizzle ORM schema (includes `auction_comps` table).
+-   `shared/schema.ts` — Drizzle ORM schema (includes `auction_comps`, `watchlist_items` tables; price drop fields on `leads`).
 
 # External Dependencies
 
