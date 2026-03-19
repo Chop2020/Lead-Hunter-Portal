@@ -1,0 +1,62 @@
+Edit client/src/components/leads-panel.tsx to add the MMR valuation display to the lead detail view (the detailLead panel that shows when you click on a lead card).
+
+CONTEXT:
+- The file already imports useMmr from "@/hooks/use-mmr" and MmrResult from "@/lib/mmr"
+- The useMmr hook accepts a Lead and returns { mmr, low, high, retail, gap, gapPct, verdict, verdictLabel, verdictColor }
+- The detail view is the section that renders when detailLead is not null
+- It currently shows: title, price, deal score, motivation score, vehicle specs grid, seller info, action buttons, AI insights, notes
+
+WHAT TO ADD:
+Add a full MMR valuation card inside the detail view, positioned between the "motivation score" section and the "vehicle specs grid" section.
+
+STEP 1 — Add useMmr hook call inside the detail view:
+At the top of the detail view render (where detailLead is not null), add:
+  const detailMmr = useMmr(detailLead);
+
+STEP 2 — Add this MMR card in the JSX between the motivation score section and the specs grid:
+
+{detailMmr && (
+  <div className="rounded-md border border-primary/20 bg-primary/5 p-3 space-y-3">
+    
+    {/* Header */}
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <TrendingUp className="w-4 h-4 text-primary" />
+        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">MMR Valuation</span>
+      </div>
+      {detailMmr.verdictLabel && (
+        <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${
+          detailMmr.verdict === "snipe" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+          detailMmr.verdict === "good"  ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+          detailMmr.verdict === "fair"  ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+          "bg-red-500/20 text-red-400 border-red-500/30"
+        }`}>
+          {detailMmr.verdictLabel}
+        </span>
+      )}
+    </div>
+
+    {/* Three value columns */}
+    <div className="grid grid-cols-3 gap-2 text-center">
+      <div className="rounded bg-background/60 p-2 space-y-0.5">
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wider">MMR Wholesale</div>
+        <div className="text-base font-bold font-mono text-primary">${detailMmr.mmr.toLocaleString()}</div>
+        <div className="text-[10px] text-muted-foreground">{detailMmr.low.toLocaleString()} – {detailMmr.high.toLocaleString()}</div>
+      </div>
+      <div className="rounded bg-background/60 p-2 space-y-0.5">
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Est. Retail</div>
+        <div className="text-base font-bold font-mono text-emerald-400">${detailMmr.retail.toLocaleString()}</div>
+        <div className="text-[10px] text-muted-foreground">Dealer ask</div>
+      </div>
+      <div className="rounded bg-background/60 p-2 space-y-0.5">
+        <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Asking Price</div>
+        <div className="text-base font-bold font-mono text-foreground">{detailLead.price ? `$${detailLead.price.toLocaleString()}` : "N/A"}</div>
+        <div className="text-[10px] text-muted-foreground">Listed</div>
+      </div>
+    </div>
+
+    {/* Gap bar */}
+    {detailLead.price && detailMmr.gap !== 0 && (
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-fo

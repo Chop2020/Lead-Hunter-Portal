@@ -308,6 +308,8 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     setLocation(`/appraisal?${params.toString()}`);
   };
 
+  const detailMmr = useMmr((detailLead ?? {}) as Lead);
+
   const { data: leads = [], isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/scrapes", scrapeId, "leads"],
     enabled: !!scrapeId,
@@ -472,6 +474,64 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Motivation Score</span>
                 <MotivationBar score={detailLead.motivationScore} />
+              </div>
+            )}
+
+            {detailMmr && (
+              <div className="rounded-md border border-primary/20 bg-primary/5 p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-primary" />
+                    <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">MMR Valuation</span>
+                  </div>
+                  {detailMmr.verdictLabel && (
+                    <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${
+                      detailMmr.verdict === "snipe" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+                      detailMmr.verdict === "good"  ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+                      detailMmr.verdict === "fair"  ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+                      "bg-red-500/20 text-red-400 border-red-500/30"
+                    }`}>
+                      {detailMmr.verdictLabel}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded bg-background/60 p-2 space-y-0.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">MMR Wholesale</div>
+                    <div className="text-base font-bold font-mono text-primary">${detailMmr.mmr.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">{detailMmr.low.toLocaleString()} – {detailMmr.high.toLocaleString()}</div>
+                  </div>
+                  <div className="rounded bg-background/60 p-2 space-y-0.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Est. Retail</div>
+                    <div className="text-base font-bold font-mono text-emerald-400">${detailMmr.retail.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">Dealer ask</div>
+                  </div>
+                  <div className="rounded bg-background/60 p-2 space-y-0.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Asking Price</div>
+                    <div className="text-base font-bold font-mono text-foreground">{detailLead.price ? `$${detailLead.price.toLocaleString()}` : "N/A"}</div>
+                    <div className="text-[10px] text-muted-foreground">Listed</div>
+                  </div>
+                </div>
+
+                {detailLead.price && detailMmr.gap !== 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">
+                        {detailMmr.gap > 0 ? "Below MMR wholesale" : "Above MMR wholesale"}
+                      </span>
+                      <span className={`font-semibold ${detailMmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                        {detailMmr.gap > 0 ? "−" : "+"}${Math.abs(detailMmr.gap).toLocaleString()} ({Math.abs(detailMmr.gapPct).toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${detailMmr.gap > 0 ? "bg-emerald-500" : "bg-red-500"}`}
+                        style={{ width: `${Math.min(100, Math.abs(detailMmr.gapPct) * 3)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
