@@ -20,7 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Crosshair, Loader2, MapPin, Radius, Bookmark, Play, Trash2,
+  Crosshair, Loader2, Radius, Bookmark, Play, Trash2,
   ChevronDown, ChevronUp, X, Square
 } from "lucide-react";
 import type { Scrape, SavedSearch } from "@shared/schema";
@@ -333,14 +333,13 @@ export default function LeadHunter() {
                 Target Area
               </label>
               <div className="relative">
-                <MapPin className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
                 <Input
                   data-testid="input-target-area"
                   placeholder="e.g. Lakeland, FL"
                   value={targetArea}
                   onChange={(e) => setTargetArea(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") handleLaunch(); }}
-                  className="pl-8 h-8 text-sm"
+                  className="h-8 text-sm"
                   disabled={isHunting}
                 />
               </div>
