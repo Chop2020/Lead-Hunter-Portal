@@ -20,7 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Loader2, Radius, Bookmark, Play, Trash2,
+  Crosshair, Loader2, Radius, Bookmark, Play, Trash2,
   ChevronDown, ChevronUp, X, Square
 } from "lucide-react";
 import type { Scrape, SavedSearch } from "@shared/schema";
