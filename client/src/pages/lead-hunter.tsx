@@ -14,7 +14,6 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
-import { ScrapeHistoryTable } from "@/components/scrape-history-table";
 import { LeadsPanel } from "@/components/leads-panel";
 import { AuditFeed } from "@/components/audit-feed";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Crosshair, Loader2, MapPin, Radius, Bookmark, Play, Trash2,
-  ChevronDown, ChevronUp, History, X, Square
+  ChevronDown, ChevronUp, X, Square
 } from "lucide-react";
 import type { Scrape, SavedSearch } from "@shared/schema";
 
@@ -40,7 +39,6 @@ export default function LeadHunter() {
   const [isHunting, setIsHunting] = useState(false);
   const [selectedScrapeId, setSelectedScrapeId] = useState<number | null>(null);
   const [selectedScrapeArea, setSelectedScrapeArea] = useState("");
-  const [showHistory, setShowHistory] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [saveSearchOpen, setSaveSearchOpen] = useState(false);
   const [saveSearchName, setSaveSearchName] = useState("");
@@ -251,7 +249,6 @@ export default function LeadHunter() {
     if (scrape.status === "completed") {
       setSelectedScrapeId(scrape.id);
       setSelectedScrapeArea(scrape.targetArea);
-      setShowHistory(false);
     }
   };
 
@@ -302,19 +299,6 @@ export default function LeadHunter() {
               Live Log
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs gap-1.5"
-            onClick={() => setShowHistory(v => !v)}
-            data-testid="button-toggle-history"
-          >
-            <History className="w-3 h-3" />
-            History
-            {scrapes.length > 0 && (
-              <span className="ml-0.5 text-muted-foreground">({scrapes.length})</span>
-            )}
-          </Button>
         </div>
       </div>
 
@@ -329,30 +313,6 @@ export default function LeadHunter() {
             <X className="w-3 h-3" />
           </Button>
           <StatusLog logs={logs} isActive={isHunting} />
-        </div>
-      )}
-
-      {/* History panel — slides in below top bar */}
-      {showHistory && (
-        <div className="border-b bg-card/40 shrink-0">
-          <div className="px-4 py-2 flex items-center justify-between border-b">
-            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Search History
-            </span>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setShowHistory(false)}>
-              <X className="w-3 h-3" />
-            </Button>
-          </div>
-          <div className="max-h-[240px] overflow-y-auto">
-            <ScrapeHistoryTable
-              scrapes={scrapes}
-              isLoading={scrapesLoading}
-              onScrapeClick={handleScrapeClick}
-              onScrapeDelete={(id) => deleteMutation.mutate(id)}
-              onScrapeStop={(id) => stopMutation.mutate(id)}
-              selectedScrapeId={selectedScrapeId}
-            />
-          </div>
         </div>
       )}
 
@@ -523,6 +483,83 @@ export default function LeadHunter() {
                 >
                   <Bookmark className="w-3.5 h-3.5" />
                 </Button>
+              )}
+            </div>
+
+            {/* Hunts — persistent sidebar list */}
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                Hunts
+              </label>
+              {scrapes.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No hunts yet — launch one above</p>
+              ) : (
+                <div className="space-y-1 max-h-[280px] overflow-y-auto pr-0.5">
+                  {[...scrapes]
+                    .sort((a, b) => {
+                      if (a.status === "running" && b.status !== "running") return -1;
+                      if (b.status === "running" && a.status !== "running") return 1;
+                      return 0;
+                    })
+                    .map((scrape) => (
+                      <div
+                        key={scrape.id}
+                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded border cursor-pointer group hover:bg-muted/40 transition-colors ${
+                          selectedScrapeId === scrape.id
+                            ? "border-primary/50 bg-primary/5"
+                            : "border-transparent"
+                        }`}
+                        onClick={() => handleScrapeClick(scrape)}
+                        data-testid={`hunt-row-${scrape.id}`}
+                      >
+                        <span className="shrink-0">
+                          {scrape.status === "running" ? (
+                            <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse block" />
+                          ) : scrape.status === "completed" ? (
+                            <span className="w-2 h-2 rounded-full bg-green-500 block" />
+                          ) : (
+                            <span className="w-2 h-2 rounded-full bg-red-500 block" />
+                          )}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium truncate">{scrape.targetArea}</p>
+                          <p className="text-[10px] text-muted-foreground">
+                            {(scrape as any).createdAt
+                              ? new Date((scrape as any).createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) +
+                                " · " +
+                                new Date((scrape as any).createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()
+                              : "—"}
+                          </p>
+                        </div>
+                        {scrape.status === "completed" && (scrape as any).leadsFound != null && (
+                          <Badge variant="secondary" className="text-[10px] px-1 py-0 h-4 shrink-0">
+                            {(scrape as any).leadsFound}
+                          </Badge>
+                        )}
+                        {scrape.status === "running" ? (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-5 w-5 shrink-0 opacity-0 group-hover:opacity-100"
+                            onClick={(e) => { e.stopPropagation(); stopMutation.mutate(scrape.id); }}
+                            title="Stop hunt"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                          </Button>
+                        ) : (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-5 w-5 shrink-0 opacity-0 group-hover:opacity-100 text-destructive"
+                            onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(scrape.id); }}
+                            title="Delete hunt"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                </div>
               )}
             </div>
 
