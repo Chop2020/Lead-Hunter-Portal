@@ -20,7 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Crosshair, Loader2, Radius, Bookmark, Play, Trash2,
+  Loader2, Radius, Bookmark, Play, Trash2,
   ChevronDown, ChevronUp, X, Square
 } from "lucide-react";
 import type { Scrape, SavedSearch } from "@shared/schema";
@@ -271,7 +271,6 @@ export default function LeadHunter() {
       {/* Top bar */}
       <div className="border-b px-4 py-3 flex items-center justify-between gap-3 bg-card/60 backdrop-blur shrink-0">
         <div className="flex items-center gap-2.5">
-          <Crosshair className="w-5 h-5 text-primary shrink-0" />
           <h1 data-testid="text-page-title" className="text-base font-semibold tracking-tight">Lead Hunter</h1>
           {isHunting && (
             <Badge variant="outline" className="text-[10px] px-1.5 py-0 animate-pulse bg-primary/10 text-primary border-primary/30">
