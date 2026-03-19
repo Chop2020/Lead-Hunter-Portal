@@ -622,7 +622,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 variant="outline"
                 onClick={() => sendToAppraisal(detailLead)}
                 data-testid="button-send-to-appraisal"
-                className="text-xs"
+                className="text-xs text-yellow-400"
               >
                 <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
                 Send to Appraiser
@@ -1166,7 +1166,7 @@ function LeadCard({
             href={lead.listingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-primary"
+            className="inline-flex items-center gap-1 text-xs text-white"
             data-testid={`link-listing-${lead.id}`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1175,7 +1175,7 @@ function LeadCard({
           </a>
         )}
         <button
-          className="inline-flex items-center gap-1 text-xs text-primary font-medium hover:underline transition-colors"
+          className="inline-flex items-center gap-1 text-xs text-yellow-400 font-medium hover:underline transition-colors"
           data-testid={`button-appraise-${lead.id}`}
           onClick={(e) => { e.stopPropagation(); onSendToAppraisal(); }}
         >

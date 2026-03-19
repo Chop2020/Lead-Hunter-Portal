@@ -2400,7 +2400,7 @@ export default function AppraisalTool() {
                         <span className="text-sm font-medium">Lead Hunter Price Analysis</span>
                       </div>
                       {leadListingUrl && (
-                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-primary">
+                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-white">
                           View Listing <ExternalLink className="w-3 h-3" />
                         </a>
                       )}

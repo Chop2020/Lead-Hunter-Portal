@@ -255,7 +255,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
 
             {detailLead.listingUrl && (
               <a href={detailLead.listingUrl} target="_blank" rel="noopener noreferrer">
-                <Button variant="outline" className="w-full" data-testid="button-view-listing">
+                <Button variant="outline" className="w-full text-white" data-testid="button-view-listing">
                   <ExternalLink className="w-4 h-4" /> View Original Listing
                 </Button>
               </a>
@@ -264,7 +264,7 @@ function ClassicLeadsPanel({ scrapeId, targetArea, onClose }: { scrapeId: number
             {(detailLead.year || detailLead.make || detailLead.model) && (
               <Button
                 variant="outline"
-                className="w-full"
+                className="w-full text-yellow-400"
                 onClick={() => sendToValuation(detailLead)}
                 data-testid="button-send-to-valuation"
               >
