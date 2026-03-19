@@ -1,0 +1,65 @@
+I need you to make the following changes to wire in an MMR (wholesale vehicle valuation) engine into the leads panel.
+
+STEP 1 — Create a new file at client/src/lib/mmr.ts with this exact content:
+
+[paste the full mmr.ts content from our conversation]
+
+STEP 2 — Create a new file at client/src/hooks/use-mmr.ts with this exact content:
+
+import { useMemo } from "react";
+import { calcMmr, type MmrResult } from "@/lib/mmr";
+import type { Lead } from "@shared/schema";
+
+export function useMmr(lead: Lead): MmrResult | null {
+  return useMemo(() => {
+    if (!lead.year || !lead.make || !lead.model || !lead.mileage) return null;
+    return calcMmr(
+      lead.make,
+      lead.model,
+      lead.year,
+      lead.mileage,
+      lead.price ?? null,
+    );
+  }, [lead.year, lead.make, lead.model, lead.mileage, lead.price]);
+}
+
+STEP 3 — Edit client/src/components/leads-panel.tsx:
+
+3a. Add these two imports after the "import { useLocation } from wouter" line:
+import { useMmr } from "@/hooks/use-mmr";
+import type { MmrResult } from "@/lib/mmr";
+
+3b. Find the calcSniperScore function and update its signature to accept an optional mmr parameter:
+- Change: function calcSniperScore(lead: Lead)
+- To: function calcSniperScore(lead: Lead, mmr?: MmrResult | null)
+- Inside the function, change the retail variable to also check mmr?.retail first:
+  const retail = mmr?.retail || (lead as any).adjMmrManual || (lead as any).retailCeiling || (lead as any).marketValue || (lead as any).estimateHigh;
+
+3c. Inside the LeadCard function, add this line right before the sentinel line:
+  const mmr = useMmr(lead);
+  
+Then update the calcSniperScore call to pass mmr:
+  const sniper = calcSniperScore(lead, mmr);
+
+3d. Inside LeadCard JSX, add this MMR display block right before the dealer name block:
+{mmr && (
+  <div className="pl-6 flex items-center gap-2 flex-wrap text-xs mt-1">
+    <span className="text-muted-foreground">MMR:</span>
+    <span className="font-bold font-mono text-primary">${mmr.mmr.toLocaleString()}</span>
+    <span className="text-muted-foreground">· Retail ~${mmr.retail.toLocaleString()}</span>
+    {lead.price && mmr.gap !== 0 && (
+      <span className={`font-semibold ${mmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
+        {mmr.gap > 0
+          ? `↓ $${mmr.gap.toLocaleString()} under retail`
+          : `↑ $${Math.abs(mmr.gap).toLocaleString()} over retail`}
+      </span>
+    )}
+    {mmr.verdictLabel && (
+      <span className={`font-bold uppercase tracking-wide ${mmr.verdictColor}`}>
+        · {mmr.verdictLabel}
+      </span>
+    )}
+  </div>
+)}
+
+Make sure the app compiles without TypeScript errors after these changes.

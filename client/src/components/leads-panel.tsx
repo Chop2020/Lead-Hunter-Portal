@@ -13,6 +13,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Lead, LeadNote } from "@shared/schema";
 import { useLocation } from "wouter";
+import { useMmr } from "@/hooks/use-mmr";
+import type { MmrResult } from "@/lib/mmr";
 import {
   Flame,
   ExternalLink,
@@ -907,9 +909,10 @@ function sentinelScoreLabel(score: number | null): { label: string; cls: string 
 }
 
 // ── Sniper Meter ──────────────────────────────────────────────────────────────
-function calcSniperScore(lead: Lead): { score: number; verdict: string; cls: string } | null {
+function calcSniperScore(lead: Lead, mmr?: MmrResult | null): { score: number; verdict: string; cls: string } | null {
   const price = lead.price;
   const retail =
+    mmr?.retail ||
     (lead as any).adjMmrManual ||
     (lead as any).retailCeiling ||
     (lead as any).marketValue ||
@@ -938,8 +941,9 @@ function LeadCard({
   onSendToAppraisal: () => void; onTextSeller: () => void;
   onPromote: () => void; isPromoting: boolean; isPromoted: boolean;
 }) {
+  const mmr = useMmr(lead);
   const sentinel = sentinelScoreLabel(lead.dealScore ?? null);
-  const sniper = calcSniperScore(lead);
+  const sniper = calcSniperScore(lead, mmr);
   const urgency = (lead.source === "hibid" || lead.source === "carsandbids")
     ? hibidUrgencyBadge((lead as any).createdAt ?? null)
     : null;
@@ -1060,6 +1064,26 @@ function LeadCard({
           <span>{lead.driveType}</span>
         )}
       </div>
+
+      {mmr && (
+        <div className="pl-6 flex items-center gap-2 flex-wrap text-xs mt-1">
+          <span className="text-muted-foreground">MMR:</span>
+          <span className="font-bold font-mono text-primary">${mmr.mmr.toLocaleString()}</span>
+          <span className="text-muted-foreground">· Retail ~${mmr.retail.toLocaleString()}</span>
+          {lead.price && mmr.gap !== 0 && (
+            <span className={`font-semibold ${mmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
+              {mmr.gap > 0
+                ? `↓ $${mmr.gap.toLocaleString()} under retail`
+                : `↑ $${Math.abs(mmr.gap).toLocaleString()} over retail`}
+            </span>
+          )}
+          {mmr.verdictLabel && (
+            <span className={`font-bold uppercase tracking-wide ${mmr.verdictColor}`}>
+              · {mmr.verdictLabel}
+            </span>
+          )}
+        </div>
+      )}
 
       {lead.dealerName && (
         <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap pl-6">
