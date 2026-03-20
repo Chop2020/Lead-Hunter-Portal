@@ -712,7 +712,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   href={detailLead.listingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-sm text-primary"
+                  className="inline-flex items-center gap-1 text-sm text-white"
                   data-testid="link-detail-listing"
                 >
                   View Original Listing
