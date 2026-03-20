@@ -76,21 +76,20 @@ function NavLink({
 }) {
   const Icon = item.icon;
   const linkContent = (
-    <Link href={item.href}>
-      <a
-        onClick={onClick}
-        data-testid={`nav-link-${item.href.replace(/\//g, "-").slice(1) || "home"}`}
-        className={`flex items-center gap-2.5 rounded-md transition-colors duration-150 ${
-          collapsed ? "px-0 py-2 justify-center w-full" : "px-3 py-2"
-        } ${
-          active
-            ? "bg-primary/15 text-primary border-r-2 border-primary"
-            : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-        }`}
-      >
-        <Icon className="w-4 h-4 shrink-0" />
-        {!collapsed && <span className="text-sm font-medium truncate">{item.label}</span>}
-      </a>
+    <Link
+      href={item.href}
+      onClick={onClick}
+      data-testid={`nav-link-${item.href.replace(/\//g, "-").slice(1) || "home"}`}
+      className={`flex items-center gap-2.5 rounded-md transition-colors duration-150 ${
+        collapsed ? "px-0 py-2 justify-center w-full" : "px-3 py-2"
+      } ${
+        active
+          ? "bg-primary/15 text-primary border-r-2 border-primary"
+          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+      }`}
+    >
+      <Icon className="w-4 h-4 shrink-0" />
+      {!collapsed && <span className="text-sm font-medium truncate">{item.label}</span>}
     </Link>
   );
 
