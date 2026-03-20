@@ -107,6 +107,7 @@ export const leads = pgTable("leads", {
   actualReconCost: integer("actual_recon_cost"),
   actualNetProfit: integer("actual_net_profit"),
   mmrAtTimeOfLead: integer("mmr_at_time_of_lead"),
+  mmrRetailAtTime: integer("mmr_retail_at_time"),
   mmrAccuracyPct: integer("mmr_accuracy_pct"),
   outcomeRecordedAt: text("outcome_recorded_at"),
   auctionEndsAt: text("auction_ends_at"),

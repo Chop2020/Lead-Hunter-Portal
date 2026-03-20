@@ -97,6 +97,9 @@ export interface MmrResult {
   verdict: "snipe" | "good" | "fair" | "risk" | "unknown";
   verdictLabel: string;
   verdictColor: string;
+  conditionGrade: number;
+  regionalMultiplier: number;
+  daysOnMarketPenalty: number;
 }
 
 // TIER 1B — Condition grade extraction from listing text
@@ -276,8 +279,9 @@ export function calcMmr(
   val *= SEASONAL[mon]?.[seasonKey] ?? 1.0;
 
   // TIER 1C — Regional market index
+  const regionalMultiplier = location ? getRegionalMultiplier(location, vType) : 1.0;
   if (location) {
-    val *= getRegionalMultiplier(location, vType);
+    val *= regionalMultiplier;
   }
 
   // EV battery degradation penalty — make/model aware
@@ -300,9 +304,10 @@ export function calcMmr(
   }
 
   // DOM staleness penalty — only applies if genuinely stale (>14 days)
+  let daysOnMarketPenalty = 0;
   if (daysOnMarket && daysOnMarket > 14) {
-    const domPenaltyPct = daysOnMarket > 60 ? 0.03 : daysOnMarket > 30 ? 0.02 : 0.01;
-    val *= (1 - domPenaltyPct);
+    daysOnMarketPenalty = daysOnMarket > 60 ? 3 : daysOnMarket > 30 ? 2 : 1;
+    val *= (1 - daysOnMarketPenalty / 100);
   }
 
   val = Math.max(val, 1500);
@@ -332,5 +337,11 @@ export function calcMmr(
     else                   { verdict = "risk";  verdictLabel = "RISK";      verdictColor = "text-red-400"; }
   }
 
-  return { mmr, low, high, retail, gap, gapPct, verdict, verdictLabel, verdictColor };
+  return {
+    mmr, low, high, retail, gap, gapPct,
+    verdict, verdictLabel, verdictColor,
+    conditionGrade: grade,
+    regionalMultiplier,
+    daysOnMarketPenalty,
+  };
 }

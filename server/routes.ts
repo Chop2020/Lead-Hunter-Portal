@@ -9,6 +9,10 @@ import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-she
 import { analyzeLeadsBatched } from "./ai-analysis";
 import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 import { extractVinFromText } from "./lib/vin-extractor";
+import { calcMmr as calcMmrServer } from "./lib/mmr-engine";
+import { db } from "./storage";
+import { leads as leadsTable } from "@shared/schema";
+import { eq, isNull, isNotNull, and } from "drizzle-orm";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -528,34 +532,56 @@ async function processIncomingLeads(
       }
     }
 
+    // Pre-resolve key fields so we can stamp MMR before insert
+    const resolvedYear    = item.year ? parseInt(item.year) : parsed.year;
+    const resolvedMake    = item.make || parsed.make;
+    const resolvedModel   = item.model || parsed.model;
+    const resolvedMileage = (() => {
+      if (item.mileage) return parseInt(String(item.mileage).replace(/[^0-9]/g, ""));
+      const t = (title || "").toLowerCase();
+      const kMi = t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/);
+      if (kMi) { const v = parseInt(kMi[1]) * 1000; if (v >= 1000 && v <= 400000) return v; }
+      const kOnly = t.match(/\b(\d{2,3})k\b/);
+      if (kOnly) { const v = parseInt(kOnly[1]) * 1000; if (v >= 10000 && v <= 400000) return v; }
+      const commaMi = t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)?/);
+      if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) return v; }
+      const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
+      if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) return v; }
+      return null;
+    })();
+
+    // ── Stamp MMR at time of lead (permanent snapshot for calibration) ──────
+    let mmrAtTimeOfLead: number | null = null;
+    let mmrRetailAtTime: number | null = null;
+    let mmrConditionGrade: number | null = null;
+    if (resolvedMake && resolvedModel && resolvedYear && resolvedMileage) {
+      try {
+        const mmrResult = calcMmrServer(
+          resolvedMake, resolvedModel, resolvedYear, resolvedMileage,
+          price ?? null, null,
+          title ?? null,
+          item.description ?? null,
+          item.dealerName || item.dealer_name || item.location || null,
+          null,
+        );
+        if (mmrResult) {
+          mmrAtTimeOfLead   = mmrResult.mmr;
+          mmrRetailAtTime   = mmrResult.retail;
+          mmrConditionGrade = mmrResult.conditionGrade ?? null;
+        }
+      } catch (err) {
+        // Non-fatal — lead still saves without MMR stamp
+      }
+    }
+
     leadsToInsert.push({
       scrapeId,
       title,
       price,
-      mileage: (() => {
-        // Use structured mileage if the scraper provided it (e.g. Facebook, HiBid)
-        if (item.mileage) return parseInt(String(item.mileage).replace(/[^0-9]/g, ""));
-        // Craigslist only scrapes the search results card — mileage is on the detail page.
-        // Extract from the listing title as best-effort fallback.
-        // Handles: "85k miles", "85K mi", "85k", "85,000 miles", "85000 miles"
-        const t = (title || "").toLowerCase();
-        // "85k miles" / "120k mi"
-        const kMi = t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/);
-        if (kMi) { const v = parseInt(kMi[1]) * 1000; if (v >= 1000 && v <= 400000) return v; }
-        // Standalone "85k" or "120K" (common shorthand at end of title or before OBO)
-        const kOnly = t.match(/\b(\d{2,3})k\b/);
-        if (kOnly) { const v = parseInt(kOnly[1]) * 1000; if (v >= 10000 && v <= 400000) return v; }
-        // "85,000 miles" / "85,000 mi" / "85,000" (comma format)
-        const commaMi = t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)?/);
-        if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) return v; }
-        // "85000 miles" / "150000 mi" (plain number followed by miles/mi)
-        const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
-        if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) return v; }
-        return null;
-      })(),
-      year: item.year ? parseInt(item.year) : parsed.year,
-      make: item.make || parsed.make,
-      model: item.model || parsed.model,
+      mileage: resolvedMileage,
+      year: resolvedYear,
+      make: resolvedMake,
+      model: resolvedModel,
       trim: item.trim || null,
       vin,
       exteriorColor: item.exterior_color || item.exteriorColor || null,
@@ -576,6 +602,9 @@ async function processIncomingLeads(
       motivationScore: null as number | null,
       aiReasoning: null as string | null,
       agentStatus: "Analyzing" as "Analyzing" | "Completed" | "Flagged",
+      mmrAtTimeOfLead,
+      mmrRetailAtTime,
+      mmrConditionGrade,
     });
   }
 
@@ -3726,15 +3755,48 @@ Return ONLY valid JSON.`;
 
   app.post("/api/leads/:id/outcome", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id as string);
-      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
-      const { actualPurchasePrice, actualSalePrice, actualReconCost, mmrAtTimeOfLead } = req.body;
+      const leadId = parseInt(req.params.id as string);
+      if (isNaN(leadId)) return res.status(400).json({ message: "Invalid lead ID" });
+      const { actualPurchasePrice, actualSalePrice, actualReconCost } = req.body;
       if (typeof actualPurchasePrice !== "number" || typeof actualSalePrice !== "number" || typeof actualReconCost !== "number") {
         return res.status(400).json({ message: "actualPurchasePrice, actualSalePrice, and actualReconCost must be numbers" });
       }
-      const lead = await storage.updateLeadOutcome(id, { actualPurchasePrice, actualSalePrice, actualReconCost, mmrAtTimeOfLead });
-      if (!lead) return res.status(404).json({ message: "Lead not found" });
-      res.json(lead);
+
+      // Fetch the existing lead to use the already-stamped MMR (never re-derive)
+      const existing = await db.select().from(leadsTable).where(eq(leadsTable.id, leadId)).limit(1);
+      if (!existing[0]) return res.status(404).json({ message: "Lead not found" });
+
+      const stampedMmr = existing[0].mmrAtTimeOfLead;
+      const actualNet  = actualSalePrice - actualPurchasePrice - actualReconCost;
+
+      // How close was our MMR prediction to what was actually paid?
+      let mmrAccuracyPct: number | null = null;
+      let paidVsWholesale: number | null = null;
+      if (stampedMmr && stampedMmr > 0) {
+        const diff = Math.abs(stampedMmr - actualPurchasePrice);
+        mmrAccuracyPct = Math.max(0, Math.min(100, Math.round((1 - diff / stampedMmr) * 100)));
+        paidVsWholesale = Math.round(((stampedMmr - actualPurchasePrice) / stampedMmr) * 100);
+      }
+
+      await db.update(leadsTable).set({
+        actualPurchasePrice,
+        actualSalePrice,
+        actualReconCost,
+        actualNetProfit:  actualNet,
+        mmrAccuracyPct:   mmrAccuracyPct ?? undefined,
+        outcomeRecordedAt: new Date().toISOString(),
+      }).where(eq(leadsTable.id, leadId));
+
+      res.json({
+        success: true,
+        actualNetProfit:  actualNet,
+        mmrAccuracyPct,
+        paidVsWholesale,
+        stampedMmr,
+        message: mmrAccuracyPct !== null
+          ? `MMR accuracy: ${mmrAccuracyPct}%. You paid $${Math.abs(actualPurchasePrice - (stampedMmr ?? 0)).toLocaleString()} ${paidVsWholesale && paidVsWholesale > 0 ? "below" : "above"} wholesale MMR.`
+          : "Outcome recorded. No MMR stamp available for this lead.",
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -3742,35 +3804,109 @@ Return ONLY valid JSON.`;
 
   app.get("/api/mmr/calibration", async (_req: Request, res: Response) => {
     try {
-      const leadsWithOutcome = await storage.getLeadsWithOutcome();
-      const records = leadsWithOutcome.map(l => ({
-        id: l.id,
-        title: l.title,
-        make: l.make,
-        model: l.model,
-        year: l.year,
-        mileage: l.mileage,
-        listingPrice: l.price,
-        actualPurchasePrice: l.actualPurchasePrice,
-        actualSalePrice: l.actualSalePrice,
-        actualReconCost: l.actualReconCost,
-        actualNetProfit: l.actualNetProfit,
-        mmrAtTimeOfLead: l.mmrAtTimeOfLead,
-        mmrAccuracyPct: l.mmrAccuracyPct,
-        outcomeRecordedAt: l.outcomeRecordedAt,
+      const recorded = await storage.getLeadsWithOutcome();
+
+      if (recorded.length === 0) {
+        return res.json({
+          totalRecorded: 0, avgMmrAccuracy: 0, avgNetProfit: 0, totalProfit: 0,
+          bestDeal: null, worstDeal: null, byMake: {}, bySource: {}, recentDeals: [],
+          message: "No outcomes recorded yet. Use Record Outcome on any lead to start tracking.",
+        });
+      }
+
+      const withAccuracy = recorded.filter(l => l.mmrAccuracyPct != null);
+      const avgMmrAccuracy = withAccuracy.length
+        ? Math.round(withAccuracy.reduce((s, l) => s + (l.mmrAccuracyPct ?? 0), 0) / withAccuracy.length)
+        : 0;
+
+      const totalProfit   = recorded.reduce((s, l) => s + (l.actualNetProfit ?? 0), 0);
+      const avgNetProfit  = Math.round(totalProfit / recorded.length);
+
+      const sorted = [...recorded].sort((a, b) => (b.actualNetProfit ?? 0) - (a.actualNetProfit ?? 0));
+      const bestDeal = sorted[0] ? {
+        id: sorted[0].id, title: sorted[0].title, profit: sorted[0].actualNetProfit ?? 0,
+        make: sorted[0].make, source: sorted[0].source, mmrAccuracy: sorted[0].mmrAccuracyPct,
+        purchasePrice: sorted[0].actualPurchasePrice, salePrice: sorted[0].actualSalePrice,
+      } : null;
+      const worstDeal = sorted.length > 1 ? {
+        id: sorted[sorted.length - 1].id, title: sorted[sorted.length - 1].title,
+        profit: sorted[sorted.length - 1].actualNetProfit ?? 0,
+        make: sorted[sorted.length - 1].make, source: sorted[sorted.length - 1].source,
+        mmrAccuracy: sorted[sorted.length - 1].mmrAccuracyPct,
+      } : null;
+
+      const byMake: Record<string, { count: number; avgProfit: number; avgAccuracy: number; totalProfit: number }> = {};
+      recorded.forEach(l => {
+        const make = l.make || "Unknown";
+        if (!byMake[make]) byMake[make] = { count: 0, avgProfit: 0, avgAccuracy: 0, totalProfit: 0 };
+        byMake[make].count++;
+        byMake[make].totalProfit += l.actualNetProfit ?? 0;
+      });
+      Object.keys(byMake).forEach(make => {
+        byMake[make].avgProfit = Math.round(byMake[make].totalProfit / byMake[make].count);
+        const makeLeads = recorded.filter(l => (l.make || "Unknown") === make && l.mmrAccuracyPct != null);
+        byMake[make].avgAccuracy = makeLeads.length
+          ? Math.round(makeLeads.reduce((s, l) => s + (l.mmrAccuracyPct ?? 0), 0) / makeLeads.length) : 0;
+      });
+
+      const bySource: Record<string, { count: number; avgProfit: number; totalProfit: number }> = {};
+      recorded.forEach(l => {
+        const src = l.source || "unknown";
+        if (!bySource[src]) bySource[src] = { count: 0, avgProfit: 0, totalProfit: 0 };
+        bySource[src].count++;
+        bySource[src].totalProfit += l.actualNetProfit ?? 0;
+      });
+      Object.keys(bySource).forEach(src => {
+        bySource[src].avgProfit = Math.round(bySource[src].totalProfit / bySource[src].count);
+      });
+
+      const recentDeals = sorted.slice(0, 10).map(l => ({
+        id: l.id, title: l.title, make: l.make, model: l.model, year: l.year, source: l.source,
+        stampedMmr: l.mmrAtTimeOfLead, stampedRetail: l.mmrRetailAtTime,
+        purchasePrice: l.actualPurchasePrice, salePrice: l.actualSalePrice,
+        reconCost: l.actualReconCost, netProfit: l.actualNetProfit, mmrAccuracy: l.mmrAccuracyPct,
+        paidVsWholesale: l.mmrAtTimeOfLead && l.actualPurchasePrice
+          ? Math.round(((l.mmrAtTimeOfLead - l.actualPurchasePrice) / l.mmrAtTimeOfLead) * 100) : null,
+        outcomeDate: l.outcomeRecordedAt,
       }));
-      const withMmr = records.filter(r => r.mmrAtTimeOfLead && r.actualPurchasePrice);
-      const avgAccuracy = withMmr.length > 0
-        ? Math.round(withMmr.reduce((s, r) => s + (r.mmrAccuracyPct ?? 0), 0) / withMmr.length)
-        : null;
-      const totalDeals = records.length;
-      const profitableDeals = records.filter(r => (r.actualNetProfit ?? 0) > 0).length;
-      const avgProfit = records.length > 0
-        ? Math.round(records.reduce((s, r) => s + (r.actualNetProfit ?? 0), 0) / records.length)
-        : null;
-      res.json({ records, avgAccuracy, totalDeals, profitableDeals, avgProfit });
+
+      res.json({ totalRecorded: recorded.length, avgMmrAccuracy, avgNetProfit, totalProfit, bestDeal, worstDeal, byMake, bySource, recentDeals });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/backfill-mmr", async (_req: Request, res: Response) => {
+    if (process.env.NODE_ENV === "production") {
+      console.warn("MMR backfill triggered in production");
+    }
+    try {
+      const unprocessed = await db.select().from(leadsTable).where(
+        and(isNull(leadsTable.mmrAtTimeOfLead), isNotNull(leadsTable.make), isNotNull(leadsTable.model), isNotNull(leadsTable.year), isNotNull(leadsTable.mileage))
+      ).limit(500);
+
+      let stamped = 0, skipped = 0;
+      for (const lead of unprocessed) {
+        try {
+          const mmrResult = calcMmrServer(
+            lead.make!, lead.model!, lead.year!, lead.mileage!,
+            lead.price ?? null, null,
+            lead.title ?? null, null,
+            lead.dealerName ?? null, null,
+          );
+          if (mmrResult) {
+            await db.update(leadsTable).set({
+              mmrAtTimeOfLead:   mmrResult.mmr,
+              mmrRetailAtTime:   mmrResult.retail,
+              mmrConditionGrade: mmrResult.conditionGrade ?? null,
+            }).where(eq(leadsTable.id, lead.id));
+            stamped++;
+          } else { skipped++; }
+        } catch { skipped++; }
+      }
+      res.json({ success: true, stamped, skipped, message: `Stamped ${stamped} leads, skipped ${skipped}` });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
   });
 
@@ -3814,7 +3950,7 @@ Return ONLY valid JSON.`;
         "PORSCHE CAYENNE": 75000, "PORSCHE MACAN": 60000,
       };
 
-      function lookupMSRP(mk: string, mdl: string): number {
+      const lookupMSRP = (mk: string, mdl: string): number => {
         const key = `${mk.toUpperCase()} ${mdl.toUpperCase()}`;
         if (msrpLookup[key]) return msrpLookup[key];
         const partialMatch = Object.keys(msrpLookup).find(k => key.startsWith(k) || k.startsWith(key));
@@ -3828,7 +3964,7 @@ Return ONLY valid JSON.`;
           "ACURA": 42000, "INFINITI": 48000, "GENESIS": 48000, "JAGUAR": 55000,
         };
         return makeAvg[mk.toUpperCase()] || 30000;
-      }
+      };
 
       const make = lead.make || "";
       const model = lead.model || "";

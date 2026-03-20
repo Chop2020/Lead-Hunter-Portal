@@ -1,0 +1,851 @@
+I need you to fix the MMR calibration system from the ground up. 
+Right now mmrAtTimeOfLead is never being written, which means the 
+entire calibration feedback loop produces no data. This prompt fixes 
+that plus adds the dual MMR display and wires it into calibration.
+
+CONTEXT:
+- React + TypeScript + Express + Drizzle ORM
+- Frontend: client/src/
+- Backend: server/
+- Shared schema: shared/schema.ts
+- MMR engine exists at client/src/lib/mmr.ts (client-side)
+- leads table has: id, title, make, model, year, mileage, price, source,
+  listingUrl, vin, scrapeId, dealScore, motivationScore, isHot, dealerName,
+  description, mmrAtTimeOfLead, mmrRetailAtTime, mmrAccuracyPct,
+  actualPurchasePrice, actualSalePrice, actualReconCost, actualNetProfit,
+  outcomeRecordedAt
+- The field mmrAtTimeOfLead exists but is NEVER being written anywhere
+- The field mmrRetailAtTime exists but is NEVER being written anywhere
+- This means the calibration system has zero data to work with
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — Port MMR engine to server-side
+═══════════════════════════════════════════════════════════════
+The MMR calculation currently only exists client-side in 
+client/src/lib/mmr.ts. We need a server-side version so we can 
+stamp values at scrape time without depending on the browser.
+
+Create server/lib/mmr-engine.ts by copying the EXACT same logic 
+from client/src/lib/mmr.ts.
+
+The file should export:
+  - calcMmr() — identical to the client version
+  - extractConditionGrade() — identical to the client version
+  - getRegionalMultiplier() — identical to the client version
+
+This is intentional duplication. The server version is the 
+authoritative stamping engine. The client version is for live 
+display. They must produce identical results for the same inputs.
+
+After creating the file verify it compiles with no TypeScript errors.
+Do not import from client/ in the server — copy the full logic.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — Stamp MMR on every lead at scrape time
+═══════════════════════════════════════════════════════════════
+Find the server-side function that saves leads to the database 
+after scraping. This is likely in server/routes.ts or a file like
+server/lib/scraper.ts or server/lib/lead-processor.ts.
+
+Find the exact location where a lead object is inserted or upserted
+into the leads table. It will look something like:
+  await db.insert(leads).values({ ...leadData })
+  or
+  await db.update(leads).set({ ...leadData }).where(...)
+
+IMMEDIATELY BEFORE each lead insert/upsert, add this MMR stamping block:
+
+  // ── Stamp MMR at time of lead (permanent snapshot) ──────────────
+  // This is the authoritative prediction used for calibration.
+  // Never overwrite these fields after initial write.
+  let mmrAtTimeOfLead: number | null = null;
+  let mmrRetailAtTime: number | null = null;
+  let mmrConditionGrade: number | null = null;
+
+  if (
+    leadData.make &&
+    leadData.model &&
+    leadData.year &&
+    leadData.mileage
+  ) {
+    try {
+      const mmrResult = calcMmr(
+        leadData.make,
+        leadData.model,
+        leadData.year,
+        leadData.mileage,
+        leadData.price ?? null,
+        null,                          // conditionGrade — extracted below
+        leadData.title ?? null,        // for condition extraction
+        leadData.description ?? null,  // raw listing text
+        leadData.dealerName ?? null,   // location
+        null,                          // daysOnMarket — 0 at scrape time
+      );
+
+      if (mmrResult) {
+        mmrAtTimeOfLead  = mmrResult.mmr;
+        mmrRetailAtTime  = mmrResult.retail;
+        mmrConditionGrade = mmrResult.conditionGrade ?? null;
+      }
+    } catch (err) {
+      console.error("MMR stamp error:", err);
+      // Non-fatal — lead still saves without MMR stamp
+    }
+  }
+
+For INSERT operations, add these fields to the values object:
+  mmrAtTimeOfLead:  mmrAtTimeOfLead,
+  mmrRetailAtTime:  mmrRetailAtTime,
+  mmrConditionGrade: mmrConditionGrade,
+
+For UPSERT/UPDATE operations, only write these fields if they are 
+currently null on the existing record — never overwrite an existing 
+MMR stamp:
+  // Only stamp if not already set
+  ...(existingLead?.mmrAtTimeOfLead == null && mmrAtTimeOfLead != null
+    ? { mmrAtTimeOfLead, mmrRetailAtTime, mmrConditionGrade }
+    : {}),
+
+Import calcMmr at the top of the server file:
+  import { calcMmr } from "./lib/mmr-engine";
+
+Make sure this stamping runs for ALL lead sources:
+  - Craigslist leads
+  - Facebook leads
+  - OfferUp leads
+  - HiBid leads
+  - Cars & Bids leads
+  - Reddit leads
+  - Any manually imported leads
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — Backfill existing leads that have no MMR stamp
+═══════════════════════════════════════════════════════════════
+Add a one-time backfill API route that stamps MMR on all existing 
+leads that are missing it.
+
+Add this route to server/routes.ts:
+
+  app.post("/api/admin/backfill-mmr", async (req, res) => {
+    try {
+      // Find all leads missing mmrAtTimeOfLead
+      const unprocessed = await db
+        .select()
+        .from(leads)
+        .where(
+          and(
+            isNull(leads.mmrAtTimeOfLead),
+            isNotNull(leads.make),
+            isNotNull(leads.model),
+            isNotNull(leads.year),
+            isNotNull(leads.mileage),
+          )
+        )
+        .limit(500); // Process in batches
+
+      let stamped = 0;
+      let skipped = 0;
+
+      for (const lead of unprocessed) {
+        try {
+          const mmrResult = calcMmr(
+            lead.make!,
+            lead.model!,
+            lead.year!,
+            lead.mileage!,
+            lead.price ?? null,
+            null,
+            lead.title ?? null,
+            lead.description ?? null,
+            lead.dealerName ?? null,
+            null,
+          );
+
+          if (mmrResult) {
+            await db.update(leads)
+              .set({
+                mmrAtTimeOfLead:   mmrResult.mmr,
+                mmrRetailAtTime:   mmrResult.retail,
+                mmrConditionGrade: mmrResult.conditionGrade ?? null,
+              })
+              .where(eq(leads.id, lead.id));
+            stamped++;
+          } else {
+            skipped++;
+          }
+        } catch (err) {
+          skipped++;
+        }
+      }
+
+      res.json({
+        success: true,
+        stamped,
+        skipped,
+        message: `Stamped ${stamped} leads, skipped ${skipped}`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+Then add a "Backfill MMR" button to the MMR calibration page 
+(client/src/pages/mmr-calibration.tsx):
+
+Add this button near the top of the page next to the page title:
+
+  const [backfilling, setBackfilling] = useState(false);
+  const [backfillResult, setBackfillResult] = useState<string | null>(null);
+
+  const handleBackfill = async () => {
+    setBackfilling(true);
+    setBackfillResult(null);
+    try {
+      const res = await fetch("/api/admin/backfill-mmr", { 
+        method: "POST" 
+      });
+      const data = await res.json();
+      setBackfillResult(data.message);
+      // Refresh calibration data
+      queryClient.invalidateQueries({ 
+        queryKey: ["/api/mmr/calibration"] 
+      });
+    } catch (err) {
+      setBackfillResult("Backfill failed — check console");
+    } finally {
+      setBackfilling(false);
+    }
+  };
+
+  // In the JSX near the page header:
+  <div className="flex items-center gap-3">
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={handleBackfill}
+      disabled={backfilling}
+    >
+      {backfilling 
+        ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Backfilling...</>
+        : <><Database className="w-3.5 h-3.5 mr-1.5" />Backfill MMR on Existing Leads</>
+      }
+    </Button>
+    {backfillResult && (
+      <span className="text-xs text-emerald-400">{backfillResult}</span>
+    )}
+  </div>
+
+Import Database from lucide-react if not already imported.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — Show stamped MMR vs live MMR in the detail view
+═══════════════════════════════════════════════════════════════
+File: client/src/components/leads-panel.tsx
+
+Currently the detail view only shows the live recalculated MMR.
+We need to show BOTH the stamped-at-scrape-time value AND the 
+current live value so users can see if the market has moved.
+
+Find the MMR valuation card in the detail view JSX.
+It currently shows a 3-column grid: MMR Wholesale | Est Retail | Asking Price
+
+REPLACE the entire MMR valuation card with this updated version:
+
+  {detailMmr && (
+    <div className="rounded-md border border-primary/20 bg-primary/5 
+      p-3 space-y-3">
+
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="w-4 h-4 text-primary" />
+          <span className="text-xs font-medium text-muted-foreground 
+            uppercase tracking-wider">
+            MMR Valuation
+          </span>
+        </div>
+        {detailMmr.verdictLabel && (
+          <span className={`text-xs font-bold uppercase tracking-wide 
+            px-2 py-0.5 rounded border ${
+            detailMmr.verdict === "snipe" 
+              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+            detailMmr.verdict === "good"  
+              ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+            detailMmr.verdict === "fair"  
+              ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+            "bg-red-500/20 text-red-400 border-red-500/30"
+          }`}>
+            {detailMmr.verdictLabel}
+          </span>
+        )}
+      </div>
+
+      {/* Three value columns — LIVE values */}
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase 
+            tracking-wider">
+            MMR Wholesale
+          </div>
+          <div className="text-base font-bold font-mono text-primary">
+            ${detailMmr.mmr.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            {detailMmr.low.toLocaleString()} – {detailMmr.high.toLocaleString()}
+          </div>
+        </div>
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase 
+            tracking-wider">
+            Est. Retail
+          </div>
+          <div className="text-base font-bold font-mono text-emerald-400">
+            ${detailMmr.retail.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            Dealer ask
+          </div>
+        </div>
+        <div className="rounded bg-background/60 p-2 space-y-0.5">
+          <div className="text-[10px] text-muted-foreground uppercase 
+            tracking-wider">
+            Asking Price
+          </div>
+          <div className="text-base font-bold font-mono text-foreground">
+            {detailLead.price 
+              ? `$${detailLead.price.toLocaleString()}` 
+              : "N/A"}
+          </div>
+          <div className="text-[10px] text-muted-foreground">Listed</div>
+        </div>
+      </div>
+
+      {/* Stamped vs Live comparison row */}
+      {(detailLead as any).mmrAtTimeOfLead && (
+        <div className="border border-primary/10 rounded p-2 space-y-1.5
+          bg-background/40">
+          <div className="text-[10px] text-muted-foreground uppercase 
+            tracking-wider font-semibold">
+            MMR Snapshot Comparison
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            
+            {/* At time of lead */}
+            <div className="space-y-0.5">
+              <div className="text-[10px] text-muted-foreground">
+                At Time of Lead
+              </div>
+              <div className="font-mono font-bold text-muted-foreground">
+                ${(detailLead as any).mmrAtTimeOfLead.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-muted-foreground">
+                Wholesale
+              </div>
+            </div>
+
+            {/* Current live */}
+            <div className="space-y-0.5">
+              <div className="text-[10px] text-muted-foreground">
+                Current Live
+              </div>
+              <div className="font-mono font-bold text-primary">
+                ${detailMmr.mmr.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-muted-foreground">
+                Wholesale
+              </div>
+            </div>
+
+            {/* Market drift */}
+            <div className="space-y-0.5">
+              <div className="text-[10px] text-muted-foreground">
+                Market Drift
+              </div>
+              <div className={`font-mono font-bold ${
+                detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                  ? "text-emerald-400"
+                  : detailMmr.mmr < (detailLead as any).mmrAtTimeOfLead
+                  ? "text-red-400"
+                  : "text-muted-foreground"
+              }`}>
+                {detailMmr.mmr === (detailLead as any).mmrAtTimeOfLead
+                  ? "No change"
+                  : detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                  ? `↑ $${(detailMmr.mmr - (detailLead as any).mmrAtTimeOfLead).toLocaleString()}`
+                  : `↓ $${((detailLead as any).mmrAtTimeOfLead - detailMmr.mmr).toLocaleString()}`
+                }
+              </div>
+              <div className="text-[10px] text-muted-foreground">
+                Since scraped
+              </div>
+            </div>
+          </div>
+
+          {/* Drift warning if significant */}
+          {Math.abs(detailMmr.mmr - (detailLead as any).mmrAtTimeOfLead) 
+            > (detailLead as any).mmrAtTimeOfLead * 0.05 && (
+            <div className={`text-[10px] italic pt-1 border-t 
+              border-primary/10 ${
+              detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                ? "text-emerald-400"
+                : "text-amber-400"
+            }`}>
+              {detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                ? "⬆ Market has appreciated since this lead was found — act soon"
+                : "⬇ Market has softened since this lead was found — negotiate harder"
+              }
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Gap bar */}
+      {detailLead.price && detailMmr.gap !== 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">vs Retail</span>
+            <span className={`font-bold ${
+              detailMmr.gap > 0 ? "text-emerald-400" : "text-red-400"
+            }`}>
+              {detailMmr.gap > 0
+                ? `$${detailMmr.gap.toLocaleString()} under retail 
+                   (${detailMmr.gapPct}% off)`
+                : `$${Math.abs(detailMmr.gap).toLocaleString()} over retail`
+              }
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-muted overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                detailMmr.verdict === "snipe" ? "bg-emerald-500" :
+                detailMmr.verdict === "good"  ? "bg-blue-500" :
+                detailMmr.verdict === "fair"  ? "bg-amber-500" : 
+                "bg-red-500"
+              }`}
+              style={{ 
+                width: `${Math.min(
+                  Math.max(detailMmr.gapPct, 0), 100
+                )}%` 
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Dealer gross potential */}
+      {detailLead.price && detailMmr.gap > 0 && (
+        <div className="flex items-center justify-between text-xs 
+          border-t border-primary/10 pt-2">
+          <span className="text-muted-foreground flex items-center gap-1">
+            <Target className="w-3 h-3" />
+            Dealer Gross Potential
+          </span>
+          <span className="font-bold text-amber-400">
+            ~${Math.round(
+              (detailMmr.retail - detailLead.price) * 0.7
+            ).toLocaleString()}
+            <span className="font-normal text-muted-foreground ml-1">
+              (after recon)
+            </span>
+          </span>
+        </div>
+      )}
+
+      {/* Adjustment factors applied */}
+      {detailMmr && (
+        detailMmr.conditionGrade !== 3.0 || 
+        detailMmr.regionalMultiplier !== 1.0 || 
+        detailMmr.daysOnMarketPenalty > 0
+      ) && (
+        <div className="flex items-center gap-3 flex-wrap text-[10px] 
+          text-muted-foreground border-t border-primary/10 pt-2">
+          <span className="uppercase tracking-wider font-medium">
+            Adjustments:
+          </span>
+          {detailMmr.conditionGrade !== 3.0 && (
+            <span className={
+              detailMmr.conditionGrade >= 4.0 ? "text-emerald-400" : 
+              detailMmr.conditionGrade <= 2.2 ? "text-red-400" : 
+              "text-amber-400"
+            }>
+              Condition {detailMmr.conditionGrade.toFixed(1)}/5.0
+            </span>
+          )}
+          {detailMmr.regionalMultiplier !== 1.0 && (
+            <span className={
+              detailMmr.regionalMultiplier > 1.0 
+                ? "text-emerald-400" 
+                : "text-red-400"
+            }>
+              Region {detailMmr.regionalMultiplier > 1.0 ? "+" : ""}
+              {Math.round(
+                (detailMmr.regionalMultiplier - 1) * 100
+              )}%
+            </span>
+          )}
+          {detailMmr.daysOnMarketPenalty > 0 && (
+            <span className="text-red-400">
+              DOM -{detailMmr.daysOnMarketPenalty}%
+            </span>
+          )}
+        </div>
+      )}
+
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — Fix calibration to use stamped MMR not live recalc
+═══════════════════════════════════════════════════════════════
+File: server/routes.ts (the POST /api/leads/:id/outcome route)
+
+Find the outcome recording route. It currently calculates 
+mmrAccuracyPct. Make sure it uses mmrAtTimeOfLead from the 
+database record — NOT a fresh recalculation.
+
+Replace whatever accuracy calculation exists with:
+
+  // Get the lead's stamped MMR from time of discovery
+  const leadRecord = await db
+    .select()
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+
+  if (!leadRecord[0]) {
+    return res.status(404).json({ error: "Lead not found" });
+  }
+
+  const stampedMmr = leadRecord[0].mmrAtTimeOfLead;
+  const actualPurchase = body.actualPurchasePrice;
+  const actualSale = body.actualSalePrice;
+  const actualRecon = body.actualReconCost || 0;
+  const actualNet = actualSale - actualPurchase - actualRecon;
+
+  // Accuracy: how close was our MMR prediction to what you paid?
+  // 100% = perfect prediction, 90% = off by 10%, etc.
+  let mmrAccuracyPct: number | null = null;
+  if (stampedMmr && actualPurchase && stampedMmr > 0) {
+    const diff = Math.abs(stampedMmr - actualPurchase);
+    mmrAccuracyPct = Math.round(
+      (1 - diff / stampedMmr) * 100
+    );
+    // Clamp to 0-100
+    mmrAccuracyPct = Math.max(0, Math.min(100, mmrAccuracyPct));
+  }
+
+  // Was this a good buy relative to MMR?
+  // If you paid less than MMR wholesale — you got a deal
+  // If you paid more — you overpaid vs wholesale
+  const paidVsWholesale = stampedMmr && actualPurchase
+    ? Math.round(((stampedMmr - actualPurchase) / stampedMmr) * 100)
+    : null;
+
+  await db.update(leads)
+    .set({
+      actualPurchasePrice: actualPurchase,
+      actualSalePrice:     actualSale,
+      actualReconCost:     actualRecon,
+      actualNetProfit:     actualNet,
+      mmrAccuracyPct:      mmrAccuracyPct,
+      outcomeRecordedAt:   new Date().toISOString(),
+    })
+    .where(eq(leads.id, leadId));
+
+  res.json({
+    success: true,
+    actualNetProfit:  actualNet,
+    mmrAccuracyPct:   mmrAccuracyPct,
+    paidVsWholesale:  paidVsWholesale,
+    stampedMmr:       stampedMmr,
+    message: mmrAccuracyPct !== null
+      ? `MMR accuracy: ${mmrAccuracyPct}%. You paid ${
+          paidVsWholesale && paidVsWholesale > 0 
+            ? `$${Math.abs(actualPurchase - stampedMmr).toLocaleString()} below` 
+            : `$${Math.abs(actualPurchase - stampedMmr).toLocaleString()} above`
+        } wholesale MMR.`
+      : "Outcome recorded. No MMR stamp available for accuracy calculation.",
+  });
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — Fix GET /api/mmr/calibration to return real data
+═══════════════════════════════════════════════════════════════
+File: server/routes.ts
+
+Find the GET /api/mmr/calibration route.
+Replace its entire logic with this accurate aggregation:
+
+  app.get("/api/mmr/calibration", async (req, res) => {
+    try {
+      // Only include leads with recorded outcomes
+      const recorded = await db
+        .select()
+        .from(leads)
+        .where(isNotNull(leads.outcomeRecordedAt));
+
+      if (recorded.length === 0) {
+        return res.json({
+          totalRecorded: 0,
+          avgMmrAccuracy: 0,
+          avgNetProfit: 0,
+          totalProfit: 0,
+          bestDeal: null,
+          worstDeal: null,
+          byMake: {},
+          bySource: {},
+          recentDeals: [],
+          message: "No outcomes recorded yet. Use Record Outcome on any lead to start tracking."
+        });
+      }
+
+      // Core stats
+      const withAccuracy = recorded.filter(
+        l => l.mmrAccuracyPct != null
+      );
+      const avgMmrAccuracy = withAccuracy.length
+        ? Math.round(
+            withAccuracy.reduce(
+              (sum, l) => sum + (l.mmrAccuracyPct ?? 0), 0
+            ) / withAccuracy.length
+          )
+        : 0;
+
+      const profits = recorded
+        .map(l => l.actualNetProfit ?? 0);
+      const totalProfit = profits.reduce((a, b) => a + b, 0);
+      const avgNetProfit = Math.round(totalProfit / recorded.length);
+
+      // Best and worst deals
+      const sorted = [...recorded].sort(
+        (a, b) => (b.actualNetProfit ?? 0) - (a.actualNetProfit ?? 0)
+      );
+      const bestDeal = sorted[0] ? {
+        id:     sorted[0].id,
+        title:  sorted[0].title,
+        profit: sorted[0].actualNetProfit ?? 0,
+        make:   sorted[0].make,
+        source: sorted[0].source,
+        mmrAccuracy: sorted[0].mmrAccuracyPct,
+        purchasePrice: sorted[0].actualPurchasePrice,
+        salePrice: sorted[0].actualSalePrice,
+      } : null;
+      const worstDeal = sorted[sorted.length - 1] ? {
+        id:     sorted[sorted.length - 1].id,
+        title:  sorted[sorted.length - 1].title,
+        profit: sorted[sorted.length - 1].actualNetProfit ?? 0,
+        make:   sorted[sorted.length - 1].make,
+        source: sorted[sorted.length - 1].source,
+        mmrAccuracy: sorted[sorted.length - 1].mmrAccuracyPct,
+      } : null;
+
+      // By make
+      const byMake: Record<string, {
+        count: number;
+        avgProfit: number;
+        avgAccuracy: number;
+        totalProfit: number;
+        deals: any[];
+      }> = {};
+
+      recorded.forEach(l => {
+        const make = l.make || "Unknown";
+        if (!byMake[make]) {
+          byMake[make] = { 
+            count: 0, avgProfit: 0, avgAccuracy: 0, 
+            totalProfit: 0, deals: [] 
+          };
+        }
+        byMake[make].count++;
+        byMake[make].totalProfit += l.actualNetProfit ?? 0;
+        byMake[make].deals.push(l);
+      });
+
+      Object.keys(byMake).forEach(make => {
+        const entry = byMake[make];
+        entry.avgProfit = Math.round(
+          entry.totalProfit / entry.count
+        );
+        const withAcc = entry.deals.filter(
+          l => l.mmrAccuracyPct != null
+        );
+        entry.avgAccuracy = withAcc.length
+          ? Math.round(
+              withAcc.reduce(
+                (s: number, l: any) => s + (l.mmrAccuracyPct ?? 0), 0
+              ) / withAcc.length
+            )
+          : 0;
+        delete entry.deals; // Don't send raw deals
+      });
+
+      // By source
+      const bySource: Record<string, {
+        count: number;
+        avgProfit: number;
+        totalProfit: number;
+      }> = {};
+
+      recorded.forEach(l => {
+        const source = l.source || "unknown";
+        if (!bySource[source]) {
+          bySource[source] = { 
+            count: 0, avgProfit: 0, totalProfit: 0 
+          };
+        }
+        bySource[source].count++;
+        bySource[source].totalProfit += l.actualNetProfit ?? 0;
+      });
+
+      Object.keys(bySource).forEach(src => {
+        bySource[src].avgProfit = Math.round(
+          bySource[src].totalProfit / bySource[src].count
+        );
+      });
+
+      // Recent 10 deals with full detail for the accuracy table
+      const recentDeals = sorted.slice(0, 10).map(l => ({
+        id:              l.id,
+        title:           l.title,
+        make:            l.make,
+        model:           l.model,
+        year:            l.year,
+        source:          l.source,
+        stampedMmr:      l.mmrAtTimeOfLead,
+        stampedRetail:   l.mmrRetailAtTime,
+        purchasePrice:   l.actualPurchasePrice,
+        salePrice:       l.actualSalePrice,
+        reconCost:       l.actualReconCost,
+        netProfit:       l.actualNetProfit,
+        mmrAccuracy:     l.mmrAccuracyPct,
+        paidVsWholesale: l.mmrAtTimeOfLead && l.actualPurchasePrice
+          ? Math.round(
+              ((l.mmrAtTimeOfLead - l.actualPurchasePrice) 
+                / l.mmrAtTimeOfLead) * 100
+            )
+          : null,
+        outcomeDate: l.outcomeRecordedAt,
+      }));
+
+      res.json({
+        totalRecorded: recorded.length,
+        avgMmrAccuracy,
+        avgNetProfit,
+        totalProfit,
+        bestDeal,
+        worstDeal,
+        byMake,
+        bySource,
+        recentDeals,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+
+═══════════════════════════════════════════════════════════════
+STEP 7 — Update MMR Calibration page to show real data
+═══════════════════════════════════════════════════════════════
+File: client/src/pages/mmr-calibration.tsx
+
+Replace the entire page content with a fully working calibration 
+dashboard that displays the data from the fixed API.
+
+The page should:
+
+SECTION 1 — Hero stats row (4 cards):
+  Card 1: Total Deals Recorded (totalRecorded)
+  Card 2: Avg MMR Accuracy % (avgMmrAccuracy) 
+          Color: green if >=90, amber if >=75, red if <75
+  Card 3: Avg Net Profit (avgNetProfit)
+          Color: green if >=2000, amber if >=500, red if <500
+  Card 4: Total Profit All Time (totalProfit)
+
+SECTION 2 — Deal accuracy table (recentDeals):
+Show a table with columns:
+  Vehicle | Stamped MMR | You Paid | Accuracy | Net Profit | Source | Date
+
+For each row:
+  - Vehicle: year + make + model
+  - Stamped MMR: mmrAtTimeOfLead in green mono font
+  - You Paid: purchasePrice in white mono font
+  - Accuracy: mmrAccuracy% 
+    color: green >=90, amber >=75, red <75
+    also show if you paid above/below wholesale:
+    "↓ 8% below MMR" in emerald or "↑ 5% over MMR" in red
+  - Net Profit: netProfit in green if positive, red if negative
+  - Source: badge (CL, FB, OfferUp etc)
+  - Date: formatted outcomeDate
+
+SECTION 3 — Performance by Make:
+Table showing each make:
+  Make | Deals | Avg Profit | Avg MMR Accuracy | Total Profit
+Sort by total profit descending
+Color code avg profit: green >=2500, amber >=1000, red <1000
+
+SECTION 4 — Performance by Source:
+Same structure as by make but grouped by lead source
+
+SECTION 5 — Best 3 deals and Worst 3 deals side by side:
+Two columns showing top/bottom performers with:
+  Vehicle title, profit amount, MMR accuracy, source badge
+
+SECTION 6 — Empty state (when totalRecorded === 0):
+Show a clear instructional empty state:
+
+  <div className="text-center py-16 space-y-4">
+    <BarChart2 className="w-12 h-12 text-muted-foreground/30 mx-auto" />
+    <h3 className="text-lg font-semibold">No Outcomes Recorded Yet</h3>
+    <p className="text-sm text-muted-foreground max-w-md mx-auto">
+      Every time you buy and sell a vehicle, go back to that lead and 
+      click Record Outcome. After 10+ deals the calibration dashboard 
+      will show you exactly how accurate your MMR predictions are and 
+      which makes, models, and sources produce the best returns.
+    </p>
+    <div className="text-xs text-muted-foreground space-y-1">
+      <p>1. Find the lead in Lead Hunter or Pipeline</p>
+      <p>2. Open the lead detail view</p>
+      <p>3. Click "Record Outcome" button</p>
+      <p>4. Enter what you paid, sold for, and recon cost</p>
+    </div>
+    <Button variant="outline" size="sm" onClick={handleBackfill}
+      disabled={backfilling}>
+      {backfilling 
+        ? "Backfilling..." 
+        : "Backfill MMR on Existing Leads First"}
+    </Button>
+  </div>
+
+Style everything consistently with the rest of the app dark theme.
+Use the same Card, Badge, Button, ScrollArea components from shadcn/ui.
+
+
+FINAL CHECKS:
+- Run npx drizzle-kit push for any schema changes
+- Make sure server/lib/mmr-engine.ts compiles independently 
+  with no imports from client/
+- Make sure the backfill route is protected — add a simple check:
+  if (process.env.NODE_ENV === "production") {
+    // Still allow it but log a warning
+    console.warn("MMR backfill triggered in production");
+  }
+- Make sure calcMmr in mmr-engine.ts handles null/undefined 
+  inputs gracefully without throwing
+- Make sure the stamping block in the scraper is wrapped in 
+  try/catch so a failed MMR calc never blocks a lead from saving
+- Make sure all leads that go through the scraper after this 
+  change will have mmrAtTimeOfLead populated
+- Make sure the detail view snapshot comparison only shows when
+  mmrAtTimeOfLead is not null — do not show an empty comparison box
+- Make sure the calibration page handles loading and error states
+- Verify the outcome dialog in leads-panel.tsx still works and 
+  now shows the stamped MMR value in the confirmation:
+  "MMR at time of lead: $14,250 · You paid: $13,500 · 
+   Accuracy: 94.7%"
+- Make sure the dev server starts with no errors after all changes

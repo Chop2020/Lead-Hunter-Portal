@@ -545,11 +545,72 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   </div>
                 </div>
 
+                {(detailLead as any).mmrAtTimeOfLead && (
+                  <div className="border border-primary/10 rounded p-2 space-y-1.5 bg-background/40">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">MMR Snapshot Comparison</div>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="text-[10px] text-muted-foreground">At Time of Lead</div>
+                        <div className="font-mono font-bold text-muted-foreground">${(detailLead as any).mmrAtTimeOfLead.toLocaleString()}</div>
+                        <div className="text-[10px] text-muted-foreground">Wholesale</div>
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="text-[10px] text-muted-foreground">Current Live</div>
+                        <div className="font-mono font-bold text-primary">${detailMmr.mmr.toLocaleString()}</div>
+                        <div className="text-[10px] text-muted-foreground">Wholesale</div>
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="text-[10px] text-muted-foreground">Market Drift</div>
+                        <div className={`font-mono font-bold ${
+                          detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead ? "text-emerald-400" :
+                          detailMmr.mmr < (detailLead as any).mmrAtTimeOfLead ? "text-red-400" : "text-muted-foreground"
+                        }`}>
+                          {detailMmr.mmr === (detailLead as any).mmrAtTimeOfLead ? "No change" :
+                            detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                              ? `↑ $${(detailMmr.mmr - (detailLead as any).mmrAtTimeOfLead).toLocaleString()}`
+                              : `↓ $${((detailLead as any).mmrAtTimeOfLead - detailMmr.mmr).toLocaleString()}`
+                          }
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">Since scraped</div>
+                      </div>
+                    </div>
+                    {Math.abs(detailMmr.mmr - (detailLead as any).mmrAtTimeOfLead) > (detailLead as any).mmrAtTimeOfLead * 0.05 && (
+                      <div className={`text-[10px] italic pt-1 border-t border-primary/10 ${
+                        detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead ? "text-emerald-400" : "text-amber-400"
+                      }`}>
+                        {detailMmr.mmr > (detailLead as any).mmrAtTimeOfLead
+                          ? "⬆ Market has appreciated since this lead was found — act soon"
+                          : "⬇ Market has softened since this lead was found — negotiate harder"
+                        }
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailMmr && (detailMmr.conditionGrade !== 3.0 || detailMmr.regionalMultiplier !== 1.0 || detailMmr.daysOnMarketPenalty > 0) && (
+                  <div className="flex items-center gap-3 flex-wrap text-[10px] text-muted-foreground border-t border-primary/10 pt-2">
+                    <span className="uppercase tracking-wider font-medium">Adjustments:</span>
+                    {detailMmr.conditionGrade !== 3.0 && (
+                      <span className={detailMmr.conditionGrade >= 4.0 ? "text-emerald-400" : detailMmr.conditionGrade <= 2.2 ? "text-red-400" : "text-amber-400"}>
+                        Condition {detailMmr.conditionGrade.toFixed(1)}/5.0
+                      </span>
+                    )}
+                    {detailMmr.regionalMultiplier !== 1.0 && (
+                      <span className={detailMmr.regionalMultiplier > 1.0 ? "text-emerald-400" : "text-red-400"}>
+                        Region {detailMmr.regionalMultiplier > 1.0 ? "+" : ""}{Math.round((detailMmr.regionalMultiplier - 1) * 100)}%
+                      </span>
+                    )}
+                    {detailMmr.daysOnMarketPenalty > 0 && (
+                      <span className="text-red-400">DOM -{detailMmr.daysOnMarketPenalty}%</span>
+                    )}
+                  </div>
+                )}
+
                 {detailLead.price && detailMmr.gap !== 0 && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-muted-foreground">
-                        {detailMmr.gap > 0 ? "Below MMR wholesale" : "Above MMR wholesale"}
+                        {detailMmr.gap > 0 ? "Below retail" : "Above retail"}
                       </span>
                       <span className={`font-semibold ${detailMmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
                         {detailMmr.gap > 0 ? "−" : "+"}${Math.abs(detailMmr.gap).toLocaleString()} ({Math.abs(detailMmr.gapPct).toFixed(1)}%)
