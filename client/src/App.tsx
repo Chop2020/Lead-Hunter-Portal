@@ -23,7 +23,8 @@ import Watchlist from "@/pages/watchlist";
 import MmrCalibration from "@/pages/mmr-calibration";
 import AuctionImporter from "@/pages/auction-importer";
 import { useEffect } from "react";
-import NavBar from "@/components/nav-bar";
+import { useLocation } from "wouter";
+import Sidebar from "@/components/sidebar";
 
 function Router() {
   return (
@@ -51,6 +52,21 @@ function Router() {
   );
 }
 
+function AppContent() {
+  const [location] = useLocation();
+  const noSidebarRoutes = ["/sell"];
+  const isFullScreen = noSidebarRoutes.some(r => location.startsWith(r));
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-background">
+      {!isFullScreen && <Sidebar />}
+      <main className="flex-1 overflow-hidden flex flex-col min-w-0">
+        <Router />
+      </main>
+    </div>
+  );
+}
+
 function App() {
   useEffect(() => {
     document.documentElement.classList.add("dark");
@@ -60,8 +76,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
-        <NavBar />
-        <Router />
+        <AppContent />
       </TooltipProvider>
     </QueryClientProvider>
   );

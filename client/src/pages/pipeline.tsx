@@ -273,7 +273,7 @@ export default function Pipeline() {
   }));
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-full bg-background overflow-y-auto">
       <div className="max-w-[1400px] mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
         <div className="flex items-start justify-between gap-2 sm:gap-4 flex-wrap">
           <div className="space-y-1">

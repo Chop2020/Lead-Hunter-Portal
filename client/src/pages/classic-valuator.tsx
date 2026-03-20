@@ -931,7 +931,7 @@ export default function ClassicValuator() {
   const hasValuation = classicValuation?.valuation || (decoded?.estimatedValueLow && decoded?.estimatedValueHigh);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-full bg-background overflow-y-auto">
       {showScanner && (
         <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
       )}

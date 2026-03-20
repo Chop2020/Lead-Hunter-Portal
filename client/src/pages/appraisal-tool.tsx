@@ -1873,7 +1873,7 @@ export default function AppraisalTool() {
   const hasValuation = (decoded?.estimatedValueLow && decoded?.estimatedValueHigh) || spreadCalcs.adjMmr > 0;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-full bg-background overflow-y-auto">
       {showScanner && (
         <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
       )}

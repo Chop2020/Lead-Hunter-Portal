@@ -262,7 +262,7 @@ export default function QuickScan() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-full bg-background overflow-y-auto">
       <div className="max-w-lg mx-auto px-3 py-4 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">

@@ -267,7 +267,7 @@ export default function LeadHunter() {
   ];
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="h-full bg-background flex flex-col">
       {/* Top bar */}
       <div className="border-b px-4 py-3 flex items-center justify-between gap-3 bg-card/60 backdrop-blur shrink-0">
         <div className="flex items-center gap-2.5">

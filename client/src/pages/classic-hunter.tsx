@@ -701,7 +701,7 @@ export default function ClassicHunter() {
   const showLeadsPanel = selectedScrapeId !== null;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-full bg-background flex flex-col">
       <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
         <div className="flex items-start justify-between gap-2 sm:gap-4 flex-wrap">
           <div className="space-y-1">

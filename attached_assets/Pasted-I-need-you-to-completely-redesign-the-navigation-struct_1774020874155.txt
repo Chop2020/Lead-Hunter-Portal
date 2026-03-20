@@ -1,0 +1,205 @@
+I need you to completely redesign the navigation structure of this app. The current nav-bar requires horizontal scrolling to see all pages which is a poor UX. Replace it with a proper sidebar navigation that shows all pages at once without any scrolling.
+
+CONTEXT:
+- Current nav is in client/src/components/nav-bar.tsx
+- App.tsx uses NavBar component above the Router
+- All existing routes must remain functional
+- The app has these pages and routes:
+    / → Lead Hunter
+    /classics → Classic Hunter  
+    /classic-valuator → Classic Valuator
+    /settings → Settings
+    /appraisal → Appraisal Tool
+    /pipeline → Pipeline
+    /quick-scan → Quick Scan
+    /saved-appraisals → Saved Appraisals
+    /dashboard → Dashboard
+    /sentinel → Command Center
+    /sell → Sell
+    /triage → Triage
+    /map → Lead Map
+    /watchlist → Alerts/Watchlist
+    /calibration → MMR Calibration
+    /auction → Auction Importer
+    /lead/:id → Lead Detail (no nav needed)
+    /inspect/:id → Inspect (no nav needed)
+
+
+STEP 1 — Update client/src/App.tsx layout structure
+
+Replace the current layout that has NavBar above the Router with a new side-by-side layout:
+
+The new App layout should be:
+
+function App() {
+  useEffect(() => {
+    document.documentElement.classList.add("dark");
+  }, []);
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <div className="flex h-screen w-screen overflow-hidden bg-background">
+          <Sidebar />
+          <main className="flex-1 overflow-hidden flex flex-col min-w-0">
+            <Router />
+          </main>
+        </div>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+Import Sidebar instead of NavBar:
+  import Sidebar from "@/components/sidebar";
+Remove the NavBar import.
+
+
+STEP 2 — Create client/src/components/sidebar.tsx
+
+Create a brand new sidebar component with this exact structure and behavior:
+
+SIDEBAR DESIGN REQUIREMENTS:
+
+- Fixed width when expanded: 220px
+- Collapsed width (icon only): 52px
+- Collapsible — clicking a toggle button collapses it to icon-only mode
+- Persists collapsed state in localStorage key "sidebar_collapsed"
+- Dark themed — background: bg-card/80 with backdrop blur, left border
+- Smooth transition on expand/collapse: transition-all duration-200
+
+SIDEBAR SECTIONS AND LINKS:
+Organize all pages into logical groups with section labels.
+
+Group 1 — "HUNT" (no label shown when collapsed)
+  - Lead Hunter        /          icon: Crosshair
+  - Classic Hunter     /classics  icon: Star
+  - Quick Scan         /quick-scan icon: Zap
+
+Group 2 — "INTELLIGENCE" 
+  - Dashboard          /dashboard  icon: LayoutDashboard
+  - Command Center     /sentinel   icon: ShieldAlert
+  - Triage             /triage     icon: ListFilter
+  - Lead Map           /map        icon: Map
+
+Group 3 — "VALUATION"
+  - Appraisal Tool     /appraisal        icon: ClipboardCheck
+  - Classic Valuator   /classic-valuator icon: Calculator
+  - MMR Calibration    /calibration      icon: BarChart2
+  - Auction Importer   /auction          icon: Package
+
+Group 4 — "PIPELINE"
+  - Pipeline           /pipeline         icon: Kanban
+  - Saved Appraisals   /saved-appraisals icon: Bookmark
+  - Sell               /sell             icon: DollarSign
+
+Group 5 — "ALERTS"
+  - Watchlist Alerts   /watchlist        icon: Bell
+
+Group 6 — at the bottom, separated by a spacer
+  - Settings           /settings         icon: Settings
+
+SIDEBAR BEHAVIOR:
+
+Each nav link should:
+- Use wouter's Link component for navigation
+- Show active state when current route matches (useLocation from wouter)
+- Active style: bg-primary/15 text-primary border-r-2 border-primary
+- Inactive style: text-muted-foreground hover:bg-muted/50 hover:text-foreground
+- When expanded: show icon + label side by side, icon w-4 h-4, label text-sm
+- When collapsed: show icon only, centered, with a tooltip showing the label on hover
+- Padding: px-3 py-2 when expanded, px-0 py-2 justify-center when collapsed
+- Rounded: rounded-md on each link item
+- Transition: transition-colors duration-150
+
+Section labels (when expanded):
+- text-[10px] font-semibold text-muted-foreground uppercase tracking-wider
+- px-3 pb-1 pt-3
+- Hidden when sidebar is collapsed
+
+Collapse toggle button:
+- Positioned at the top right of the sidebar
+- Shows ChevronLeft when expanded, ChevronRight when collapsed  
+- Small button: h-6 w-6 rounded-md
+- Variant ghost
+
+Sidebar header (top of sidebar):
+- When expanded: show app name "LEAD HUNTER" in primary color, font bold, tracking-wide, with a Crosshair icon
+- When collapsed: show just the Crosshair icon centered
+- Below header show a thin divider
+
+Sidebar footer:
+- Settings link at the very bottom
+- Separated from the rest by a flex-1 spacer that pushes it down
+- When expanded also show a small version badge: "v2.0" in muted text
+
+STEP 3 — Update all existing page components to remove any top padding or margin that was compensating for the old top navbar height.
+
+Search for and remove these classes from the top-level div of each page component:
+  - pt-16, pt-14, pt-12, mt-16, mt-14, mt-12
+  - Any className containing "top-" offset that was for navbar clearance
+
+The pages that likely need this fix are:
+  client/src/pages/lead-hunter.tsx
+  client/src/pages/dashboard.tsx
+  client/src/pages/pipeline.tsx
+  client/src/pages/command-center.tsx
+  client/src/pages/appraisal-tool.tsx
+  client/src/pages/lead-map.tsx
+  client/src/pages/triage.tsx
+  client/src/pages/settings.tsx
+  client/src/pages/quick-scan.tsx
+  client/src/pages/saved-appraisals.tsx
+  client/src/pages/sell.tsx
+  client/src/pages/classic-hunter.tsx
+  client/src/pages/classic-valuator.tsx
+  client/src/pages/watchlist.tsx
+  client/src/pages/mmr-calibration.tsx
+  client/src/pages/auction-importer.tsx
+
+For each page, make sure the top-level container uses h-full or min-h-full instead of min-h-screen since the layout is now controlled by the parent flex container.
+
+STEP 4 — Handle full-screen pages correctly.
+
+The lead-hunter page uses a specific flex layout with a sidebar of its own (the 260px left panel with radar + controls) and a main content area. Make sure this still works correctly inside the new layout. The page should fill the available space (flex-1 overflow-hidden) not the full viewport.
+
+Same for lead-map.tsx — the map should fill the available content area not the full viewport.
+
+STEP 5 — Add mobile responsiveness.
+
+On screens smaller than lg (1024px):
+- Sidebar should be hidden by default
+- Add a hamburger menu button (Menu icon) fixed at top-left of the main content area: position top-3 left-3 z-50
+- Clicking hamburger opens sidebar as an overlay with a dark backdrop
+- Clicking backdrop or any nav link closes the overlay
+- Use a separate isMobileOpen state for this
+
+On lg and above:
+- Sidebar is always visible, collapsible but not hidden
+- No hamburger button shown
+
+Use Tailwind responsive prefixes (lg:) for this.
+
+STEP 6 — Add active route highlighting for nested routes.
+
+For routes that have sub-paths like /lead/:id and /inspect/:id, do not highlight any nav item for those routes (they are detail pages without nav context).
+
+For all other routes, use exact path matching with useLocation from wouter.
+
+STEP 7 — Delete or archive the old nav-bar.tsx.
+
+Rename client/src/components/nav-bar.tsx to client/src/components/nav-bar.tsx.bak or simply delete it since it is fully replaced by sidebar.tsx.
+
+
+FINAL CHECKS:
+- Make sure the app compiles with no TypeScript errors
+- Make sure all routes still work correctly
+- Make sure the sidebar collapse state persists on page refresh via localStorage
+- Make sure active route highlighting works correctly when navigating
+- Make sure the main content area scrolls independently of the sidebar
+- Make sure no page has horizontal overflow caused by the new layout
+- Make sure the lead-hunter page's internal layout (its own left sidebar + main panel) still works correctly inside the new outer layout
+- Test that the sidebar tooltips show correctly in collapsed mode
+- The sidebar should never cause the main content to overflow or scroll horizontally
+- Make sure the dev server starts successfully after all changes

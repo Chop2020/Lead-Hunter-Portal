@@ -1328,7 +1328,7 @@ export default function CommandCenter() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-background text-foreground overflow-hidden">
+    <div className="h-full flex flex-col bg-background text-foreground overflow-hidden">
       <header className="border-b border-border bg-card/50 backdrop-blur-sm shrink-0 z-20">
         <div className="px-3 sm:px-4 py-2 flex items-center justify-between">
           <div className="flex items-center gap-2 sm:gap-3">

@@ -150,7 +150,7 @@ function LoadingScreen() {
     return () => { cancelled = true; clearInterval(interval); };
   }, []);
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-white">
+    <div className="h-full flex items-center justify-center p-6 bg-white overflow-y-auto">
       <div className="max-w-sm w-full text-center space-y-10">
         <div className="relative w-20 h-20 mx-auto">
           <div className="absolute inset-0 rounded-full border-[3px] border-slate-100" />
@@ -219,7 +219,7 @@ function CountdownTimer({ expiresAt }: { expiresAt: string }) {
 function ResultsScreen({ result, onReset }: { result: EstimateResult; onReset: () => void }) {
   const hasQuickCash = !!result.quickCashOffer && result.quickCashOffer > 0;
   return (
-    <div className="min-h-screen bg-white flex flex-col">
+    <div className="h-full bg-white flex flex-col overflow-y-auto">
       {/* Header */}
       <div className="bg-slate-900 px-5 py-4 flex items-center justify-between">
         <div>
@@ -450,7 +450,7 @@ export default function SellPage() {
   const inputClass = "w-full rounded-xl px-4 py-3.5 text-slate-900 placeholder:text-slate-400 outline-none border border-slate-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all text-base font-medium bg-white";
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="h-full bg-slate-50 flex flex-col overflow-y-auto">
 
       {/* Top bar */}
       <div className="bg-white border-b border-slate-100 px-5 py-4">
