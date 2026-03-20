@@ -1,0 +1,719 @@
+I need you to fix three specific problems with how wholesale MMR price 
+is calculated on the Lead Hunter page. These are purely frontend/logic 
+changes — no schema changes, no new pages, no UI layout changes.
+
+CONTEXT:
+- MMR engine: client/src/lib/mmr.ts
+- MMR hook: client/src/hooks/use-mmr.ts  
+- Lead cards: client/src/components/leads-panel.tsx
+- The leads table has fields: make, model, year, mileage, price, 
+  title, vin, source, dealerName, aiReasoning, description, 
+  mmrAtTimeOfLead, mmrRetailAtTime, trim
+
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — Pass raw description not aiReasoning for condition extraction
+═══════════════════════════════════════════════════════════════
+
+PROBLEM: 
+The condition grade extractor scans listing text for keywords like 
+"salvage", "needs work", "one owner", "clean carfax" etc. But right 
+now lead.aiReasoning (an AI-generated motivation summary) is being 
+passed as the description. AI summaries contain phrases like "seller 
+appears motivated" which have zero condition keywords. So every single 
+vehicle defaults to condition grade 3.0 (average) regardless of actual 
+condition. A salvage title vehicle and a garage-kept one-owner get 
+identical wholesale numbers.
+
+FILE: client/src/hooks/use-mmr.ts
+
+Find the calcMmr call inside the useMmr hook.
+Find the parameter being passed as listingDescription.
+It currently looks like:
+  lead.aiReasoning ?? null,
+
+Replace that single line with this priority chain:
+  // Priority: raw listing text → scraped description → AI summary
+  // Raw listing text contains seller's own words with condition signals
+  // AI summaries are motivation analysis — not condition signals
+  (lead as any).rawDescription
+    ?? (lead as any).listingDescription  
+    ?? (lead as any).description
+    ?? (lead as any).bodyText
+    ?? lead.aiReasoning
+    ?? null,
+
+Also update the listingTitle parameter to include trim if available:
+Find the line passing lead.title and change it to:
+  // Include trim in title scan for condition signals
+  [lead.title, (lead as any).trim, (lead as any).features]
+    .filter(Boolean)
+    .join(" ") || null,
+
+After making this change the condition extractor will:
+- Grade salvage/flood/frame damage vehicles at 1.5
+- Grade "needs work" / "check engine" vehicles at 2.2  
+- Grade clean title / one owner / garage kept at 4.0
+- Grade "like new" / "showroom" / "low miles" at 4.8
+- Only default to 3.0 when truly no condition signals found
+
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — Add trim-level boosts to calcMmr
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+A 2021 Tacoma TRD Pro 4x4 and a 2021 Tacoma SR 2WD base both get 
+the same 1.18 Tacoma model boost. The TRD Pro wholesales for roughly 
+$7,000-$9,000 more. The model boost handles the nameplate but not 
+the trim level. Every lead that has a trim field populated is being 
+undervalued or overvalued depending on whether it's a premium or 
+base trim.
+
+FILE: client/src/lib/mmr.ts
+
+STEP 2A — Add a TRIM_BOOSTS table after the MODEL_BOOSTS constant:
+
+const TRIM_BOOSTS: Record<string, number> = {
+  // Performance / flagship trims — significant premium
+  "TRD Pro":          1.14,
+  "Raptor":           1.24,
+  "Raptor R":         1.35,
+  "Shelby GT500":     1.35,
+  "Shelby GT350":     1.28,
+  "Hellcat":          1.22,
+  "Redeye":           1.28,
+  "Scat Pack":        1.10,
+  "392":              1.12,
+  "Rubicon":          1.18,
+  "Xtreme":           1.08,
+  "ZR2":              1.15,
+  "Colorado ZR2":     1.15,
+  "Trail Boss":       1.06,
+  "AT4X":             1.14,
+  "Denali Ultimate":  1.12,
+  "Denali":           1.08,
+  "High Country":     1.10,
+  "King Ranch":       1.08,
+  "Platinum":         1.10,
+  "Limited":          1.06,
+  "Lariat":           1.05,
+  "Laramie Longhorn": 1.10,
+  "Laramie":          1.06,
+  "Big Horn":         1.02,
+  "Lone Star":        1.02,
+
+  // Sport / performance packages
+  "TRD Off Road":     1.06,
+  "TRD Sport":        1.04,
+  "TRD SR5":          1.02,
+  "F Sport":          1.06,
+  "AMG":              1.18,
+  "AMG Line":         1.06,
+  "M Sport":          1.08,
+  "M Competition":    1.15,
+  "S Line":           1.06,
+  "S Line Plus":      1.08,
+  "Black Line":       1.04,
+  "R Line":           1.04,
+  "GTI":              1.08,
+  "Golf R":           1.15,
+  "ST":               1.08,
+  "ST-Line":          1.04,
+  "N Line":           1.06,
+  "N":                1.14,
+  "Type R":           1.20,
+  "Integra Type S":   1.18,
+  "WRX STI":          1.14,
+  "WRX":              1.06,
+  "BRZ tS":           1.06,
+  "Stinger GT":       1.06,
+  "Stinger GT2":      1.10,
+
+  // Luxury / top trims
+  "Sahara":           1.08,
+  "Sahara 4xe":       1.10,
+  "4xe":              1.08,
+  "Overland":         1.06,
+  "Summit":           1.08,
+  "Summit Reserve":   1.10,
+  "Trailhawk":        1.06,
+  "Meridian":         1.04,
+  "Touring":          1.06,
+  "Touring L":        1.08,
+  "EX-L":             1.05,
+  "EX":               1.03,
+  "Sport Touring":    1.05,
+  "Elite":            1.08,
+  "Prestige":         1.08,
+  "Premium":          1.04,
+  "Signature":        1.08,
+  "Black Label":      1.10,
+  "Reserve":          1.06,
+  "Advance":          1.06,
+  "Technology":       1.04,
+  "Pinnacle":         1.10,
+  "Calligraphy":      1.08,
+  "Palisade Calligraphy": 1.08,
+  "Genesis":          1.04,
+  "XSE":              1.04,
+  "XLE":              1.03,
+  "XLE Premium":      1.05,
+  "TRD":              1.04,
+
+  // EV performance trims
+  "Performance":      1.10,
+  "Long Range":       1.06,
+  "Plaid":            1.15,
+  "AWD":              1.04,
+  "Dual Motor":       1.06,
+  "GT":               1.08,
+  "GT Performance":   1.12,
+  "e-tron S":         1.08,
+  "e-tron GT":        1.06,
+
+  // Base / entry trims — slight discount
+  "Base":             0.96,
+  "SR":               0.97,
+  "L":                0.96,
+  "LS":               0.97,
+  "LT":               0.98,
+  "S":                0.98,
+  "SE":               0.99,
+  "XL":               0.97,
+  "STX":              0.98,
+  "Regular Cab":      0.96,
+  "Work Truck":       0.95,
+  "WT":               0.95,
+  "Fleet":            0.92,
+};
+
+STEP 2B — Add a helper function after TRIM_BOOSTS:
+
+function getTrimBoost(trim: string | null | undefined): number {
+  if (!trim) return 1.0;
+  
+  const t = trim.trim();
+  
+  // Exact match first
+  if (TRIM_BOOSTS[t]) return TRIM_BOOSTS[t];
+  
+  // Case-insensitive exact match
+  const lower = t.toLowerCase();
+  const exactKey = Object.keys(TRIM_BOOSTS).find(
+    k => k.toLowerCase() === lower
+  );
+  if (exactKey) return TRIM_BOOSTS[exactKey];
+  
+  // Partial match — check if trim contains a known boost key
+  // Use the highest matching boost found (most specific wins)
+  let bestBoost = 1.0;
+  let bestMatchLength = 0;
+  
+  for (const [key, boost] of Object.entries(TRIM_BOOSTS)) {
+    if (
+      lower.includes(key.toLowerCase()) && 
+      key.length > bestMatchLength
+    ) {
+      bestBoost = boost;
+      bestMatchLength = key.length;
+    }
+  }
+  
+  return bestBoost;
+}
+
+STEP 2C — Update the calcMmr function signature to accept trim:
+
+Change from:
+  export function calcMmr(
+    make: string,
+    model: string,
+    year: number,
+    mileage: number,
+    askingPrice?: number | null,
+    conditionGrade?: number | null,
+    listingTitle?: string | null,
+    listingDescription?: string | null,
+    location?: string | null,
+    daysOnMarket?: number | null,
+  ): MmrResult | null {
+
+Change to:
+  export function calcMmr(
+    make: string,
+    model: string,
+    year: number,
+    mileage: number,
+    askingPrice?: number | null,
+    conditionGrade?: number | null,
+    listingTitle?: string | null,
+    listingDescription?: string | null,
+    location?: string | null,
+    daysOnMarket?: number | null,
+    trim?: string | null,
+  ): MmrResult | null {
+
+STEP 2D — Apply trim boost inside calcMmr.
+Find the line that applies MODEL_BOOSTS:
+  base *= MODEL_BOOSTS[model] || 1.0;
+
+Add the trim boost on the very next line:
+  // Apply trim boost on top of model boost
+  // Trim boost is multiplicative — a Tacoma TRD Pro gets
+  // base × 1.18 (Tacoma) × 1.14 (TRD Pro) = × 1.345
+  const trimBoost = getTrimBoost(trim);
+  base *= trimBoost;
+
+Also add trimBoost to the MmrResult interface so callers can see 
+what was applied:
+
+In the MmrResult interface add:
+  trimBoost: number;
+
+In the return statement add:
+  trimBoost: trimBoost,
+
+STEP 2E — Update use-mmr.ts to pass trim to calcMmr.
+
+Find the calcMmr call in use-mmr.ts.
+Add trim as the last parameter:
+
+  calcMmr(
+    lead.make,
+    lead.model,
+    lead.year,
+    lead.mileage,
+    lead.price ?? null,
+    (lead as any).mmrConditionGrade ?? null,
+    [lead.title, (lead as any).trim, (lead as any).features]
+      .filter(Boolean).join(" ") || null,
+    (lead as any).rawDescription
+      ?? (lead as any).listingDescription
+      ?? (lead as any).description
+      ?? (lead as any).bodyText
+      ?? lead.aiReasoning
+      ?? null,
+    (lead as any).location
+      ?? lead.dealerName
+      ?? null,
+    daysOnMarket,
+    (lead as any).trim ?? null,   // ← ADD THIS
+  );
+
+STEP 2F — Also update server/lib/mmr-engine.ts to match.
+The server-side MMR engine must stay in sync with the client version.
+Apply the exact same changes to server/lib/mmr-engine.ts:
+- Add TRIM_BOOSTS constant (identical)
+- Add getTrimBoost function (identical)
+- Update calcMmr signature to accept trim parameter
+- Apply trim boost after model boost
+- Add trimBoost to return value
+
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — Show stamped MMR as primary, live as secondary
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The wholesale price shown on the lead card is always a live 
+recalculation. This means:
+- The number changes every time you look at it (seasonal drift)
+- It doesn't match what the calibration system recorded
+- A lead found in January shows a different wholesale in March
+
+Once the stamping prompt has run and mmrAtTimeOfLead is populated,
+we should show that as the primary number since it represents what 
+the market was when you found the deal.
+
+FILE: client/src/components/leads-panel.tsx
+
+STEP 3A — Update the MMR row in LeadCard.
+
+Find this block in LeadCard (the inline MMR display row):
+  {mmr && (
+    <div className="pl-6 flex items-center gap-2 flex-wrap text-xs mt-1">
+      <span className="text-muted-foreground">MMR:</span>
+      <span className="font-bold font-mono text-primary">
+        ${mmr.mmr.toLocaleString()}
+      </span>
+      ...
+
+Replace the entire MMR row with this updated version:
+
+  {mmr && (
+    <div className="pl-6 flex items-center gap-2 flex-wrap 
+      text-xs mt-1">
+      
+      {/* Show stamped MMR if available, live calc as fallback */}
+      <span className="text-muted-foreground">MMR:</span>
+      <span className="font-bold font-mono text-primary">
+        ${(
+          (lead as any).mmrAtTimeOfLead || mmr.mmr
+        ).toLocaleString()}
+      </span>
+      
+      {/* Show live calc drift if stamped value exists and differs */}
+      {(lead as any).mmrAtTimeOfLead && 
+       Math.abs(mmr.mmr - (lead as any).mmrAtTimeOfLead) > 200 && (
+        <span className={`text-[10px] font-mono ${
+          mmr.mmr > (lead as any).mmrAtTimeOfLead
+            ? "text-emerald-400"
+            : "text-amber-400"
+        }`}>
+          {mmr.mmr > (lead as any).mmrAtTimeOfLead ? "↑" : "↓"}
+          ${Math.abs(
+            mmr.mmr - (lead as any).mmrAtTimeOfLead
+          ).toLocaleString()} now
+        </span>
+      )}
+      
+      <span className="text-muted-foreground">
+        · Retail ~${(
+          (lead as any).mmrRetailAtTime || mmr.retail
+        ).toLocaleString()}
+      </span>
+      
+      {lead.price && mmr.gap !== 0 && (
+        <span className={`font-semibold ${
+          mmr.gap > 0 ? "text-emerald-400" : "text-red-400"
+        }`}>
+          {mmr.gap > 0
+            ? `↓ $${mmr.gap.toLocaleString()} under retail`
+            : `↑ $${Math.abs(mmr.gap).toLocaleString()} over retail`
+          }
+        </span>
+      )}
+      
+      {mmr.verdictLabel && (
+        <span className={`font-bold uppercase tracking-wide 
+          ${mmr.verdictColor}`}>
+          · {mmr.verdictLabel}
+        </span>
+      )}
+      
+      {/* Show trim boost if significant */}
+      {mmr.trimBoost && mmr.trimBoost !== 1.0 && (
+        <span className={`text-[10px] ${
+          mmr.trimBoost > 1.0 
+            ? "text-emerald-400/70" 
+            : "text-red-400/70"
+        }`}>
+          ({mmr.trimBoost > 1.0 ? "+" : ""}
+          {Math.round((mmr.trimBoost - 1) * 100)}% trim)
+        </span>
+      )}
+    </div>
+  )}
+
+STEP 3B — Update the flip estimator in LeadCard to use stamped MMR.
+
+In LeadCard find the inline flip calc that looks like:
+  const flip = calcFlipEstimate(
+    lead.price, mmr.mmr, mmr.retail, ...
+  )
+
+Update it to prefer stamped values:
+  const flip = calcFlipEstimate(
+    lead.price,
+    (lead as any).mmrAtTimeOfLead || mmr.mmr,
+    (lead as any).mmrRetailAtTime  || mmr.retail,
+    mmr.conditionGrade,
+    lead.mileage ?? undefined,
+    lead.year    ?? undefined,
+    lead.source  ?? null,
+    null,
+  );
+
+STEP 3C — Update calcSniperScore to use stamped retail.
+
+Find the calcSniperScore function.
+Update the retail variable to prefer stamped value:
+
+  function calcSniperScore(
+    lead: Lead, 
+    mmr?: MmrResult | null
+  ): { score: number; verdict: string; cls: string } | null {
+    const price = lead.price;
+    const retail =
+      (lead as any).mmrRetailAtTime ||  // ← ADD THIS FIRST
+      mmr?.retail ||
+      (lead as any).adjMmrManual ||
+      (lead as any).retailCeiling ||
+      (lead as any).marketValue ||
+      (lead as any).estimateHigh;
+    if (!price || !retail || retail <= 0) return null;
+    const score = Math.round((price / retail) * 100);
+    if (score < 75) return { 
+      score, verdict: "SNIPE IT",  
+      cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" 
+    };
+    if (score < 85) return { 
+      score, verdict: "GOOD DEAL", 
+      cls: "bg-blue-500/20 text-blue-300 border-blue-500/40" 
+    };
+    if (score < 95) return { 
+      score, verdict: "FAIR",      
+      cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" 
+    };
+    return { 
+      score, verdict: "RISK",      
+      cls: "bg-red-500/20 text-red-400 border-red-500/40" 
+    };
+  }
+
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — Add powertrain boost for 4WD / AWD / V8
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+A 2WD base truck and a 4WD truck of the same model have meaningfully 
+different wholesale values. 4WD/AWD commands a consistent premium 
+at auction. This is separate from trim level — it's a drivetrain 
+premium that exists even within the same trim.
+
+FILE: client/src/lib/mmr.ts
+
+STEP 4A — Add a getDrivetrainBoost helper after getTrimBoost:
+
+function getDrivetrainBoost(
+  title: string | null | undefined,
+  trim: string | null | undefined,
+  vType: string,
+): number {
+  const text = `${title || ""} ${trim || ""}`.toLowerCase();
+  
+  // 4WD/AWD commands a premium on trucks and SUVs
+  // Not applicable to EVs (all AWD by default)
+  // Not applicable to sports cars
+  if (vType === "ev" || vType === "conv") return 1.0;
+  
+  const is4WD = 
+    text.includes("4wd") ||
+    text.includes("4x4") ||
+    text.includes("four wheel drive") ||
+    text.includes("4-wheel drive");
+    
+  const isAWD =
+    text.includes("awd") ||
+    text.includes("all wheel drive") ||
+    text.includes("all-wheel drive");
+    
+  const is2WD =
+    text.includes("2wd") ||
+    text.includes("2x4") ||
+    text.includes("two wheel drive") ||
+    text.includes("rear wheel drive") ||
+    text.includes("rwd") ||
+    text.includes("fwd") ||
+    text.includes("front wheel drive");
+
+  if (vType === "truck") {
+    if (is4WD)  return 1.06; // 4WD trucks are significantly more valuable
+    if (is2WD)  return 0.94; // 2WD trucks are worth notably less
+    return 1.0; // unknown — no adjustment
+  }
+  
+  if (vType === "suv") {
+    if (is4WD || isAWD) return 1.04; // AWD SUVs command a small premium
+    if (is2WD)          return 0.97; // FWD SUVs worth a bit less
+    return 1.0;
+  }
+  
+  if (vType === "sedan") {
+    if (isAWD) return 1.03; // AWD sedan (Subaru, Audi quattro etc)
+    return 1.0;
+  }
+  
+  return 1.0;
+}
+
+STEP 4B — Apply drivetrain boost inside calcMmr.
+After the trim boost line:
+  base *= trimBoost;
+
+Add:
+  // Drivetrain premium — 4WD trucks worth significantly more than 2WD
+  const driveBoost = getDrivetrainBoost(listingTitle, trim, vType);
+  base *= driveBoost;
+
+Add driveBoost to MmrResult interface:
+  driveBoost: number;
+
+Add to return statement:
+  driveBoost: driveBoost,
+
+STEP 4C — Apply same changes to server/lib/mmr-engine.ts.
+Add getDrivetrainBoost function identically.
+Apply driveBoost after trimBoost in calcMmr.
+Add driveBoost to return value.
+
+STEP 4D — Show drivetrain boost on lead card if significant.
+In the MMR row in LeadCard, after the trim boost display add:
+
+  {mmr.driveBoost && mmr.driveBoost !== 1.0 && (
+    <span className={`text-[10px] ${
+      mmr.driveBoost > 1.0 
+        ? "text-emerald-400/70" 
+        : "text-red-400/70"
+    }`}>
+      ({mmr.driveBoost > 1.0 ? "+" : ""}
+      {Math.round((mmr.driveBoost - 1) * 100)}% 
+      {mmr.driveBoost > 1.0 ? "4WD" : "2WD"})
+    </span>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FIX 5 — Add engine size boost for V8 / diesel / high output
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+A V8 F-150 wholesales meaningfully higher than a V6 EcoBoost F-150
+of the same trim and year. Engine configuration is a real MMR factor
+particularly for trucks and muscle cars.
+
+FILE: client/src/lib/mmr.ts
+
+STEP 5A — Add getEngineBoost helper after getDrivetrainBoost:
+
+function getEngineBoost(
+  title: string | null | undefined,
+  trim: string | null | undefined,
+  description: string | null | undefined,
+  vType: string,
+): number {
+  const text = `${title || ""} ${trim || ""} ${description || ""}`
+    .toLowerCase();
+  
+  // Only applies to trucks, SUVs, and sports/muscle cars
+  if (vType === "ev") return 1.0;
+  
+  // Diesel premium — diesel trucks command significant premium
+  const isDiesel =
+    text.includes("diesel") ||
+    text.includes("duramax") ||
+    text.includes("powerstroke") ||
+    text.includes("cummins") ||
+    text.includes("6.7") ||
+    text.includes("6.6");
+    
+  if (isDiesel && (vType === "truck" || vType === "suv")) {
+    return 1.10; // Diesel trucks are 10% more valuable at wholesale
+  }
+
+  // V8 premium for trucks and muscle
+  const isV8 =
+    text.includes("v8") ||
+    text.includes("5.0") ||
+    text.includes("5.7") ||
+    text.includes("6.2") ||
+    text.includes("6.4") ||
+    text.includes("392") ||
+    text.includes("hemi");
+    
+  if (isV8 && vType === "truck")  return 1.05;
+  if (isV8 && vType === "conv")   return 1.06;
+  if (isV8 && vType === "suv")    return 1.03;
+
+  // High output / supercharged
+  const isSupercharged =
+    text.includes("supercharged") ||
+    text.includes("supercharger") ||
+    text.includes("hellcat") ||
+    text.includes("shelby") ||
+    text.includes("gt500") ||
+    text.includes("gt350");
+    
+  if (isSupercharged) return 1.08;
+
+  // Hybrid premium on certain models
+  const isHybrid =
+    text.includes("hybrid") ||
+    text.includes("powerboost") ||
+    text.includes("isimhybrid");
+    
+  if (isHybrid && vType === "truck") return 1.04;
+  if (isHybrid && vType === "suv")   return 1.03;
+  if (isHybrid && vType === "sedan") return 1.02;
+
+  // 4-cylinder in a truck — slight discount
+  const is4cyl =
+    (text.includes("4 cylinder") ||
+     text.includes("4-cylinder") ||
+     text.includes("2.3") ||
+     text.includes("2.5l") ||
+     text.includes("i4")) &&
+    vType === "truck";
+    
+  if (is4cyl) return 0.97;
+
+  return 1.0;
+}
+
+STEP 5B — Apply engine boost inside calcMmr after driveBoost:
+  const engineBoost = getEngineBoost(
+    listingTitle, trim, listingDescription, vType
+  );
+  base *= engineBoost;
+
+Add engineBoost to MmrResult interface:
+  engineBoost: number;
+
+Add to return statement:
+  engineBoost: engineBoost,
+
+STEP 5C — Apply same changes to server/lib/mmr-engine.ts.
+
+STEP 5D — Show engine boost on lead card if significant.
+In the MMR row after the drivetrain boost display add:
+
+  {mmr.engineBoost && mmr.engineBoost !== 1.0 && (
+    <span className={`text-[10px] ${
+      mmr.engineBoost > 1.0 
+        ? "text-emerald-400/70" 
+        : "text-amber-400/70"
+    }`}>
+      ({mmr.engineBoost > 1.0 ? "+" : ""}
+      {Math.round((mmr.engineBoost - 1) * 100)}% 
+      {mmr.engineBoost >= 1.08 ? "V8/Diesel" : 
+       mmr.engineBoost >= 1.04 ? "V8" : "Hybrid"})
+    </span>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Do not change any UI layouts, page structures, or navigation
+- Do not change any database schema or API routes
+- Do not add any new pages
+- Make sure all changes to calcMmr signature are backward 
+  compatible — all new parameters are optional with ?? null
+- Make sure server/lib/mmr-engine.ts stays identical to 
+  client/src/lib/mmr.ts in all valuation logic
+- Make sure getTrimBoost handles null/undefined gracefully 
+  and always returns a number
+- Make sure getDrivetrainBoost handles null/undefined gracefully
+- Make sure getEngineBoost handles null/undefined gracefully
+- Make sure the stamped vs live MMR display in LeadCard only 
+  shows the drift indicator when the difference exceeds $200
+  (avoid showing trivial drift from rounding)
+- Verify the MmrResult interface has all new fields: 
+  trimBoost, driveBoost, engineBoost
+- Make sure calcFlipEstimate callers in leads-panel.tsx are 
+  updated to use stamped MMR values where available
+- After changes, a 2021 F-150 Lariat 4WD V8 should score 
+  meaningfully higher than a 2021 F-150 XL 2WD 4-cylinder
+  Test this mentally: 
+    Base Toyota $28k → Ford $28k
+    × F-150 boost 1.12 = $31,360
+    × Lariat trim 1.05 = $32,928
+    × 4WD boost 1.06  = $34,904
+    × V8 boost 1.05   = $36,649
+    vs XL 2WD 4cyl:
+    $28k × 1.12 × 0.97(XL) × 0.94(2WD) × 0.97(4cyl) = $27,850
+    Difference: ~$8,800 — realistic for this spread
