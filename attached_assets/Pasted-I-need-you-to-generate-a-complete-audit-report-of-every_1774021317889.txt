@@ -1,0 +1,57 @@
+I need you to generate a complete audit report of every valuation and scoring system in this app. Do not change any code. Only read files and output a detailed report.
+
+Please read and summarize the logic from each of these files:
+
+1. client/src/lib/mmr.ts
+   - List every factor used in calcMmr
+   - Show the exact depreciation curve values
+   - Show the exact mileage rates per segment
+   - Show the seasonal multipliers
+   - Show all model boosts
+   - Show regional multipliers
+   - Show condition grade multiplier formula
+   - Show DOM penalty thresholds
+   - Show the retail margin formula
+
+2. client/src/lib/flip-estimator.ts
+   - List every cost component and how it is calculated
+   - Show recon estimates per condition grade
+   - Show the verdict thresholds (what net profit = strong vs viable etc)
+   - Show the ROI formula
+
+3. client/src/components/leads-panel.tsx
+   - Show the exact calcSniperScore logic and thresholds
+   - Show the DealScoreBar thresholds and labels
+   - Show the MotivationBar thresholds and colors
+   - Show the sentinelScoreLabel thresholds
+   - Show the hibidUrgencyBadge time thresholds
+
+4. client/src/hooks/use-mmr.ts
+   - Show exactly what parameters are passed to calcMmr
+   - Show how daysOnMarket is calculated
+   - Show how location is determined
+
+5. Any other valuation, scoring, or pricing logic found in:
+   client/src/pages/appraisal-tool.tsx
+   client/src/pages/classic-valuator.tsx
+   client/src/pages/quick-scan.tsx
+   server/ (any server-side scoring or valuation logic)
+
+OUTPUT FORMAT:
+For each system produce a section like this:
+
+=== SYSTEM NAME ===
+File: [path]
+Purpose: [what it does]
+Inputs: [what data it needs]
+Formula/Logic: [exact numbers and thresholds]
+Known gaps: [what data is missing or assumed]
+Accuracy risk: LOW / MEDIUM / HIGH
+Reason for risk rating: [explanation]
+
+At the end produce an OVERALL ACCURACY ASSESSMENT with:
+- Which system is most accurate and why
+- Which system is least accurate and why  
+- Top 5 specific improvements ranked by impact on accuracy
+- Data we are currently missing that would most improve accuracy
+- Any conflicts or inconsistencies between the different valuation systems
