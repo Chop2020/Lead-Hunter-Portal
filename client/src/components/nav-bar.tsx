@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useState } from "react";
 import {
   Crosshair, Star, LayoutDashboard, LayoutGrid, ShieldAlert,
-  Car, Gavel, ScanLine, AlertTriangle, Tag, Settings, Menu, X, Sparkles, MapPin, Bell,
+  Car, Gavel, ScanLine, AlertTriangle, Tag, Settings, Menu, X, Sparkles, MapPin, Bell, BarChart2,
 } from "lucide-react";
 
 interface NavItem {
@@ -26,7 +26,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Lead Map",       href: "/map",              icon: MapPin,        accent: "text-cyan-400" },
   { label: "Sell Page",      href: "/sell",             icon: Tag },
   { label: "Sell Wizard",    href: "/sell_wizard.html", icon: Sparkles, external: true, accent: "text-orange-400" },
-  { label: "Alerts",         href: "/watchlist",        icon: Bell,     accent: "text-orange-300" },
+  { label: "Alerts",         href: "/watchlist",        icon: Bell,          accent: "text-orange-300" },
+  { label: "Calibration",    href: "/calibration",      icon: BarChart2,     accent: "text-violet-400" },
+  { label: "Auction Import", href: "/auction",          icon: Gavel,         accent: "text-amber-400" },
 ];
 
 export default function NavBar() {

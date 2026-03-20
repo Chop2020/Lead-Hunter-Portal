@@ -24,6 +24,12 @@ The application features a React, TypeScript, Vite, and `shadcn/ui` based fronte
     -   **Tier 2B – VIN Auto-Extraction**: `server/lib/vin-extractor.ts` auto-extracts 17-char VINs from listing title+description. VIN ✓ badge on cards; VIN display with Copy + NHTSA Decode link in detail specs grid.
     -   **Tier 2C – Market Comps Engine**: `GET /api/leads/:id/comps` returns similar sold listings. `useComps` hook. Detail panel shows avg/min/max market prices, vs-avg delta, and up to 4 recent comps.
     -   **Tier 2D – Watchlist/Deal Alerts**: `watchlist_items` table; `POST/GET/PATCH/DELETE /api/watchlist` routes; `checkWatchlistMatches()` fires after every scrape and broadcasts matches via WebSocket audit feed. `/watchlist` page with full alert CRUD UI and Min Deal Score slider.
+-   **Business Intelligence Engine (Tier 3)**:
+    -   **Tier 3A – Flip Profit Estimator**: `client/src/lib/flip-estimator.ts` (`calcFlipEstimate`) — computes estimated net profit, ROI, total investment, and itemized P&L breakdown for any lead. Verdict tiers: STRONG FLIP / VIABLE FLIP / TIGHT MARGIN / PASS. Card shown in lead detail view and compact inline line under each LeadCard.
+    -   **Tier 3B – MMR Heat Map**: Lead Map (`/map`) pins are now colored by MMR deal quality: emerald = SNIPE IT, blue = GOOD DEAL, orange = FAIR, red = HOT, amber = Classic. Legend overlaid. Powered by `calcMmr` with `dealerName` + `aiReasoning` from the API.
+    -   **Tier 3C – Historical Accuracy Tracking**: Outcome tracking schema fields on leads (`actualPurchasePrice`, `actualSalePrice`, `actualReconCost`, `actualNetProfit`, `mmrAtTimeOfLead`, `mmrAccuracyPct`, `outcomeRecordedAt`). "Record Outcome" button + dialog in lead detail panel. `POST /api/leads/:id/outcome` route stores actuals and auto-computes accuracy %.
+    -   **Tier 3D – MMR Calibration Dashboard**: `/calibration` page with stats cards (avg MMR accuracy, avg deal profit, win rate, total deals) and full deal history table. `GET /api/mmr/calibration` aggregates all outcome-recorded leads.
+    -   **Tier 3E – Auction Run List Importer**: `/auction` page with CSV drag-and-drop upload. Auto-detects Year/Make/Model/Price/Mileage/VIN/Location columns from any auction format (Manheim, Adesa, HiBid, OPENLANE). Imports all rows as `AUCTION_IMPORT` source leads into the pipeline. Row expansion shows raw CSV fields.
 -   **Communication**: Integrated SMS messaging via Twilio for lead communication.
 -   **Dealer Command Dashboard**: A centralized dashboard consolidating various lead types (street, auction) and appraisal valuations. It features an Evaluation Grid with profit spread, Risk Factor, and a Margin Meter (Deal Score), and a Triage Deal Sheet with AI damage tags and a Net Offer Calculator. The Arbitrage Engine highlights "High-Value Deals."
 -   **Live Inspection Tool & Legal Engine**: A mobile-optimized page for on-site inspections, featuring real-time offer adjustments, a digital signature pad, and automatic generation of Bill of Sale PDFs, moving leads to `BoughtInventory` status.
@@ -48,12 +54,16 @@ The application features a React, TypeScript, Vite, and `shadcn/ui` based fronte
 -   `client/src/pages/lead-hunter.tsx` — Lead Hunter with HiBid multi-keyword support.
 -   `client/src/pages/classic-hunter.tsx` — Classic Hunter with HiBid multi-keyword support.
 -   `client/src/pages/watchlist.tsx` — Deal Alerts / Watchlist management page (`/watchlist`).
--   `client/src/components/leads-panel.tsx` — Lead detail panel with MMR card, price history, comps, VIN.
+-   `client/src/components/leads-panel.tsx` — Lead detail panel with MMR card, price history, comps, VIN, Flip P&L, Record Outcome.
 -   `client/src/pages/appraisal-tool.tsx` — Full appraisal tool (Single-View Toolbox removed).
 -   `client/src/pages/sell.tsx` — Public /sell wizard.
--   `server/routes.ts` — All API routes.
--   `server/storage.ts` — Database storage interface.
--   `shared/schema.ts` — Drizzle ORM schema (includes `auction_comps`, `watchlist_items` tables; price drop fields on `leads`).
+-   `client/src/lib/flip-estimator.ts` — Tier 3A Flip Profit Estimator (`calcFlipEstimate`).
+-   `client/src/pages/mmr-calibration.tsx` — Tier 3D MMR Calibration Dashboard at `/calibration`.
+-   `client/src/pages/auction-importer.tsx` — Tier 3E Auction Run List Importer at `/auction`.
+-   `client/src/pages/lead-map.tsx` — Lead Map with Tier 3B MMR Heat Map pin coloring.
+-   `server/routes.ts` — All API routes (includes `POST /api/leads/:id/outcome`, `GET /api/mmr/calibration`).
+-   `server/storage.ts` — Database storage interface (`updateLeadOutcome`, `getLeadsWithOutcome`).
+-   `shared/schema.ts` — Drizzle ORM schema (includes `auction_comps`, `watchlist_items` tables; price drop + outcome fields on `leads`).
 
 # External Dependencies
 

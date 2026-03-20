@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { MapPin, RefreshCw, Filter, Car, Star, Zap, CircleDot, Info } from "lucide-react";
+import { MapPin, RefreshCw, Filter, Car, Star, Zap, CircleDot, Info, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { calcMmr } from "@/lib/mmr";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface MapLead {
@@ -15,6 +16,7 @@ interface MapLead {
   estimateLow: number | null;
   estimateHigh: number | null;
   location: string | null;
+  dealerName: string | null;
   pipelineStatus: string | null;
   source: string;
   isHot: boolean;
@@ -22,6 +24,7 @@ interface MapLead {
   mileage: number | null;
   url: string | null;
   createdAt: string;
+  aiReasoning: string | null;
 }
 
 interface Scrape {
@@ -396,15 +399,41 @@ function MapCanvas({
         const isHot     = lead.isHot;
         const hasOffer  = !!(lead.estimateLow || lead.estimateHigh);
 
-        const color = isClassic ? "#f59e0b" : isHot ? "#ef4444" : hasOffer ? "#f97316" : "#9ca3af";
-        const size  = isClassic || isHot ? 14 : hasOffer ? 12 : 10;
-        const glow  = isClassic
-          ? "0 0 10px rgba(245,158,11,0.9)"
-          : isHot
-            ? "0 0 10px rgba(239,68,68,0.9)"
-            : hasOffer
-              ? "0 0 6px rgba(249,115,22,0.6)"
-              : "none";
+        // MMR-based heat map coloring
+        let color = "#9ca3af";
+        let size  = 10;
+        let glow  = "none";
+
+        if (isClassic) {
+          color = "#f59e0b"; size = 14; glow = "0 0 10px rgba(245,158,11,0.9)";
+        } else if (lead.price && lead.year && lead.make && lead.model && lead.mileage) {
+          const mmrResult = calcMmr(
+            lead.make,
+            lead.model,
+            lead.year,
+            lead.mileage,
+            lead.price,
+            null,
+            lead.title,
+            lead.aiReasoning,
+            lead.dealerName,
+          );
+          if (mmrResult && (mmrResult.verdict === "snipe" || mmrResult.gap > 2000)) {
+            color = "#10b981"; size = 14; glow = "0 0 12px rgba(16,185,129,0.9)";
+          } else if (mmrResult && (mmrResult.verdict === "good" || mmrResult.gap > 500)) {
+            color = "#3b82f6"; size = 12; glow = "0 0 8px rgba(59,130,246,0.7)";
+          } else if (mmrResult && (mmrResult.verdict === "fair" || mmrResult.gap > -500)) {
+            color = "#f97316"; size = 11; glow = "0 0 6px rgba(249,115,22,0.5)";
+          } else if (isHot) {
+            color = "#ef4444"; size = 13; glow = "0 0 10px rgba(239,68,68,0.9)";
+          } else {
+            color = "#6b7280"; size = 10; glow = "none";
+          }
+        } else if (isHot) {
+          color = "#ef4444"; size = 13; glow = "0 0 10px rgba(239,68,68,0.9)";
+        } else if (hasOffer) {
+          color = "#f97316"; size = 12; glow = "0 0 6px rgba(249,115,22,0.6)";
+        }
 
         const icon = L.divIcon({
           html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid rgba(255,255,255,0.85);box-shadow:${glow};cursor:pointer"></div>`,
@@ -452,7 +481,7 @@ export default function LeadMap() {
     streetLeads: MapLead[];
     auctionLeads: MapLead[];
     valuationLeads: MapLead[];
-  }>({ queryKey: ["/api/dashboard"] });
+  }>({ queryKey: ["/api/dashboard/data"] });
 
   const { data: scrapesData } = useQuery<Scrape[]>({ queryKey: ["/api/scrapes"] });
 
@@ -540,13 +569,15 @@ export default function LeadMap() {
           );
         })}
 
-        {/* Legend */}
+        {/* MMR Heat Map Legend */}
         <div className="ml-auto hidden sm:flex items-center gap-3 text-[10px] text-muted-foreground">
+          <span className="font-medium text-muted-foreground/70 mr-1">MMR Heat:</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-emerald-500 inline-block border border-white/30"></span> Snipe It</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-blue-500 inline-block border border-white/30"></span> Good Deal</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500 inline-block border border-white/30"></span> Fair</span>
           <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-red-500 inline-block border border-white/30"></span> HOT</span>
           <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-amber-500 inline-block border border-white/30"></span> Classic</span>
-          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-orange-500 inline-block border border-white/30"></span> Appraised</span>
-          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-gray-400 inline-block border border-white/30"></span> Regular</span>
-          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-blue-500 inline-block border border-white/50"></span> HQ</span>
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-gray-500 inline-block border border-white/30"></span> No Data</span>
           <span className="flex items-center gap-1"><span className="w-8 border-t-2 border-dashed border-orange-500/60 inline-block"></span> Search Zone</span>
         </div>
       </div>

@@ -20,6 +20,8 @@ import TriagePage from "@/pages/triage";
 import InspectPage from "@/pages/inspect";
 import LeadMap from "@/pages/lead-map";
 import Watchlist from "@/pages/watchlist";
+import MmrCalibration from "@/pages/mmr-calibration";
+import AuctionImporter from "@/pages/auction-importer";
 import { useEffect } from "react";
 import NavBar from "@/components/nav-bar";
 
@@ -42,6 +44,8 @@ function Router() {
       <Route path="/inspect/:id" component={InspectPage} />
       <Route path="/map" component={LeadMap} />
       <Route path="/watchlist" component={Watchlist} />
+      <Route path="/calibration" component={MmrCalibration} />
+      <Route path="/auction" component={AuctionImporter} />
       <Route component={NotFound} />
     </Switch>
   );

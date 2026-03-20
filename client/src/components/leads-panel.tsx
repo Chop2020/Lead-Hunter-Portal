@@ -16,6 +16,7 @@ import { useLocation } from "wouter";
 import { useMmr } from "@/hooks/use-mmr";
 import type { MmrResult } from "@/lib/mmr";
 import { useComps } from "@/hooks/use-comps";
+import { calcFlipEstimate } from "@/lib/flip-estimator";
 import {
   Flame,
   ExternalLink,
@@ -311,6 +312,28 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
 
   const detailMmr = useMmr((detailLead ?? {}) as Lead);
   const comps = useComps(detailLead);
+  const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
+  const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
+
+  const recordOutcomeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/leads/${detailLead?.id}/outcome`, {
+        actualPurchasePrice: Number(outcomeData.actualPurchasePrice),
+        actualSalePrice: Number(outcomeData.actualSalePrice),
+        actualReconCost: Number(outcomeData.actualReconCost),
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Outcome recorded", description: "MMR calibration data saved." });
+      setOutcomeDialogOpen(false);
+      setOutcomeData({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to record outcome", description: error.message, variant: "destructive" });
+    },
+  });
 
   const { data: leads = [], isLoading } = useQuery<Lead[]>({
     queryKey: ["/api/scrapes", scrapeId, "leads"],
@@ -614,6 +637,64 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
               </div>
             )}
 
+            {(() => {
+              const flipEstimate = detailMmr && detailLead.price
+                ? calcFlipEstimate(
+                    detailLead.price,
+                    detailMmr.mmr,
+                    detailMmr.retail,
+                    undefined,
+                    detailLead.mileage ?? undefined,
+                    detailLead.year ?? undefined,
+                  )
+                : null;
+              if (!flipEstimate) return null;
+              return (
+                <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-amber-400" />
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Flip P&L Estimate</span>
+                    </div>
+                    <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${
+                      flipEstimate.verdict === "strong" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+                      flipEstimate.verdict === "viable" ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+                      flipEstimate.verdict === "tight"  ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+                      "bg-red-500/20 text-red-400 border-red-500/30"
+                    }`}>
+                      {flipEstimate.verdictLabel}
+                    </span>
+                  </div>
+                  <div className="text-center py-2 border border-amber-500/10 rounded bg-background/40">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Estimated Net Profit</div>
+                    <div className={`text-2xl font-bold font-mono ${flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      {flipEstimate.netProfit >= 0 ? "+" : ""}${flipEstimate.netProfit.toLocaleString()}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      {flipEstimate.roi >= 0 ? "+" : ""}{flipEstimate.roi}% ROI · All-in: ${flipEstimate.totalInvestment.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {flipEstimate.breakdown.map((row) => (
+                      <div key={row.label} className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">{row.label}</span>
+                        <span className={`font-mono font-semibold ${
+                          row.type === "revenue" ? "text-emerald-400" :
+                          row.type === "profit"  ? (flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400") :
+                          "text-foreground"
+                        }`}>
+                          {row.type === "cost" ? "-" : row.type === "revenue" ? "+" : ""}${row.amount.toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground italic border-t border-amber-500/10 pt-2">
+                    ⚠ Estimates only. Actual recon, fees, and market conditions vary. Always verify before purchasing.
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-2 gap-3 text-sm">
               {detailLead.year && (
                 <div>
@@ -741,6 +822,16 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   Text Seller
                 </Button>
               )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setOutcomeDialogOpen(true)}
+                data-testid="button-record-outcome"
+                className="text-xs"
+              >
+                <CheckSquare className="w-3.5 h-3.5 mr-1.5" />
+                Record Outcome
+              </Button>
             </div>
 
             {(detailLead.aiReasoning || detailLead.motivationScore != null) && (
@@ -814,6 +905,71 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 Send SMS
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={outcomeDialogOpen} onOpenChange={setOutcomeDialogOpen}>
+          <DialogContent data-testid="dialog-record-outcome">
+            <DialogHeader>
+              <DialogTitle>Record Deal Outcome</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 pt-2">
+              <div>
+                <label className="text-xs text-muted-foreground block mb-1">Actual Purchase Price</label>
+                <Input
+                  type="number"
+                  placeholder="What you paid"
+                  value={outcomeData.actualPurchasePrice}
+                  onChange={e => setOutcomeData(d => ({ ...d, actualPurchasePrice: e.target.value }))}
+                  className="text-sm"
+                  data-testid="input-outcome-purchase"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground block mb-1">Actual Sale Price</label>
+                <Input
+                  type="number"
+                  placeholder="What you sold it for"
+                  value={outcomeData.actualSalePrice}
+                  onChange={e => setOutcomeData(d => ({ ...d, actualSalePrice: e.target.value }))}
+                  className="text-sm"
+                  data-testid="input-outcome-sale"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground block mb-1">Actual Recon Cost</label>
+                <Input
+                  type="number"
+                  placeholder="Total spent on repairs/detail"
+                  value={outcomeData.actualReconCost}
+                  onChange={e => setOutcomeData(d => ({ ...d, actualReconCost: e.target.value }))}
+                  className="text-sm"
+                  data-testid="input-outcome-recon"
+                />
+              </div>
+              {outcomeData.actualPurchasePrice && outcomeData.actualSalePrice && outcomeData.actualReconCost && (
+                <div className="rounded-md bg-primary/5 border border-primary/20 p-3 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Est. Net Profit:</span>
+                    <span className={`font-bold font-mono ${
+                      (Number(outcomeData.actualSalePrice) - Number(outcomeData.actualPurchasePrice) - Number(outcomeData.actualReconCost)) >= 0
+                        ? "text-emerald-400" : "text-red-400"
+                    }`}>
+                      ${(Number(outcomeData.actualSalePrice) - Number(outcomeData.actualPurchasePrice) - Number(outcomeData.actualReconCost)).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              )}
+              <Button
+                className="w-full"
+                disabled={!outcomeData.actualPurchasePrice || !outcomeData.actualSalePrice || recordOutcomeMutation.isPending}
+                onClick={() => recordOutcomeMutation.mutate()}
+                data-testid="button-save-outcome"
+              >
+                {recordOutcomeMutation.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
+                Save Outcome
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
       </Card>
@@ -1266,6 +1422,23 @@ function LeadCard({
           )}
         </div>
       )}
+
+      {mmr && lead.price && (() => {
+        const flip = calcFlipEstimate(lead.price, mmr.mmr, mmr.retail, undefined, lead.mileage ?? undefined, lead.year ?? undefined);
+        if (flip.verdict === "pass") return null;
+        return (
+          <div className="pl-6 flex items-center gap-2 text-xs">
+            <TrendingUp className="w-3 h-3 text-amber-400 shrink-0" />
+            <span className={`font-bold ${flip.verdictColor}`}>{flip.verdictLabel}</span>
+            <span className="text-muted-foreground">·</span>
+            <span className={`font-mono font-semibold ${flip.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+              {flip.netProfit >= 0 ? "+" : ""}${flip.netProfit.toLocaleString()} est. net
+            </span>
+            <span className="text-muted-foreground">·</span>
+            <span className="text-muted-foreground">{flip.roi}% ROI</span>
+          </div>
+        );
+      })()}
 
       {lead.dealerName && (
         <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap pl-6">

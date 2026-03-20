@@ -3663,6 +3663,58 @@ Return ONLY valid JSON.`;
     }
   });
 
+  // ===== OUTCOME TRACKING & MMR CALIBRATION =====
+
+  app.post("/api/leads/:id/outcome", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id as string);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid lead ID" });
+      const { actualPurchasePrice, actualSalePrice, actualReconCost, mmrAtTimeOfLead } = req.body;
+      if (typeof actualPurchasePrice !== "number" || typeof actualSalePrice !== "number" || typeof actualReconCost !== "number") {
+        return res.status(400).json({ message: "actualPurchasePrice, actualSalePrice, and actualReconCost must be numbers" });
+      }
+      const lead = await storage.updateLeadOutcome(id, { actualPurchasePrice, actualSalePrice, actualReconCost, mmrAtTimeOfLead });
+      if (!lead) return res.status(404).json({ message: "Lead not found" });
+      res.json(lead);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/mmr/calibration", async (_req: Request, res: Response) => {
+    try {
+      const leadsWithOutcome = await storage.getLeadsWithOutcome();
+      const records = leadsWithOutcome.map(l => ({
+        id: l.id,
+        title: l.title,
+        make: l.make,
+        model: l.model,
+        year: l.year,
+        mileage: l.mileage,
+        listingPrice: l.price,
+        actualPurchasePrice: l.actualPurchasePrice,
+        actualSalePrice: l.actualSalePrice,
+        actualReconCost: l.actualReconCost,
+        actualNetProfit: l.actualNetProfit,
+        mmrAtTimeOfLead: l.mmrAtTimeOfLead,
+        mmrAccuracyPct: l.mmrAccuracyPct,
+        outcomeRecordedAt: l.outcomeRecordedAt,
+      }));
+      const withMmr = records.filter(r => r.mmrAtTimeOfLead && r.actualPurchasePrice);
+      const avgAccuracy = withMmr.length > 0
+        ? Math.round(withMmr.reduce((s, r) => s + (r.mmrAccuracyPct ?? 0), 0) / withMmr.length)
+        : null;
+      const totalDeals = records.length;
+      const profitableDeals = records.filter(r => (r.actualNetProfit ?? 0) > 0).length;
+      const avgProfit = records.length > 0
+        ? Math.round(records.reduce((s, r) => s + (r.actualNetProfit ?? 0), 0) / records.length)
+        : null;
+      res.json({ records, avgAccuracy, totalDeals, profitableDeals, avgProfit });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== SINGLE LEAD DETAIL =====
 
   app.get("/api/leads/:id", async (req: Request, res: Response) => {
@@ -5977,7 +6029,10 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
             createdAt: lead.createdAt,
             sentinelAddedAt: lead.sentinelAddedAt ? new Date(lead.sentinelAddedAt).toISOString() : null,
             url: lead.url ?? null,
-            location: lead.location ?? null,
+            location: lead.dealerName ?? null,
+            dealerName: lead.dealerName ?? null,
+            aiReasoning: lead.aiReasoning ?? null,
+            valuationTier: lead.valuationTier ?? null,
           };
           if (lead.source === "street") {
             streetLeads.push(entry);

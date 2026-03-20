@@ -102,6 +102,13 @@ export const leads = pgTable("leads", {
   originalPrice: integer("original_price"),
   lastPriceDrop: integer("last_price_drop"),
   priceDropPct: integer("price_drop_pct"),
+  actualPurchasePrice: integer("actual_purchase_price"),
+  actualSalePrice: integer("actual_sale_price"),
+  actualReconCost: integer("actual_recon_cost"),
+  actualNetProfit: integer("actual_net_profit"),
+  mmrAtTimeOfLead: integer("mmr_at_time_of_lead"),
+  mmrAccuracyPct: integer("mmr_accuracy_pct"),
+  outcomeRecordedAt: text("outcome_recorded_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

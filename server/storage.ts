@@ -1,6 +1,6 @@
 import { type User, type InsertUser, type Scrape, type InsertScrape, type Lead, type InsertLead, type Setting, type AiActivity, type InsertAiActivity, type AuditLog, type InsertAuditLog, type ClassicScrape, type InsertClassicScrape, type ClassicLead, type InsertClassicLead, type SmsMessage, type InsertSmsMessage, type LeadNote, type InsertLeadNote, type SavedSearch, type InsertSavedSearch, type AuctionComp, type InsertAuctionComp, type SavedAppraisal, type InsertSavedAppraisal, type DealerProfile, type InsertDealerProfile, type RetailEstimate, type InsertRetailEstimate, type WatchlistItem, type InsertWatchlistItem, users, scrapes, leads, settings, aiActivityLog, auditLogs, classicScrapes, classicLeads, smsMessages, leadNotes, savedSearches, auctionComps, savedAppraisals, dealerProfiles, retailEstimates, watchlistItems } from "@shared/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { desc, eq, inArray, and, gte, lte, ne, ilike, isNotNull, or } from "drizzle-orm";
+import { desc, eq, inArray, and, gte, lte, ne, ilike, isNotNull, or, sql } from "drizzle-orm";
 import pg from "pg";
 
 const pool = new pg.Pool({
@@ -83,6 +83,8 @@ export interface IStorage {
   createWatchlistItem(item: InsertWatchlistItem): Promise<WatchlistItem>;
   updateWatchlistItem(id: number, updates: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined>;
   deleteWatchlistItem(id: number): Promise<void>;
+  updateLeadOutcome(id: number, outcome: { actualPurchasePrice: number; actualSalePrice: number; actualReconCost: number; mmrAtTimeOfLead?: number }): Promise<Lead | undefined>;
+  getLeadsWithOutcome(): Promise<Lead[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -441,6 +443,32 @@ export class DatabaseStorage implements IStorage {
 
   async deleteWatchlistItem(id: number): Promise<void> {
     await db.delete(watchlistItems).where(eq(watchlistItems.id, id));
+  }
+
+  async updateLeadOutcome(id: number, outcome: { actualPurchasePrice: number; actualSalePrice: number; actualReconCost: number; mmrAtTimeOfLead?: number }): Promise<Lead | undefined> {
+    const netProfit = outcome.actualSalePrice - outcome.actualPurchasePrice - outcome.actualReconCost;
+    const mmrAccuracyPct = outcome.mmrAtTimeOfLead && outcome.mmrAtTimeOfLead > 0
+      ? Math.round(((outcome.actualPurchasePrice - outcome.mmrAtTimeOfLead) / outcome.mmrAtTimeOfLead) * 100)
+      : null;
+    const result = await db.update(leads)
+      .set({
+        actualPurchasePrice: outcome.actualPurchasePrice,
+        actualSalePrice: outcome.actualSalePrice,
+        actualReconCost: outcome.actualReconCost,
+        actualNetProfit: netProfit,
+        mmrAtTimeOfLead: outcome.mmrAtTimeOfLead ?? null,
+        mmrAccuracyPct: mmrAccuracyPct ?? undefined,
+        outcomeRecordedAt: new Date().toISOString(),
+      })
+      .where(eq(leads.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async getLeadsWithOutcome(): Promise<Lead[]> {
+    return db.select().from(leads).where(
+      sql`${leads.actualPurchasePrice} IS NOT NULL`
+    ).orderBy(desc(leads.createdAt));
   }
 }
 

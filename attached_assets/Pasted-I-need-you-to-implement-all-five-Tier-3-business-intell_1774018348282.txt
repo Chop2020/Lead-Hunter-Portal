@@ -1,0 +1,542 @@
+I need you to implement all five Tier 3 business intelligence improvements. Complete all steps in order without breaking any existing functionality.
+
+CONTEXT:
+- React + TypeScript + Express + Drizzle ORM
+- Frontend: client/src/
+- Backend: server/
+- Shared schema: shared/schema.ts
+- Existing pages: lead-hunter, appraisal-tool, pipeline, dashboard, command-center, triage, inspect, lead-map, quick-scan, saved-appraisals, sell, watchlist
+- MMR engine already exists at client/src/lib/mmr.ts
+- Leads table already exists with: id, title, make, model, year, mileage, price, source, listingUrl, dealScore, motivationScore, isHot, scrapeId, dealerName, dealerPhone, location, vin, description, imageUrl, priceHistory, priceDropCount, originalPrice, lastPriceDrop, priceDropPct
+
+
+TIER 3A — Flip Profit Estimator
+---------------------------------
+Goal: Show a full flip P&L estimate on every lead detail view — not just dealer gross, but a complete breakdown showing acquisition, recon, fees, and net profit.
+
+STEP A1 — Create client/src/lib/flip-estimator.ts with this exact content:
+
+export interface FlipEstimate {
+  acquisitionCost: number;       // what you pay (asking price or MMR whichever is lower)
+  reconEstimate: number;         // estimated recon based on condition grade
+  auctionFees: number;           // typical dealer auction fees
+  transportCost: number;         // estimated transport
+  floorplanCost: number;         // 30-day floorplan interest cost
+  totalInvestment: number;       // sum of all costs
+  retailTarget: number;          // MMR retail estimate
+  grossProfit: number;           // retailTarget - totalInvestment
+  netProfit: number;             // grossProfit minus misc costs
+  roi: number;                   // net profit / totalInvestment * 100
+  verdict: "strong" | "viable" | "tight" | "pass";
+  verdictLabel: string;
+  verdictColor: string;
+  breakdown: {
+    label: string;
+    amount: number;
+    type: "cost" | "revenue" | "profit";
+  }[];
+}
+
+export function calcFlipEstimate(
+  askingPrice: number,
+  mmrWholesale: number,
+  mmrRetail: number,
+  conditionGrade?: number,
+  mileage?: number,
+  year?: number,
+): FlipEstimate {
+  const currentYear = new Date().getFullYear();
+  const age = year ? currentYear - year : 5;
+  const grade = conditionGrade ?? 3.0;
+  const miles = mileage ?? 75000;
+
+  // Acquisition — assume you pay asking price (or MMR if lower)
+  const acquisitionCost = Math.min(askingPrice, mmrWholesale * 1.05);
+
+  // Recon estimate based on condition grade and mileage
+  let reconBase = 0;
+  if (grade <= 1.9)      reconBase = 4500;
+  else if (grade <= 2.4) reconBase = 2800;
+  else if (grade <= 3.0) reconBase = 1200;
+  else if (grade <= 4.0) reconBase = 600;
+  else                   reconBase = 200;
+
+  // Add mileage-based recon
+  if (miles > 150000)      reconBase += 800;
+  else if (miles > 100000) reconBase += 400;
+  else if (miles > 75000)  reconBase += 200;
+
+  // Add age-based recon
+  if (age > 10) reconBase += 500;
+  else if (age > 7) reconBase += 250;
+
+  const reconEstimate = reconBase;
+
+  // Auction/dealer fees (flat + percentage)
+  const auctionFees = Math.round(acquisitionCost * 0.025 + 350);
+
+  // Transport (avg)
+  const transportCost = 350;
+
+  // Floorplan — 30 day at ~18% APR
+  const floorplanCost = Math.round(acquisitionCost * 0.015);
+
+  // Total investment
+  const totalInvestment = acquisitionCost + reconEstimate + auctionFees + transportCost + floorplanCost;
+
+  // Retail target
+  const retailTarget = mmrRetail;
+
+  // Gross profit
+  const grossProfit = retailTarget - totalInvestment;
+
+  // Net profit (subtract ~3% misc: title, detail, photos, ads)
+  const miscCosts = Math.round(retailTarget * 0.03);
+  const netProfit = grossProfit - miscCosts;
+
+  // ROI
+  const roi = Math.round((netProfit / totalInvestment) * 100);
+
+  // Verdict
+  let verdict: FlipEstimate["verdict"];
+  let verdictLabel: string;
+  let verdictColor: string;
+
+  if (netProfit >= 3000 && roi >= 15)      { verdict = "strong";  verdictLabel = "STRONG FLIP";  verdictColor = "text-emerald-400"; }
+  else if (netProfit >= 1500 && roi >= 8)  { verdict = "viable";  verdictLabel = "VIABLE FLIP";  verdictColor = "text-blue-400"; }
+  else if (netProfit >= 500)               { verdict = "tight";   verdictLabel = "TIGHT MARGIN"; verdictColor = "text-amber-400"; }
+  else                                     { verdict = "pass";    verdictLabel = "PASS";          verdictColor = "text-red-400"; }
+
+  const breakdown = [
+    { label: "Acquisition",    amount: acquisitionCost,  type: "cost" as const },
+    { label: "Recon Est.",     amount: reconEstimate,    type: "cost" as const },
+    { label: "Auction Fees",   amount: auctionFees,      type: "cost" as const },
+    { label: "Transport",      amount: transportCost,    type: "cost" as const },
+    { label: "Floorplan",      amount: floorplanCost,    type: "cost" as const },
+    { label: "Misc (3%)",      amount: miscCosts,        type: "cost" as const },
+    { label: "Retail Target",  amount: retailTarget,     type: "revenue" as const },
+    { label: "Net Profit",     amount: netProfit,        type: "profit" as const },
+  ];
+
+  return {
+    acquisitionCost, reconEstimate, auctionFees, transportCost,
+    floorplanCost, totalInvestment, retailTarget, grossProfit,
+    netProfit, roi, verdict, verdictLabel, verdictColor, breakdown,
+  };
+}
+
+STEP A2 — In client/src/components/leads-panel.tsx, add the flip estimator to the detail view.
+
+Add import at top:
+  import { calcFlipEstimate, type FlipEstimate } from "@/lib/flip-estimator";
+
+Inside the detail view render block, alongside detailMmr, add:
+  const flipEstimate = detailMmr && detailLead.price
+    ? calcFlipEstimate(
+        detailLead.price,
+        detailMmr.mmr,
+        detailMmr.retail,
+        detailMmr.conditionGrade,
+        detailLead.mileage ?? undefined,
+        detailLead.year ?? undefined,
+      )
+    : null;
+
+Add this flip estimator card in the detail view JSX, after the MMR valuation card:
+
+{flipEstimate && (
+  <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 space-y-3">
+
+    {/* Header */}
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <TrendingUp className="w-4 h-4 text-amber-400" />
+        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Flip P&L Estimate</span>
+      </div>
+      <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${
+        flipEstimate.verdict === "strong" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+        flipEstimate.verdict === "viable" ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+        flipEstimate.verdict === "tight"  ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+        "bg-red-500/20 text-red-400 border-red-500/30"
+      }`}>
+        {flipEstimate.verdictLabel}
+      </span>
+    </div>
+
+    {/* Net profit hero number */}
+    <div className="text-center py-2 border border-amber-500/10 rounded bg-background/40">
+      <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Estimated Net Profit</div>
+      <div className={`text-2xl font-bold font-mono ${flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+        {flipEstimate.netProfit >= 0 ? "+" : ""}${flipEstimate.netProfit.toLocaleString()}
+      </div>
+      <div className="text-xs text-muted-foreground mt-0.5">
+        {flipEstimate.roi >= 0 ? "+" : ""}{flipEstimate.roi}% ROI · All-in: ${flipEstimate.totalInvestment.toLocaleString()}
+      </div>
+    </div>
+
+    {/* P&L breakdown */}
+    <div className="space-y-1.5">
+      {flipEstimate.breakdown.map((row) => (
+        <div key={row.label} className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">{row.label}</span>
+          <span className={`font-mono font-semibold ${
+            row.type === "revenue" ? "text-emerald-400" :
+            row.type === "profit"  ? (flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400") :
+            "text-foreground"
+          }`}>
+            {row.type === "cost" ? "-" : row.type === "revenue" ? "+" : ""}${row.amount.toLocaleString()}
+          </span>
+        </div>
+      ))}
+    </div>
+
+    <div className="text-[10px] text-muted-foreground italic border-t border-amber-500/10 pt-2">
+      ⚠ Estimates only. Actual recon, fees, and market conditions vary. Always verify before purchasing.
+    </div>
+  </div>
+)}
+
+STEP A3 — Also add a compact flip profit line to the LeadCard (not the detail view, the card in the list).
+In LeadCard, after the MMR row add:
+
+{mmr && lead.price && (() => {
+  const flip = calcFlipEstimate(lead.price, mmr.mmr, mmr.retail, mmr.conditionGrade, lead.mileage ?? undefined, lead.year ?? undefined);
+  if (flip.verdict === "pass") return null;
+  return (
+    <div className="pl-6 flex items-center gap-2 text-xs">
+      <TrendingUp className="w-3 h-3 text-amber-400 shrink-0" />
+      <span className={`font-bold ${flip.verdictColor}`}>{flip.verdictLabel}</span>
+      <span className="text-muted-foreground">·</span>
+      <span className={`font-mono font-semibold ${flip.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+        {flip.netProfit >= 0 ? "+" : ""}${flip.netProfit.toLocaleString()} est. net
+      </span>
+      <span className="text-muted-foreground">·</span>
+      <span className="text-muted-foreground">{flip.roi}% ROI</span>
+    </div>
+  );
+})()}
+
+Add the import for calcFlipEstimate to leads-panel.tsx:
+  import { calcFlipEstimate } from "@/lib/flip-estimator";
+
+
+TIER 3B — Market Heat Map
+---------------------------
+Goal: Enhance the existing /map page to overlay MMR gap data on lead pins — color coded by deal quality so you can see where the deals are geographically.
+
+STEP B1 — Check what map library is currently used in client/src/pages/lead-map.tsx. 
+Read the file and identify the map library (likely Leaflet, Google Maps, or Mapbox).
+Do not change the map library — work with whatever is already there.
+
+STEP B2 — Add MMR-based pin coloring to the map.
+For each lead pin on the map, calculate the MMR value using calcMmr from client/src/lib/mmr.ts and color the pin based on deal verdict:
+  - "snipe" (25%+ under retail) → bright green pin #22c55e
+  - "good" (15-25% under retail) → blue pin #3b82f6
+  - "fair" (5-15% under retail) → amber pin #f59e0b
+  - "risk" (at or over retail) → red pin #ef4444
+  - no MMR data available → gray pin #6b7280
+
+STEP B3 — Add a map legend in the bottom left corner of the map:
+
+<div style={{
+  position: "absolute", bottom: 24, left: 12, zIndex: 1000,
+  background: "rgba(6,13,26,0.92)", border: "1px solid #1e2d45",
+  borderRadius: 8, padding: "10px 14px", backdropFilter: "blur(8px)"
+}}>
+  <div style={{ fontSize: 10, color: "#5a7090", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 8, fontWeight: 700 }}>
+    Deal Quality
+  </div>
+  {[
+    { color: "#22c55e", label: "Snipe It (25%+ off retail)" },
+    { color: "#3b82f6", label: "Good Deal (15-25% off)" },
+    { color: "#f59e0b", label: "Fair (5-15% off)" },
+    { color: "#ef4444", label: "Risk (at/over retail)" },
+    { color: "#6b7280", label: "No MMR data" },
+  ].map(({ color, label }) => (
+    <div key={label} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+      <div style={{ width: 10, height: 10, borderRadius: "50%", background: color, flexShrink: 0, boxShadow: `0 0 6px ${color}` }} />
+      <span style={{ fontSize: 11, color: "#8a9ab5" }}>{label}</span>
+    </div>
+  ))}
+</div>
+
+STEP B4 — Add a map filter toolbar above the map with toggle buttons:
+  All Deals | Snipe Only | Good+ | Has MMR Data | No MMR Data
+
+When a filter is selected, only show pins matching that filter. Use local state to track the active filter.
+
+STEP B5 — Update the lead popup/tooltip on the map to show MMR data when available:
+When a pin is clicked show:
+  - Vehicle title
+  - Asking price
+  - MMR wholesale value (if available)
+  - Estimated retail (if available)  
+  - Gap vs retail with color coding
+  - Verdict badge
+  - "View Lead" and "Send to Appraiser" buttons
+
+
+TIER 3C — Historical Accuracy Tracking
+-----------------------------------------
+Goal: When a lead moves through the pipeline and you record actual purchase price, track that against what MMR predicted and build a calibration log.
+
+STEP C1 — Add fields to the leads table in shared/schema.ts if not already present:
+  actualPurchasePrice: integer("actual_purchase_price"),
+  actualSalePrice: integer("actual_sale_price"),
+  actualReconCost: integer("actual_recon_cost"),
+  actualNetProfit: integer("actual_net_profit"),
+  mmrAtTimeOfLead: integer("mmr_at_time_of_lead"),
+  mmrAccuracyPct: integer("mmr_accuracy_pct"),   // how close MMR was to actual purchase
+  outcomeRecordedAt: text("outcome_recorded_at"),
+
+STEP C2 — Create server/lib/mmr-calibration.ts:
+
+export interface CalibrationStats {
+  totalRecorded: number;
+  avgMmrAccuracy: number;        // average % accuracy of MMR vs actual purchase
+  avgNetProfit: number;
+  totalProfit: number;
+  bestDeal: { title: string; profit: number } | null;
+  worstDeal: { title: string; profit: number } | null;
+  byMake: Record<string, { count: number; avgProfit: number; avgAccuracy: number }>;
+  bySource: Record<string, { count: number; avgProfit: number }>;
+}
+
+export function calcMmrAccuracy(mmrPredicted: number, actualPrice: number): number {
+  if (!mmrPredicted || !actualPrice) return 0;
+  return Math.round((1 - Math.abs(mmrPredicted - actualPrice) / mmrPredicted) * 100);
+}
+
+STEP C3 — Add API routes on the server:
+
+POST /api/leads/:id/outcome
+  Body: { actualPurchasePrice, actualSalePrice, actualReconCost }
+  - Calculate actualNetProfit = actualSalePrice - actualPurchasePrice - actualReconCost
+  - Calculate mmrAccuracyPct using calcMmrAccuracy(lead.mmrAtTimeOfLead, actualPurchasePrice)
+  - Set outcomeRecordedAt = now()
+  - Update the lead record
+  - Return the updated lead
+
+GET /api/mmr/calibration
+  - Query all leads where outcomeRecordedAt IS NOT NULL
+  - Calculate and return CalibrationStats
+  - Group accuracy by make and source
+
+STEP C4 — Add "Record Outcome" button to the lead detail view in leads-panel.tsx.
+Add a button in the detail view action buttons row:
+
+<Button
+  size="sm"
+  variant="outline"
+  onClick={() => setOutcomeDialogOpen(true)}
+  className="text-xs"
+>
+  <CheckSquare className="w-3.5 h-3.5 mr-1.5" />
+  Record Outcome
+</Button>
+
+Add outcome dialog state: const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
+
+Add outcome dialog JSX at the bottom of the detail view (before closing tags):
+
+<Dialog open={outcomeDialogOpen} onOpenChange={setOutcomeDialogOpen}>
+  <DialogContent>
+    <DialogHeader>
+      <DialogTitle>Record Deal Outcome</DialogTitle>
+    </DialogHeader>
+    <div className="space-y-3 pt-2">
+      <div>
+        <label className="text-xs text-muted-foreground block mb-1">Actual Purchase Price</label>
+        <Input
+          type="number"
+          placeholder="What you paid"
+          value={outcomeData.actualPurchasePrice}
+          onChange={e => setOutcomeData(d => ({ ...d, actualPurchasePrice: e.target.value }))}
+          className="text-sm"
+        />
+      </div>
+      <div>
+        <label className="text-xs text-muted-foreground block mb-1">Actual Sale Price</label>
+        <Input
+          type="number"
+          placeholder="What you sold it for"
+          value={outcomeData.actualSalePrice}
+          onChange={e => setOutcomeData(d => ({ ...d, actualSalePrice: e.target.value }))}
+          className="text-sm"
+        />
+      </div>
+      <div>
+        <label className="text-xs text-muted-foreground block mb-1">Actual Recon Cost</label>
+        <Input
+          type="number"
+          placeholder="Total spent on repairs/detail"
+          value={outcomeData.actualReconCost}
+          onChange={e => setOutcomeData(d => ({ ...d, actualReconCost: e.target.value }))}
+          className="text-sm"
+        />
+      </div>
+      {outcomeData.actualPurchasePrice && outcomeData.actualSalePrice && outcomeData.actualReconCost && (
+        <div className="rounded-md bg-primary/5 border border-primary/20 p-3 text-sm">
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Est. Net Profit:</span>
+            <span className={`font-bold font-mono ${
+              (Number(outcomeData.actualSalePrice) - Number(outcomeData.actualPurchasePrice) - Number(outcomeData.actualReconCost)) >= 0
+                ? "text-emerald-400" : "text-red-400"
+            }`}>
+              ${(Number(outcomeData.actualSalePrice) - Number(outcomeData.actualPurchasePrice) - Number(outcomeData.actualReconCost)).toLocaleString()}
+            </span>
+          </div>
+        </div>
+      )}
+      <Button
+        className="w-full"
+        disabled={!outcomeData.actualPurchasePrice || !outcomeData.actualSalePrice || recordOutcomeMutation.isPending}
+        onClick={() => recordOutcomeMutation.mutate()}
+      >
+        {recordOutcomeMutation.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
+        Save Outcome
+      </Button>
+    </div>
+  </DialogContent>
+</Dialog>
+
+Add the state and mutation inside LeadsPanel component:
+  const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
+  const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
+  
+  const recordOutcomeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/leads/${detailLead?.id}/outcome`, {
+        actualPurchasePrice: Number(outcomeData.actualPurchasePrice),
+        actualSalePrice: Number(outcomeData.actualSalePrice),
+        actualReconCost: Number(outcomeData.actualReconCost),
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Outcome recorded", description: "MMR calibration data saved." });
+      setOutcomeDialogOpen(false);
+      setOutcomeData({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
+      queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to record outcome", description: error.message, variant: "destructive" });
+    },
+  });
+
+
+TIER 3D — MMR Calibration Dashboard Page
+------------------------------------------
+Goal: A dedicated page showing how accurate your MMR predictions have been over time and your deal performance stats.
+
+STEP D1 — Create client/src/pages/mmr-calibration.tsx:
+
+The page should:
+- Fetch from GET /api/mmr/calibration
+- Show a hero stats row at the top with 4 cards:
+    Total Deals Recorded
+    Average MMR Accuracy %
+    Average Net Profit per deal
+    Total Profit All Time
+
+- Show a "MMR Accuracy Over Time" section with a simple bar chart or list
+  showing each recorded deal: vehicle title, MMR predicted, actual paid, accuracy %, net profit
+
+- Show "Performance by Make" — a table showing for each make:
+    Count, Avg MMR Accuracy, Avg Net Profit, color coded green/red
+
+- Show "Performance by Source" — same breakdown by lead source
+  (Craigslist, Facebook, OfferUp etc)
+
+- Show "Best Deals" — top 5 most profitable deals recorded
+- Show "Worst Deals" — bottom 5 with negative or lowest profit
+
+- Empty state when no outcomes recorded:
+  "No outcomes recorded yet. Use the Record Outcome button on any lead detail to start tracking MMR accuracy."
+
+- Style consistently with the rest of the app
+
+STEP D2 — Add route to App.tsx:
+  import MmrCalibration from "@/pages/mmr-calibration";
+  <Route path="/calibration" component={MmrCalibration} />
+
+STEP D3 — Add nav link to nav-bar.tsx:
+  { path: "/calibration", label: "Calibration", icon: BarChart2 }
+Use BarChart2 from lucide-react.
+
+
+TIER 3E — Auction Run List Importer
+--------------------------------------
+Goal: Import a CSV of vehicles from Manheim, ADESA, or any auction run list, auto-score every vehicle against MMR, and show which ones are worth bidding on.
+
+STEP E1 — Create client/src/pages/auction-importer.tsx:
+
+The page should have:
+- A file drop zone at the top accepting CSV files
+- Instructions: "Upload a CSV with columns: year, make, model, mileage, asking_price (column names are flexible)"
+- A column mapper UI that appears after upload — lets user match their CSV columns to: Year, Make, Model, Mileage, Asking Price, VIN (optional), Notes (optional)
+- A "Score All Vehicles" button that runs calcMmr on every row client-side
+- Results table showing all imported vehicles scored with columns:
+    Year/Make/Model
+    Mileage
+    Asking Price
+    MMR Wholesale
+    Est. Retail
+    Gap $
+    Gap %
+    Verdict (SNIPE/GOOD/FAIR/RISK badge)
+    Est. Net Profit
+    Action (Add to Pipeline / Dismiss)
+- Ability to sort the table by any column
+- Ability to filter to show only SNIPE + GOOD deals
+- "Export Scored List" button that downloads the scored CSV
+- "Add Selected to Pipeline" bulk action button
+- Show summary stats at top of results:
+    Total vehicles scored
+    Deals worth pursuing (SNIPE + GOOD count)
+    Average MMR accuracy confidence
+    Total potential profit if all good deals acquired
+
+STEP E2 — Add CSV parsing using papaparse.
+Install papaparse if not present: it should be available, check package.json first.
+If not present add to package.json dependencies: "papaparse": "^5.4.1" and "@types/papaparse": "^5.3.14"
+
+Use papaparse to parse the uploaded CSV in the browser with header: true option.
+
+STEP E3 — Add smart column detection.
+When CSV is parsed, try to auto-detect column mappings by checking if column names contain these keywords (case insensitive):
+  year → year, yr, model_year
+  make → make, brand, manufacturer  
+  model → model, vehicle, car
+  mileage → mileage, miles, odometer, odo, mi
+  price → price, asking, cost, amount, buy_now, current_bid
+
+If a column is auto-detected, pre-fill the mapper and mark it as "auto-detected".
+
+STEP E4 — Add "Add to Pipeline" functionality.
+When user clicks "Add to Pipeline" on a scored vehicle:
+- POST to /api/leads with the vehicle data marked as source: "AUCTION_IMPORT"
+- Set scrapeId to a special "auction_import" scrape or null
+- Show success toast
+
+STEP E5 — Add route to App.tsx:
+  import AuctionImporter from "@/pages/auction-importer";
+  <Route path="/auction" component={AuctionImporter} />
+
+STEP E6 — Add nav link to nav-bar.tsx:
+  { path: "/auction", label: "Auction", icon: Gavel }
+  
+Note: Gavel may not be in lucide-react. If not available use Hammer or Package as the icon instead.
+
+
+FINAL CHECKS:
+- Run database migrations: npx drizzle-kit push
+- Make sure all new API routes are registered in the server
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Do not break any existing functionality
+- All new schema fields must have defaults so existing data is unaffected
+- The auction importer must work fully client-side for the scoring part — no server needed for MMR calculations
+- Make sure papaparse is properly imported with type safety
+- All new pages must be accessible via their routes
+- All new nav links must appear in the navigation bar
