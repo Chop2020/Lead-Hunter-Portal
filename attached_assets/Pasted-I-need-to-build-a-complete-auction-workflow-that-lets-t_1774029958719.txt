@@ -1,0 +1,1020 @@
+I need to build a complete auction workflow that lets the user browse 
+auction listings, score them against MMR, export to Google Sheets, 
+and import as leads for full analysis. This ties together the existing 
+auction importer, Google Sheets export, and lead scraping systems.
+
+CONTEXT:
+- Google Sheets export already exists via POST /api/sheets/export
+- HiBid scraping already exists in the scraper
+- Auction importer page exists at client/src/pages/auction-importer.tsx
+- Leads table already exists with all required fields
+- MMR engine exists at client/src/lib/mmr.ts
+- The app already scrapes HiBid and Cars & Bids
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 1 — AUCTION URL SCRAPER
+Pull an entire auction run list from a URL in one click
+═══════════════════════════════════════════════════════════════
+
+STEP 1A — Add a new API route POST /api/auction/scrape-url
+
+This route accepts a URL and auction type and scrapes the 
+listing page server-side returning structured vehicle data.
+
+  app.post("/api/auction/scrape-url", async (req, res) => {
+    const { url, auctionType } = req.body;
+    
+    if (!url) {
+      return res.status(400).json({ error: "URL required" });
+    }
+
+    try {
+      // Fetch the page server-side (no CORS issues)
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+      });
+      
+      if (!response.ok) {
+        throw new Error(`Failed to fetch auction page: ${response.status}`);
+      }
+      
+      const html = await response.text();
+      
+      // Parse based on auction type
+      let vehicles: any[] = [];
+      
+      if (auctionType === "hibid" || url.includes("hibid.com")) {
+        vehicles = parseHiBidListing(html, url);
+      } else if (auctionType === "carsandbids" || url.includes("carsandbids.com")) {
+        vehicles = parseCarsAndBidsListing(html, url);
+      } else if (auctionType === "baconsauto" || url.includes("baconsauto.com")) {
+        vehicles = parseGenericAuctionListing(html, url);
+      } else {
+        vehicles = parseGenericAuctionListing(html, url);
+      }
+      
+      res.json({ 
+        success: true, 
+        count: vehicles.length,
+        vehicles,
+        sourceUrl: url,
+        auctionType: auctionType || "unknown",
+        scrapedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.status(500).json({ 
+        error: err.message,
+        suggestion: "Try pasting the run list as CSV instead using the upload option"
+      });
+    }
+  });
+
+STEP 1B — Create server/lib/auction-parsers.ts
+
+This file contains parsing functions for each auction type.
+
+export function parseHiBidListing(html: string, sourceUrl: string): any[] {
+  const vehicles: any[] = [];
+  
+  // HiBid lot pages contain JSON-LD or meta tags with vehicle info
+  // Look for patterns like lot title, current bid, lot number
+  
+  // Extract lot title pattern: usually "YEAR MAKE MODEL" format
+  const titleMatches = html.matchAll(
+    /(\d{4})\s+([A-Za-z\-]+)\s+([A-Za-z0-9\s]+?)(?:<\/|\"|')/g
+  );
+  
+  // Extract current bids
+  const bidMatches = html.matchAll(
+    /Current Bid[:\s]*\$?([\d,]+)/gi
+  );
+  
+  // Extract VINs
+  const vinMatches = html.matchAll(
+    /\b([A-HJ-NPR-Z0-9]{17})\b/g
+  );
+  
+  // Extract mileage
+  const mileageMatches = html.matchAll(
+    /([\d,]+)\s*(?:miles|mi|odometer)/gi
+  );
+
+  // Try to extract structured JSON from page if available
+  const jsonLdMatch = html.match(
+    /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi
+  );
+  
+  if (jsonLdMatch) {
+    for (const block of jsonLdMatch) {
+      try {
+        const content = block.replace(
+          /<script[^>]*>|<\/script>/gi, ""
+        );
+        const data = JSON.parse(content);
+        if (data["@type"] === "Product" || data.name) {
+          vehicles.push({
+            title:      data.name || "",
+            price:      data.offers?.price || null,
+            listingUrl: sourceUrl,
+            source:     "hibid",
+          });
+        }
+      } catch {}
+    }
+  }
+  
+  return vehicles;
+}
+
+export function parseCarsAndBidsListing(
+  html: string, 
+  sourceUrl: string
+): any[] {
+  const vehicles: any[] = [];
+  
+  // Cars & Bids uses structured data in page
+  // Extract from meta tags and JSON-LD
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/);
+  const priceMatch = html.match(/Current Bid.*?\$([\d,]+)/i);
+  const vinMatch = html.match(/\b([A-HJ-NPR-Z0-9]{17})\b/);
+  const mileageMatch = html.match(/([\d,]+)\s*[Mm]iles/);
+  
+  if (titleMatch) {
+    // Parse "YEAR MAKE MODEL" from title
+    const titleParts = titleMatch[1].replace(
+      " | Cars & Bids", ""
+    ).trim();
+    const yearMatch = titleParts.match(/^(\d{4})/);
+    
+    vehicles.push({
+      title:      titleParts,
+      year:       yearMatch ? parseInt(yearMatch[1]) : null,
+      price:      priceMatch 
+        ? parseInt(priceMatch[1].replace(/,/g, "")) 
+        : null,
+      vin:        vinMatch ? vinMatch[1] : null,
+      mileage:    mileageMatch 
+        ? parseInt(mileageMatch[1].replace(/,/g, "")) 
+        : null,
+      listingUrl: sourceUrl,
+      source:     "carsandbids",
+    });
+  }
+  
+  return vehicles;
+}
+
+export function parseGenericAuctionListing(
+  html: string,
+  sourceUrl: string
+): any[] {
+  const vehicles: any[] = [];
+  
+  // Generic parser — looks for common patterns
+  // VINs, year/make/model patterns, prices
+  
+  // Find all VINs on page
+  const vinMatches = [...html.matchAll(/\b([A-HJ-NPR-Z0-9]{17})\b/g)];
+  const uniqueVins = [...new Set(vinMatches.map(m => m[1]))];
+  
+  // For each VIN found, try to extract surrounding context
+  for (const vin of uniqueVins.slice(0, 50)) { // max 50 vehicles
+    const vinIndex = html.indexOf(vin);
+    if (vinIndex === -1) continue;
+    
+    // Get surrounding text (500 chars before and after VIN)
+    const context = html.substring(
+      Math.max(0, vinIndex - 500),
+      Math.min(html.length, vinIndex + 500)
+    );
+    
+    // Strip HTML tags for text analysis
+    const text = context.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    
+    // Extract year
+    const yearMatch = text.match(/\b(19[5-9]\d|20[0-2]\d)\b/);
+    
+    // Extract price/bid
+    const priceMatch = text.match(/\$\s*([\d,]+)/);
+    
+    // Extract mileage
+    const mileMatch = text.match(/([\d,]+)\s*(?:miles|mi)\b/i);
+    
+    vehicles.push({
+      vin,
+      year:       yearMatch ? parseInt(yearMatch[1]) : null,
+      price:      priceMatch 
+        ? parseInt(priceMatch[1].replace(/,/g, "")) 
+        : null,
+      mileage:    mileMatch 
+        ? parseInt(mileMatch[1].replace(/,/g, "")) 
+        : null,
+      listingUrl: sourceUrl,
+      source:     "auction_import",
+      title:      yearMatch ? `${yearMatch[1]} Vehicle (VIN: ${vin})` : vin,
+    });
+  }
+  
+  return vehicles;
+}
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 2 — SCORE ALL VEHICLES CLIENT-SIDE IMMEDIATELY
+═══════════════════════════════════════════════════════════════
+
+STEP 2A — Update client/src/pages/auction-importer.tsx
+
+Add a new tab at the top of the page with two options:
+  Tab 1: "Upload CSV" (existing functionality)
+  Tab 2: "Paste URL" (new functionality)
+
+In the "Paste URL" tab show:
+
+  <div className="space-y-4">
+    
+    {/* URL input */}
+    <div className="space-y-1.5">
+      <label className="text-xs font-semibold uppercase tracking-wider 
+        text-muted-foreground">
+        Auction Listing or Run List URL
+      </label>
+      <div className="flex gap-2">
+        <Input
+          value={auctionUrl}
+          onChange={e => setAuctionUrl(e.target.value)}
+          placeholder="https://hibid.com/auction/12345 or https://carsandbids.com/..."
+          className="flex-1 font-mono text-sm"
+        />
+        <Button
+          onClick={handleScrapeUrl}
+          disabled={!auctionUrl.trim() || scraping}
+        >
+          {scraping 
+            ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Scraping...</>
+            : <>Scrape Listing</>
+          }
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Paste any HiBid auction page, Cars & Bids listing, or 
+        any auction site URL. The app will extract vehicle data 
+        server-side and score it instantly.
+      </p>
+    </div>
+
+    {/* Auction type selector */}
+    <div className="flex gap-2 flex-wrap">
+      {["hibid","carsandbids","baconsauto","other"].map(type => (
+        <button
+          key={type}
+          onClick={() => setAuctionType(type)}
+          className={`px-3 py-1 text-xs rounded border font-medium 
+            transition-colors ${
+            auctionType === type
+              ? "bg-primary text-primary-foreground border-primary"
+              : "border-border text-muted-foreground hover:border-primary/50"
+          }`}
+        >
+          {type === "hibid"       ? "HiBid" :
+           type === "carsandbids" ? "Cars & Bids" :
+           type === "baconsauto"  ? "Bacon's Auto" : "Other Auction"}
+        </button>
+      ))}
+    </div>
+
+    {/* Manual entry fallback */}
+    <div className="border-t pt-4">
+      <p className="text-xs text-muted-foreground mb-3">
+        If URL scraping fails, use manual entry:
+      </p>
+      <ManualVehicleEntry onAdd={handleManualAdd} />
+    </div>
+
+  </div>
+
+Add state variables:
+  const [auctionUrl, setAuctionUrl] = useState("");
+  const [auctionType, setAuctionType] = useState("hibid");
+  const [scraping, setScraping] = useState(false);
+
+Add handleScrapeUrl function:
+  const handleScrapeUrl = async () => {
+    if (!auctionUrl.trim()) return;
+    setScraping(true);
+    try {
+      const res = await fetch("/api/auction/scrape-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          url: auctionUrl, 
+          auctionType 
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      
+      // Score all returned vehicles against MMR
+      const scored = data.vehicles.map((v: any) => {
+        const mmr = v.make && v.model && v.year && v.mileage
+          ? calcMmr(v.make, v.model, v.year, v.mileage, v.price)
+          : null;
+        return { ...v, mmr, scored: true };
+      });
+      
+      setScoredVehicles(prev => [...prev, ...scored]);
+      toast({
+        title: `${scored.length} vehicles scraped`,
+        description: `From ${auctionType} · Scored against MMR`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Scrape failed",
+        description: err.message || "Try the CSV upload option instead",
+        variant: "destructive",
+      });
+    } finally {
+      setScraping(false);
+    }
+  };
+
+STEP 2B — Add ManualVehicleEntry component inline:
+
+  function ManualVehicleEntry({ onAdd }: { onAdd: (v: any) => void }) {
+    const [form, setForm] = useState({
+      year: "", make: "", model: "", mileage: "", price: "", vin: "", notes: ""
+    });
+    
+    const handleAdd = () => {
+      if (!form.year || !form.make || !form.model) return;
+      const mmr = calcMmr(
+        form.make, form.model, parseInt(form.year),
+        parseInt(form.mileage) || 0,
+        parseInt(form.price) || null,
+      );
+      onAdd({ 
+        ...form,
+        year:    parseInt(form.year),
+        mileage: parseInt(form.mileage) || null,
+        price:   parseInt(form.price) || null,
+        mmr,
+        source:  "manual_auction",
+        title:   `${form.year} ${form.make} ${form.model}`,
+        scored:  true,
+      });
+      setForm({ 
+        year: "", make: "", model: "", mileage: "", 
+        price: "", vin: "", notes: "" 
+      });
+    };
+    
+    return (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        {[
+          { key: "year",    placeholder: "Year",    type: "number" },
+          { key: "make",    placeholder: "Make",    type: "text" },
+          { key: "model",   placeholder: "Model",   type: "text" },
+          { key: "mileage", placeholder: "Mileage", type: "number" },
+          { key: "price",   placeholder: "Ask/Bid", type: "number" },
+          { key: "vin",     placeholder: "VIN (opt)", type: "text" },
+        ].map(field => (
+          <Input
+            key={field.key}
+            type={field.type}
+            placeholder={field.placeholder}
+            value={(form as any)[field.key]}
+            onChange={e => setForm(f => ({ 
+              ...f, [field.key]: e.target.value 
+            }))}
+            className="text-sm h-8"
+          />
+        ))}
+        <Button 
+          onClick={handleAdd}
+          disabled={!form.year || !form.make || !form.model}
+          size="sm"
+          className="h-8"
+        >
+          + Add Vehicle
+        </Button>
+      </div>
+    );
+  }
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 3 — SCORED RESULTS TABLE WITH BULK ACTIONS
+═══════════════════════════════════════════════════════════════
+
+STEP 3A — Update the results table in auction-importer.tsx
+
+The results table should show all scored vehicles with these columns:
+  Select checkbox | Vehicle | Bid/Ask | MMR | Retail | Gap | 
+  Verdict | Est Net | DTT | Actions
+
+For each row:
+
+  <tr key={v.id || i} className={`border-b border-border/50 
+    hover:bg-muted/20 ${selected.has(i) ? "bg-primary/5" : ""}`}>
+    
+    {/* Select */}
+    <td className="px-3 py-2">
+      <Checkbox
+        checked={selected.has(i)}
+        onCheckedChange={() => toggleSelect(i)}
+      />
+    </td>
+    
+    {/* Vehicle */}
+    <td className="px-3 py-2">
+      <div className="font-medium text-sm">
+        {v.title || `${v.year} ${v.make} ${v.model}`}
+      </div>
+      {v.vin && (
+        <div className="text-[10px] text-muted-foreground font-mono">
+          {v.vin}
+        </div>
+      )}
+      {v.mileage && (
+        <div className="text-xs text-muted-foreground">
+          {v.mileage.toLocaleString()} mi
+        </div>
+      )}
+    </td>
+    
+    {/* Bid/Ask */}
+    <td className="px-3 py-2 font-mono font-bold text-sm">
+      {v.price ? `$${v.price.toLocaleString()}` : "—"}
+    </td>
+    
+    {/* MMR Wholesale */}
+    <td className="px-3 py-2 font-mono text-sm text-primary">
+      {v.mmr ? `$${v.mmr.mmr.toLocaleString()}` : "—"}
+    </td>
+    
+    {/* Est Retail */}
+    <td className="px-3 py-2 font-mono text-sm text-emerald-400">
+      {v.mmr ? `$${v.mmr.retail.toLocaleString()}` : "—"}
+    </td>
+    
+    {/* Gap */}
+    <td className="px-3 py-2 text-sm">
+      {v.mmr && v.price ? (
+        <span className={v.mmr.gap > 0 
+          ? "text-emerald-400 font-bold" 
+          : "text-red-400"}>
+          {v.mmr.gap > 0 
+            ? `↓ ${v.mmr.gapPct}%` 
+            : `↑ ${Math.abs(v.mmr.gapPct)}%`}
+        </span>
+      ) : "—"}
+    </td>
+    
+    {/* Verdict */}
+    <td className="px-3 py-2">
+      {v.mmr?.verdictLabel ? (
+        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 
+          rounded border ${
+          v.mmr.verdict === "snipe" 
+            ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+          v.mmr.verdict === "good"  
+            ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+          v.mmr.verdict === "fair"  
+            ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+          "bg-red-500/20 text-red-400 border-red-500/30"
+        }`}>
+          {v.mmr.verdictLabel}
+        </span>
+      ) : "—"}
+    </td>
+    
+    {/* Est Net Profit */}
+    <td className="px-3 py-2 font-mono text-sm">
+      {v.mmr && v.price ? (() => {
+        const acq = v.price;
+        const recon = 1900;
+        const fees = acq * 0.025 + 350;
+        const holding = 360;
+        const transport = 350;
+        const total = acq + recon + fees + holding + transport;
+        const net = Math.round((v.mmr.retail - total) * 0.97);
+        return (
+          <span className={net >= 0 
+            ? "text-emerald-400 font-bold" 
+            : "text-red-400"}>
+            {net >= 0 ? "+" : ""}${net.toLocaleString()}
+          </span>
+        );
+      })() : "—"}
+    </td>
+    
+    {/* Actions */}
+    <td className="px-3 py-2">
+      <div className="flex gap-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-2 text-xs"
+          onClick={() => handleImportSingle(v)}
+        >
+          Import
+        </Button>
+        {v.listingUrl && (
+          
+            href={v.listingUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center h-6 px-2 text-xs 
+              text-primary hover:underline"
+          >
+            View
+            <ExternalLink className="w-3 h-3 ml-0.5" />
+          </a>
+        )}
+      </div>
+    </td>
+  </tr>
+
+STEP 3B — Add summary stats bar above the table:
+
+  <div className="flex items-center gap-4 px-4 py-2 bg-card/50 
+    border rounded-md text-xs flex-wrap">
+    <span className="text-muted-foreground">
+      {scoredVehicles.length} vehicles scored
+    </span>
+    <span className="text-emerald-400 font-bold">
+      {scoredVehicles.filter(v => 
+        v.mmr?.verdict === "snipe" || v.mmr?.verdict === "good"
+      ).length} deals worth pursuing
+    </span>
+    <span className="text-amber-400">
+      Avg gap: {scoredVehicles.filter(v => v.mmr?.gapPct)
+        .reduce((s, v) => s + (v.mmr?.gapPct || 0), 0) /
+        Math.max(1, scoredVehicles.filter(v => v.mmr?.gapPct).length)
+      }%
+    </span>
+    <span className="text-primary">
+      Total potential profit: $
+      {scoredVehicles.reduce((sum, v) => {
+        if (!v.mmr || !v.price) return sum;
+        const net = Math.round(
+          (v.mmr.retail - v.price - 1900 - 
+           (v.price * 0.025 + 350) - 360 - 350) * 0.97
+        );
+        return sum + Math.max(0, net);
+      }, 0).toLocaleString()}
+    </span>
+  </div>
+
+STEP 3C — Add filter toolbar:
+
+  <div className="flex gap-2 flex-wrap items-center">
+    <span className="text-xs text-muted-foreground">Show:</span>
+    {[
+      { key: "all",   label: "All" },
+      { key: "snipe", label: "🎯 Snipe Only" },
+      { key: "good",  label: "Good+" },
+      { key: "profit",label: "Profitable" },
+    ].map(f => (
+      <button
+        key={f.key}
+        onClick={() => setFilter(f.key)}
+        className={`px-2 py-1 text-xs rounded border transition-colors ${
+          filter === f.key
+            ? "bg-primary text-primary-foreground border-primary"
+            : "border-border text-muted-foreground hover:border-primary/40"
+        }`}
+      >
+        {f.label}
+      </button>
+    ))}
+    <button
+      onClick={() => setSortBy(
+        sortBy === "gap_desc" ? "profit_desc" : "gap_desc"
+      )}
+      className="px-2 py-1 text-xs rounded border border-border 
+        text-muted-foreground hover:border-primary/40 ml-auto"
+    >
+      Sort: {sortBy === "gap_desc" ? "Biggest Gap" : "Best Profit"}
+    </button>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 4 — EXPORT TO GOOGLE SHEETS
+═══════════════════════════════════════════════════════════════
+
+STEP 4A — Add export button to auction importer toolbar:
+
+  <Button
+    onClick={handleExportToSheets}
+    disabled={scoredVehicles.length === 0 || exporting}
+    variant="outline"
+    size="sm"
+  >
+    {exporting 
+      ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Exporting...</>
+      : <><FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />Export to Sheets</>
+    }
+  </Button>
+
+STEP 4B — Add a new API route POST /api/auction/export-to-sheets
+
+This creates a Google Sheet with the full scored run list.
+Use the existing Google Sheets integration pattern from the app.
+
+  app.post("/api/auction/export-to-sheets", async (req, res) => {
+    const { vehicles, auctionName } = req.body;
+    
+    if (!vehicles?.length) {
+      return res.status(400).json({ error: "No vehicles to export" });
+    }
+
+    try {
+      // Build sheet rows
+      const headers = [
+        "Year", "Make", "Model", "Mileage", "Asking/Bid",
+        "MMR Wholesale", "Est Retail", "Gap $", "Gap %",
+        "Verdict", "Est Net Profit", "VIN", "Listing URL",
+        "Source", "Notes"
+      ];
+
+      const rows = vehicles.map((v: any) => {
+        const mmr = v.mmr;
+        const net = mmr && v.price
+          ? Math.round(
+              (mmr.retail - v.price - 1900 - 
+               (v.price * 0.025 + 350) - 360 - 350) * 0.97
+            )
+          : null;
+        
+        return [
+          v.year        || "",
+          v.make        || "",
+          v.model       || "",
+          v.mileage     ? v.mileage.toLocaleString() : "",
+          v.price       ? `$${v.price.toLocaleString()}` : "",
+          mmr           ? `$${mmr.mmr.toLocaleString()}` : "",
+          mmr           ? `$${mmr.retail.toLocaleString()}` : "",
+          mmr && v.price ? `$${mmr.gap.toLocaleString()}` : "",
+          mmr           ? `${mmr.gapPct}%` : "",
+          mmr?.verdictLabel || "",
+          net !== null  ? `$${net.toLocaleString()}` : "",
+          v.vin         || "",
+          v.listingUrl  || "",
+          v.source      || "",
+          v.notes       || "",
+        ];
+      });
+
+      // Use existing Google Sheets auth from the app
+      const auth = await getGoogleSheetsAuth(); // use existing auth helper
+      const sheets = google.sheets({ version: "v4", auth });
+      
+      // Create a new spreadsheet
+      const spreadsheet = await sheets.spreadsheets.create({
+        requestBody: {
+          properties: {
+            title: `${auctionName || "Auction Run List"} — ${
+              new Date().toLocaleDateString()
+            } — Lead Hunter`,
+          },
+          sheets: [{
+            properties: { title: "Run List" },
+            data: [{
+              startRow: 0,
+              startColumn: 0,
+              rowData: [
+                // Header row
+                {
+                  values: headers.map(h => ({
+                    userEnteredValue: { stringValue: h },
+                    userEnteredFormat: {
+                      backgroundColor: { red: 0.067, green: 0.133, blue: 0.2 },
+                      textFormat: { 
+                        bold: true, 
+                        foregroundColor: { red: 0.8, green: 0.9, blue: 1.0 }
+                      },
+                    },
+                  })),
+                },
+                // Data rows
+                ...rows.map(row => ({
+                  values: row.map((cell, colIdx) => {
+                    // Color the Verdict column
+                    const isVerdictCol = colIdx === 9;
+                    const isNetProfitCol = colIdx === 10;
+                    const verdictColors: Record<string, any> = {
+                      "SNIPE IT":  { red: 0.0, green: 0.4, blue: 0.2 },
+                      "GOOD DEAL": { red: 0.0, green: 0.2, blue: 0.5 },
+                      "FAIR":      { red: 0.4, green: 0.3, blue: 0.0 },
+                      "RISK":      { red: 0.4, green: 0.0, blue: 0.0 },
+                    };
+                    
+                    return {
+                      userEnteredValue: { stringValue: String(cell) },
+                      userEnteredFormat: isVerdictCol && verdictColors[cell]
+                        ? { backgroundColor: verdictColors[cell] }
+                        : {},
+                    };
+                  }),
+                })),
+              ],
+            }],
+          }],
+        },
+      });
+
+      const spreadsheetId = spreadsheet.data.spreadsheetId;
+      const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+
+      res.json({
+        success: true,
+        spreadsheetUrl,
+        spreadsheetId,
+        rowsExported: rows.length,
+      });
+    } catch (err: any) {
+      res.status(500).json({ 
+        error: err.message,
+        suggestion: "Check Google Sheets API credentials in settings"
+      });
+    }
+  });
+
+STEP 4C — Handle export response in frontend:
+
+  const handleExportToSheets = async () => {
+    setExporting(true);
+    try {
+      const toExport = selected.size > 0
+        ? scoredVehicles.filter((_, i) => selected.has(i))
+        : scoredVehicles;
+      
+      const res = await fetch("/api/auction/export-to-sheets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vehicles: toExport,
+          auctionName: auctionUrl 
+            ? new URL(auctionUrl).hostname 
+            : "Auction Run List",
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      
+      toast({
+        title: `${data.rowsExported} vehicles exported`,
+        description: "Opening Google Sheet...",
+      });
+      window.open(data.spreadsheetUrl, "_blank");
+    } catch (err: any) {
+      toast({
+        title: "Export failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 5 — IMPORT SCORED VEHICLES AS LEADS
+═══════════════════════════════════════════════════════════════
+
+STEP 5A — Add import buttons to toolbar:
+
+  {selected.size > 0 && (
+    <Button
+      onClick={() => handleImportLeads(
+        scoredVehicles.filter((_, i) => selected.has(i))
+      )}
+      disabled={importing}
+      size="sm"
+    >
+      {importing
+        ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Importing...</>
+        : <><Crosshair className="w-3.5 h-3.5 mr-1.5" />
+            Import Selected ({selected.size}) as Leads</>
+      }
+    </Button>
+  )}
+  
+  <Button
+    onClick={() => handleImportLeads(
+      scoredVehicles.filter(v => 
+        v.mmr?.verdict === "snipe" || v.mmr?.verdict === "good"
+      )
+    )}
+    disabled={importing}
+    variant="outline"
+    size="sm"
+  >
+    <Crosshair className="w-3.5 h-3.5 mr-1.5" />
+    Import Good Deals Only
+  </Button>
+
+STEP 5B — Add handleImportLeads function:
+
+  const handleImportLeads = async (vehicles: any[]) => {
+    if (!vehicles.length) {
+      toast({ 
+        title: "No vehicles to import",
+        variant: "destructive"
+      });
+      return;
+    }
+    
+    setImporting(true);
+    let imported = 0;
+    let failed = 0;
+    
+    for (const v of vehicles) {
+      try {
+        await apiRequest("POST", "/api/leads", {
+          title:           v.title || `${v.year} ${v.make} ${v.model}`,
+          make:            v.make || null,
+          model:           v.model || null,
+          year:            v.year || null,
+          mileage:         v.mileage || null,
+          price:           v.price || null,
+          vin:             v.vin || null,
+          source:          "AUCTION_IMPORT",
+          listingUrl:      v.listingUrl || null,
+          description:     v.notes || null,
+          mmrAtTimeOfLead: v.mmr?.mmr || null,
+          mmrRetailAtTime: v.mmr?.retail || null,
+          isHot:           (v.mmr?.verdict === "snipe") ? 1 : 0,
+          dealScore:       v.mmr ? Math.round(
+            v.mmr.verdict === "snipe" ? 85 :
+            v.mmr.verdict === "good"  ? 70 :
+            v.mmr.verdict === "fair"  ? 50 : 30
+          ) : null,
+          scrapeId:        null,
+        });
+        imported++;
+      } catch {
+        failed++;
+      }
+    }
+    
+    setImporting(false);
+    setImportedCount(prev => prev + imported);
+    
+    // Invalidate leads queries so they show up immediately
+    queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/leads"] });
+    
+    toast({
+      title: `${imported} leads imported`,
+      description: failed > 0 
+        ? `${failed} failed. Check Lead Hunter to see imported vehicles.`
+        : "Check Lead Hunter to see all imported vehicles.",
+    });
+    
+    // Show navigation prompt
+    if (imported > 0) {
+      setShowNavPrompt(true);
+    }
+  };
+
+STEP 5C — Add post-import navigation prompt:
+
+  {showNavPrompt && importedCount > 0 && (
+    <div className="rounded-md border border-emerald-500/30 
+      bg-emerald-500/10 p-4 flex items-center justify-between">
+      <div>
+        <p className="text-sm font-medium text-emerald-300">
+          {importedCount} vehicles imported as leads
+        </p>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          All imported vehicles are now in Lead Hunter with MMR 
+          pre-scored and ready for analysis
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          onClick={() => setLocation("/")}
+        >
+          Go to Lead Hunter
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setShowNavPrompt(false)}
+        >
+          Stay Here
+        </Button>
+      </div>
+    </div>
+  )}
+
+Add state:
+  const [importing, setImporting] = useState(false);
+  const [importedCount, setImportedCount] = useState(0);
+  const [showNavPrompt, setShowNavPrompt] = useState(false);
+
+Add POST /api/leads route on the server if it does not exist:
+  This route should accept a single lead object and insert it 
+  into the leads table. Use the existing lead schema fields.
+  Set scrapeId to null for auction imports.
+  Set source to "AUCTION_IMPORT".
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 6 — AUCTION PAGE IMPROVEMENTS
+═══════════════════════════════════════════════════════════════
+
+STEP 6A — Add a "Saved Run Lists" section to the auction page.
+After each export to sheets, save a record of the run list:
+
+  interface SavedRunList {
+    id: string;
+    name: string;
+    vehicleCount: number;
+    dealCount: number;
+    spreadsheetUrl?: string;
+    createdAt: string;
+    vehicles: any[];
+  }
+
+Store in localStorage with key "auction_run_lists".
+Show them as cards below the main UI:
+
+  {savedRunLists.length > 0 && (
+    <div className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase tracking-wider 
+        text-muted-foreground">
+        Recent Run Lists
+      </h3>
+      {savedRunLists.map(list => (
+        <div key={list.id} 
+          className="flex items-center justify-between p-3 
+          rounded border border-border hover:border-primary/30 
+          transition-colors">
+          <div>
+            <p className="text-sm font-medium">{list.name}</p>
+            <p className="text-xs text-muted-foreground">
+              {list.vehicleCount} vehicles · 
+              {list.dealCount} deals · 
+              {new Date(list.createdAt).toLocaleDateString()}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => loadRunList(list)}
+            >
+              Reload
+            </Button>
+            {list.spreadsheetUrl && (
+              
+                href={list.spreadsheetUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Button size="sm" variant="outline">
+                  <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+                  Sheet
+                </Button>
+              </a>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+
+STEP 6B — Update the nav link for auction page in sidebar.tsx:
+Make sure the auction page is easily accessible.
+Change the label from "Auction" to "Auction Intel" to better 
+reflect what it does.
+
+
+FINAL CHECKS:
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Make sure POST /api/leads exists and works for single lead import
+- Make sure Google Sheets export uses the existing auth pattern 
+  already in the app — do not create new OAuth flow
+- Make sure calcMmr is properly imported in auction-importer.tsx
+  from "@/lib/mmr"
+- Make sure apiRequest and queryClient are imported in 
+  auction-importer.tsx
+- Make sure useLocation from wouter is imported for navigation
+- Handle the case where URL scraping returns 0 vehicles gracefully
+  with a helpful message explaining why and suggesting CSV upload
+- Make sure saved run lists in localStorage don't exceed 10 entries
+  (trim oldest when adding new)
+- Make sure the filter and sort state is reset when new vehicles 
+  are loaded from a URL scrape
+- Do not break any existing CSV upload functionality on the page

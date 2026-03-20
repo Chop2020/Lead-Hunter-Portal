@@ -142,3 +142,88 @@ export async function getSheetTitle(spreadsheetId: string): Promise<string> {
   const response = await sheets.spreadsheets.get({ spreadsheetId, fields: "properties.title" });
   return response.data.properties?.title || "Untitled";
 }
+
+export async function createAuctionRunListSheet(auctionName: string, vehicles: any[]): Promise<string> {
+  const sheets = await getUncachableGoogleSheetClient();
+
+  const headers = [
+    "Year", "Make", "Model", "Mileage", "Asking/Bid",
+    "MMR Wholesale", "Est Retail", "Gap $", "Gap %",
+    "Verdict", "Est Net Profit", "VIN", "Listing URL",
+    "Source", "Notes",
+  ];
+
+  const verdictColors: Record<string, { red: number; green: number; blue: number }> = {
+    "SNIPE IT":  { red: 0.0,  green: 0.35, blue: 0.18 },
+    "GOOD DEAL": { red: 0.0,  green: 0.18, blue: 0.45 },
+    "FAIR":      { red: 0.38, green: 0.28, blue: 0.0  },
+    "RISK":      { red: 0.38, green: 0.0,  blue: 0.0  },
+  };
+
+  const dataRows = vehicles.map((v: any) => {
+    const mmr = v.mmr;
+    const net = mmr && v.price
+      ? Math.round((mmr.retail - v.price - 1900 - (v.price * 0.025 + 350) - 360 - 350) * 0.97)
+      : null;
+
+    const cells = [
+      v.year        ? String(v.year) : "",
+      v.make        || "",
+      v.model       || "",
+      v.mileage     ? v.mileage.toLocaleString() : "",
+      v.price       ? `$${v.price.toLocaleString()}` : "",
+      mmr           ? `$${mmr.mmr.toLocaleString()}` : "",
+      mmr           ? `$${mmr.retail.toLocaleString()}` : "",
+      mmr && v.price ? `$${mmr.gap.toLocaleString()}` : "",
+      mmr           ? `${mmr.gapPct}%` : "",
+      mmr?.verdictLabel || "",
+      net !== null  ? `$${net.toLocaleString()}` : "",
+      v.vin         || "",
+      v.listingUrl  || "",
+      v.source      || "",
+      v.notes       || "",
+    ];
+
+    return {
+      values: cells.map((cell, colIdx) => {
+        const isVerdictCol = colIdx === 9;
+        const bgColor = isVerdictCol && verdictColors[cell] ? verdictColors[cell] : null;
+        return {
+          userEnteredValue: { stringValue: cell },
+          userEnteredFormat: bgColor ? { backgroundColor: bgColor } : {},
+        };
+      }),
+    };
+  });
+
+  const title = `${auctionName} — ${new Date().toLocaleDateString()} — Lead Hunter`;
+
+  const response = await sheets.spreadsheets.create({
+    requestBody: {
+      properties: { title },
+      sheets: [{
+        properties: { title: "Run List", gridProperties: { frozenRowCount: 1 } },
+        data: [{
+          startRow: 0,
+          startColumn: 0,
+          rowData: [
+            {
+              values: headers.map(h => ({
+                userEnteredValue: { stringValue: h },
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.067, green: 0.133, blue: 0.2 },
+                  textFormat: { bold: true, foregroundColor: { red: 0.8, green: 0.9, blue: 1.0 } },
+                },
+              })),
+            },
+            ...dataRows,
+          ],
+        }],
+      }],
+    },
+  });
+
+  const spreadsheetId = response.data.spreadsheetId!;
+  log(`Created auction run list sheet: ${spreadsheetId}`, "sheets");
+  return spreadsheetId;
+}

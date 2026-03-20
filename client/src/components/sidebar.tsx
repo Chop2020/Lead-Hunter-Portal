@@ -44,7 +44,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Appraisal Tool",   href: "/appraisal",        icon: ClipboardCheck },
       { label: "Classic Valuator", href: "/classic-valuator", icon: Calculator },
       { label: "MMR Calibration",  href: "/calibration",      icon: BarChart2 },
-      { label: "Auction Importer", href: "/auction",          icon: Package },
+      { label: "Auction Intel",     href: "/auction",          icon: Package },
     ],
   },
   {

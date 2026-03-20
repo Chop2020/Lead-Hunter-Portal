@@ -5,7 +5,8 @@ import { insertScrapeSchema, insertClassicScrapeSchema, insertDealerProfileSchem
 import { z } from "zod";
 import { WebSocketServer, WebSocket } from "ws";
 import { log } from "./index";
-import { createLeadSheet, appendLeadsToSheet, getSheetTitle } from "./google-sheets";
+import { createLeadSheet, appendLeadsToSheet, getSheetTitle, createAuctionRunListSheet } from "./google-sheets";
+import { parseHiBidListing, parseCarsAndBidsListing, parseGenericAuctionListing } from "./lib/auction-parsers";
 import { analyzeLeadsBatched } from "./ai-analysis";
 import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 import { extractVinFromText } from "./lib/vin-extractor";
@@ -2414,6 +2415,109 @@ Respond ONLY with valid JSON (no markdown):
       }
       log(`Google Sheets export error: ${error.message}`, "sheets");
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ─── Auction URL Scraper ─────────────────────────────────────────────────────
+  app.post("/api/auction/scrape-url", async (req: Request, res: Response) => {
+    const { url, auctionType } = req.body;
+    if (!url) {
+      res.status(400).json({ error: "URL required" });
+      return;
+    }
+    try {
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "en-US,en;q=0.5",
+        },
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to fetch auction page: ${response.status} ${response.statusText}`);
+      }
+      const html = await response.text();
+      let vehicles: any[];
+      if (auctionType === "hibid" || url.includes("hibid.com")) {
+        vehicles = parseHiBidListing(html, url);
+      } else if (auctionType === "carsandbids" || url.includes("carsandbids.com")) {
+        vehicles = parseCarsAndBidsListing(html, url);
+      } else {
+        vehicles = parseGenericAuctionListing(html, url);
+      }
+      res.json({
+        success: true,
+        count: vehicles.length,
+        vehicles,
+        sourceUrl: url,
+        auctionType: auctionType || "unknown",
+        scrapedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      log(`Auction URL scrape error: ${err.message}`, "auction");
+      res.status(500).json({
+        error: err.message,
+        suggestion: "Try pasting the run list as CSV instead using the upload option",
+      });
+    }
+  });
+
+  // ─── Auction Export to Google Sheets ─────────────────────────────────────────
+  app.post("/api/auction/export-to-sheets", async (req: Request, res: Response) => {
+    const { vehicles, auctionName } = req.body;
+    if (!vehicles?.length) {
+      res.status(400).json({ error: "No vehicles to export" });
+      return;
+    }
+    try {
+      const spreadsheetId = await createAuctionRunListSheet(
+        auctionName || "Auction Run List",
+        vehicles,
+      );
+      const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+      res.json({
+        success: true,
+        spreadsheetUrl,
+        spreadsheetId,
+        rowsExported: vehicles.length,
+      });
+    } catch (err: any) {
+      log(`Auction Sheets export error: ${err.message}`, "auction");
+      res.status(500).json({
+        error: err.message,
+        suggestion: "Check Google Sheets API credentials in settings",
+      });
+    }
+  });
+
+  // ─── Manual Lead Import (single lead) ────────────────────────────────────────
+  app.post("/api/leads/manual", async (req: Request, res: Response) => {
+    try {
+      const body = req.body;
+      const leadData: any = {
+        title:           body.title || `${body.year || ""} ${body.make || ""} ${body.model || ""}`.trim() || "Untitled Vehicle",
+        price:           body.price ? parseInt(body.price) : null,
+        mileage:         body.mileage ? parseInt(body.mileage) : null,
+        year:            body.year ? parseInt(body.year) : null,
+        make:            body.make || null,
+        model:           body.model || null,
+        vin:             body.vin || null,
+        listingUrl:      body.listingUrl || `manual-import-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        dealerName:      body.dealerName || null,
+        source:          body.source || "AUCTION_IMPORT",
+        isHot:           body.isHot ? 1 : 0,
+        dealScore:       body.dealScore || null,
+        description:     body.description || body.notes || null,
+        mmrAtTimeOfLead: body.mmrAtTimeOfLead || null,
+        mmrRetailAtTime: body.mmrRetailAtTime || null,
+        mmrConditionGrade: body.mmrConditionGrade || null,
+        agentStatus:     "Pending",
+      };
+      const lead = await storage.createLead(leadData);
+      res.json(lead);
+    } catch (err: any) {
+      log(`Manual lead import error: ${err.message}`, "leads");
+      res.status(500).json({ message: err.message });
     }
   });
 
