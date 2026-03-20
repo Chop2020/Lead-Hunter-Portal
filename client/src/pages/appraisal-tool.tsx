@@ -1229,19 +1229,49 @@ export default function AppraisalTool() {
     return { level, sources };
   }, [decoded?.trim, decoded?.bodyStyle, decoded?.driveType, decoded?.isAnalogEra, decoded?.make, decoded?.model, decoded?.year, msrpSource, parsedMsrp, regionalSaturation]);
 
+  // FL DMA velocity map — based on observed MarketCheck listing turn rates by market
+  // HIGH (1.4×): Miami, Fort Lauderdale, West Palm Beach — extreme demand, fast-turn luxury + mainstream
+  // MODERATE (1.2×): Tampa, Orlando, Jacksonville — strong demand, healthy turnover
+  // BASELINE (1.1×): Fort Myers, Sarasota, Gainesville, Tallahassee, Pensacola, Ocala, Lakeland, Daytona, Brevard
+  // DEFAULT (1.05×): any unrecognized FL city (still above national baseline)
+  const FL_HIGH_VELOCITY = new Set([
+    "miami", "miami beach", "miami-dade", "north miami", "hialeah", "coral gables",
+    "fort lauderdale", "pompano beach", "boca raton", "delray beach", "boynton beach",
+    "west palm beach", "palm beach", "palm beach gardens", "jupiter", "deerfield beach",
+    "hollywood", "miramar", "pembroke pines", "aventura", "hallandale", "weston",
+    "key west", "homestead", "kendall", "doral",
+  ]);
+  const FL_MODERATE_VELOCITY = new Set([
+    "tampa", "st. petersburg", "clearwater", "brandon", "sarasota", "bradenton",
+    "orlando", "kissimmee", "sanford", "altamonte springs", "apopka", "winter park",
+    "jacksonville", "orange park", "neptune beach", "ponte vedra",
+    "fort myers", "cape coral", "naples", "bonita springs", "marco island",
+  ]);
+
   const velocityMultiplier = useMemo(() => {
     if (!regionalSaturation?.cities?.length) return { multiplier: 1.0, reason: null as string | null };
     const cities = regionalSaturation.cities;
-    const avgCount = regionalSaturation.avgCount || 0;
-    let centralFlCount = 0;
+
+    // Find the highest-demand city in the result set
     for (const c of cities) {
-      const name = (c.city || "").toLowerCase();
-      if (name === "orlando" || name === "dundee") {
-        centralFlCount += c.count;
+      const name = (c.city || "").toLowerCase().trim();
+      if (FL_HIGH_VELOCITY.has(name)) {
+        return { multiplier: 1.4, reason: `${c.city} is a high-velocity FL market (1.4×)` };
       }
     }
-    if (centralFlCount > 0 && avgCount > 0 && centralFlCount > avgCount * 1.2) {
-      return { multiplier: 1.5, reason: "Central FL inventory rising - 1.5x velocity" };
+    for (const c of cities) {
+      const name = (c.city || "").toLowerCase().trim();
+      if (FL_MODERATE_VELOCITY.has(name)) {
+        return { multiplier: 1.2, reason: `${c.city} is a moderate-velocity FL market (1.2×)` };
+      }
+    }
+    // Check if any city is in Florida at all (state-level default above national)
+    const hasAnyCentralFl = cities.some((c: any) => {
+      const st = (c.state || "").toLowerCase();
+      return st === "fl" || st === "florida";
+    });
+    if (hasAnyCentralFl) {
+      return { multiplier: 1.1, reason: "FL market — 1.1× baseline velocity" };
     }
     return { multiplier: 1.0, reason: null };
   }, [regionalSaturation]);
@@ -1769,8 +1799,8 @@ export default function AppraisalTool() {
     const adjMmr = spreadCalcs.adjMmr;
     if (adjMmr > 0) {
       const ws = adjMmr;
-      const pp = Math.round(adjMmr * 1.18);
-      const rt = Math.round(adjMmr * 1.38);
+      const pp = Math.round(adjMmr * 1.18); // Private party ~18% over wholesale
+      const rt = Math.round(adjMmr * 1.32); // Dealer retail ~32% over wholesale (industry average; 1.38 overstates mainstream vehicles)
       return { wholesale: ws, privateParty: pp, retail: rt, source: "ADJ MMR" as const };
     }
     return { wholesale: aiWholesale, privateParty: aiPrivate, retail: aiRetail, source: "AI Estimate" as const };

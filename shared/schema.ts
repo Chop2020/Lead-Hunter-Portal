@@ -109,6 +109,7 @@ export const leads = pgTable("leads", {
   mmrAtTimeOfLead: integer("mmr_at_time_of_lead"),
   mmrAccuracyPct: integer("mmr_accuracy_pct"),
   outcomeRecordedAt: text("outcome_recorded_at"),
+  auctionEndsAt: text("auction_ends_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

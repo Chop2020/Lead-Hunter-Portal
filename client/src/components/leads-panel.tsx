@@ -646,6 +646,8 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     undefined,
                     detailLead.mileage ?? undefined,
                     detailLead.year ?? undefined,
+                    detailLead.source ?? null,
+                    null, // distanceMiles — not yet available
                   )
                 : null;
               if (!flipEstimate) return null;
@@ -1226,7 +1228,7 @@ function sentinelScoreLabel(score: number | null): { label: string; cls: string 
   return { label: "WEAK", cls: "bg-red-500/20 text-red-400 border-red-500/30" };
 }
 
-// ── Sniper Meter ──────────────────────────────────────────────────────────────
+// ── Sniper Meter — thresholds aligned with MMR verdict to prevent contradictions ──
 function calcSniperScore(lead: Lead, mmr?: MmrResult | null): { score: number; verdict: string; cls: string } | null {
   const price = lead.price;
   const retail =
@@ -1237,18 +1239,37 @@ function calcSniperScore(lead: Lead, mmr?: MmrResult | null): { score: number; v
     (lead as any).estimateHigh;
   if (!price || !retail || retail <= 0) return null;
   const score = Math.round((price / retail) * 100);
-  if (score < 70) return { score, verdict: "SNIPE IT", cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" };
-  if (score < 78) return { score, verdict: "BORDERLINE", cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+  // Thresholds match MMR verdict breakpoints exactly:
+  // score < 75  → price/retail < 75%  → gap > 25% → MMR "SNIPE IT"
+  // score < 85  → price/retail < 85%  → gap > 15% → MMR "GOOD DEAL"
+  // score < 95  → price/retail < 95%  → gap >  5% → MMR "FAIR"
+  // score >= 95 → gap < 5%                         → MMR "RISK"
+  if (score < 75) return { score, verdict: "SNIPE IT",  cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" };
+  if (score < 85) return { score, verdict: "GOOD DEAL", cls: "bg-blue-500/20 text-blue-300 border-blue-500/40" };
+  if (score < 95) return { score, verdict: "FAIR",      cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
   return { score, verdict: "RISK", cls: "bg-red-500/20 text-red-400 border-red-500/40" };
 }
 
-// ── HiBid auction urgency based on scrape age ─────────────────────────────────
-function hibidUrgencyBadge(createdAt: string | Date | null): { label: string; cls: string } | null {
+// ── HiBid auction urgency — prefers auction end time over scrape time ──────────
+function hibidUrgencyBadge(
+  createdAt: string | Date | null,
+  auctionEndsAt?: string | Date | null,
+): { label: string; cls: string } | null {
+  // Prefer auction end time — gives actionable time-to-close signal
+  if (auctionEndsAt) {
+    const hoursUntilEnd = (new Date(auctionEndsAt).getTime() - Date.now()) / 3_600_000;
+    if (hoursUntilEnd < 0)   return null; // auction ended
+    if (hoursUntilEnd < 2)   return { label: "🚨 Ending Soon",   cls: "bg-red-500/20 text-red-300 border-red-500/40" };
+    if (hoursUntilEnd < 12)  return { label: "🔥 Closing Today", cls: "bg-orange-500/20 text-orange-300 border-orange-500/40" };
+    if (hoursUntilEnd < 48)  return { label: "⚡ 2 Days Left",   cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+    if (hoursUntilEnd < 120) return { label: "📅 This Week",     cls: "bg-blue-500/20 text-blue-300 border-blue-500/40" };
+    return null;
+  }
+  // Fall back to scrape time — label makes clear it's not end time
   if (!createdAt) return null;
   const hoursAgo = (Date.now() - new Date(createdAt).getTime()) / 3_600_000;
-  if (hoursAgo < 6)   return { label: "🚨 Just Listed", cls: "bg-red-500/20 text-red-300 border-red-500/40" };
-  if (hoursAgo < 24)  return { label: "🔥 Fresh Bid",   cls: "bg-orange-500/20 text-orange-300 border-orange-500/40" };
-  if (hoursAgo < 72)  return { label: "⚡ Active Lot",  cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+  if (hoursAgo < 6)  return { label: "🆕 Just Scraped",  cls: "bg-slate-500/20 text-slate-300 border-slate-500/40" };
+  if (hoursAgo < 24) return { label: "📋 Scraped Today", cls: "bg-slate-500/20 text-slate-300 border-slate-500/40" };
   return null;
 }
 
@@ -1263,7 +1284,10 @@ function LeadCard({
   const sentinel = sentinelScoreLabel(lead.dealScore ?? null);
   const sniper = calcSniperScore(lead, mmr);
   const urgency = (lead.source === "hibid" || lead.source === "carsandbids")
-    ? hibidUrgencyBadge((lead as any).createdAt ?? null)
+    ? hibidUrgencyBadge(
+        (lead as any).createdAt ?? null,
+        (lead as any).auctionEndsAt ?? null,
+      )
     : null;
 
   return (
@@ -1424,7 +1448,7 @@ function LeadCard({
       )}
 
       {mmr && lead.price && (() => {
-        const flip = calcFlipEstimate(lead.price, mmr.mmr, mmr.retail, undefined, lead.mileage ?? undefined, lead.year ?? undefined);
+        const flip = calcFlipEstimate(lead.price, mmr.mmr, mmr.retail, undefined, lead.mileage ?? undefined, lead.year ?? undefined, lead.source ?? null, null);
         if (flip.verdict === "pass") return null;
         return (
           <div className="pl-6 flex items-center gap-2 text-xs">

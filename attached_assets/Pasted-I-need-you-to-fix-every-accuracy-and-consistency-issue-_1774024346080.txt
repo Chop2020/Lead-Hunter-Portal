@@ -1,0 +1,514 @@
+I need you to fix every accuracy and consistency issue identified in the valuation 
+audit report. Complete all steps in order. Do not change any UI layouts or add new 
+features — this is purely a logic and data accuracy fix pass.
+
+
+CRITICAL FIX 1 — Fix circular price estimation in computeDealScore (server-side)
+----------------------------------------------------------------------------------
+File: server/routes.ts (or wherever computeDealScore function lives)
+
+PROBLEM: The priceComponent uses price × multiplier as the "market value" estimate,
+which means asking price is compared against a derivative of itself. This inflates
+deal scores for virtually all leads.
+
+FIND the computeDealScore function. Find this section:
+
+  When no marketValue, estimated value = price × multiplier:
+    age ≤3: ×1.30 | age ≤7: ×1.15 | age ≤12: ×1.05 | age >12: ×0.95
+
+REPLACE the entire priceComponent calculation with this logic:
+
+  // Use marketValue if available, otherwise use MMR-derived estimate
+  // NEVER use askingPrice as the basis for its own market comparison
+  
+  let estimatedRetail = marketValue || null;
+  
+  if (!estimatedRetail && make && model && year && mileage) {
+    // Calculate a rough retail estimate using the same base price table
+    // as the client-side MMR engine — consistent with what user sees
+    const BASE: Record<string, number> = {
+      Toyota: 28000, Honda: 24000, Ford: 28000, Chevrolet: 28000,
+      GMC: 34000, Dodge: 26000, Ram: 36000, Jeep: 32000,
+      Chrysler: 22000, BMW: 46000, "Mercedes-Benz": 58000, Audi: 42000,
+      Volkswagen: 26000, Volvo: 42000, Subaru: 26000, Mazda: 26000,
+      Nissan: 22000, INFINITI: 38000, Hyundai: 24000, Kia: 26000,
+      Lexus: 44000, Acura: 34000, Cadillac: 48000, Buick: 28000,
+      Lincoln: 46000, Porsche: 74000, "Land Rover": 65000, Jaguar: 55000,
+      Genesis: 42000, Tesla: 50000, Rivian: 72000, Polestar: 52000,
+    };
+    const base = BASE[make] || 24000;
+    const age = new Date().getFullYear() - year;
+    let dep = age <= 0 ? 0.85 : age === 1 ? 0.76 : age === 2 ? 0.68
+      : age === 3 ? 0.62 : age <= 5 ? 0.62 - (age-3)*0.04
+      : age <= 8 ? 0.54 - (age-5)*0.03
+      : age <= 12 ? 0.45 - (age-8)*0.025
+      : Math.max(0.10, 0.35 - (age-12)*0.015);
+    const wholesale = base * dep;
+    const retailMargin = 1.12 + Math.min(age * 0.005, 0.06);
+    estimatedRetail = Math.round(wholesale * retailMargin / 50) * 50;
+    
+    // Apply mileage adjustment
+    const avgMiles = age * 12000;
+    const mDiff = (mileage - avgMiles) / 1000;
+    estimatedRetail -= mDiff * 18; // sedan rate as conservative default
+  }
+  
+  // Now compute priceComponent using real estimated retail
+  let priceComponent = 15; // default neutral
+  if (price && estimatedRetail && estimatedRetail > 0) {
+    const gapPct = ((estimatedRetail - price) / estimatedRetail) * 100;
+    if (gapPct >= 30)       priceComponent = 35;
+    else if (gapPct >= 20)  priceComponent = 30;
+    else if (gapPct >= 10)  priceComponent = 25;
+    else if (gapPct >= 0)   priceComponent = 18;
+    else if (gapPct >= -10) priceComponent = 12;
+    else if (gapPct >= -20) priceComponent = 7;
+    else                    priceComponent = 3;
+  }
+  // Remove the price < $3,000 blanket bonus — it inflates scores on 
+  // salvage/junk vehicles that happen to be cheap
+  // Only apply sub-$3k bonus if motivationScore is also high (>60)
+  if (price && price < 3000 && price > 500 && motivationScore > 60) {
+    priceComponent = Math.min(35, priceComponent + 3);
+  }
+
+
+CRITICAL FIX 2 — Fix condition extraction to use raw listing description
+--------------------------------------------------------------------------
+File: client/src/hooks/use-mmr.ts
+
+PROBLEM: lead.aiReasoning (AI motivation summary text) is being passed as
+listingDescription to extractConditionGrade. AI summaries do not contain the
+condition keywords the extractor looks for. Every vehicle defaults to grade 3.0.
+
+FIND this line in use-mmr.ts:
+  lead.aiReasoning ?? null,         // listingDescription
+
+REPLACE with this priority chain:
+  // Use raw description first, fall back to aiReasoning only if no description
+  // Raw description contains the seller's own words with condition signals
+  (lead as any).rawDescription 
+    ?? (lead as any).description 
+    ?? lead.aiReasoning 
+    ?? null,
+
+Also check the Lead schema in shared/schema.ts. If a field called 
+"rawDescription" or "description" does not exist, check what field stores
+the original listing body text from the scraper. Use whatever field name
+stores the scraped listing body text — do not use aiReasoning as the 
+primary condition signal source.
+
+
+CRITICAL FIX 3 — Unify the three retail ceilings into one consistent formula
+------------------------------------------------------------------------------
+PROBLEM: Three different retail multipliers exist:
+  - MMR engine:       mmr × (1.12 to 1.18) based on age
+  - Appraisal tool:   adjMmr × 1.38 for retail, adjMmr × 1.18 for PP
+  - Classic valuator: wholesale × 1.15 for PP (hardcoded)
+
+These produce contradictory retail numbers for the same vehicle.
+
+FIX A — Update client/src/lib/mmr.ts retail formula:
+The current retail margin (1.12 + age × 0.005, max 1.18) is too low.
+Real dealer retail markup on used vehicles averages 15-22% over wholesale.
+Update to:
+
+  const retailMargin = 1.15 + Math.min(age * 0.006, 0.08);
+  // New vehicle:  mmr × 1.15
+  // At 5 years:   mmr × 1.18
+  // At 10 years:  mmr × 1.21
+  // At 13+ years: mmr × 1.23 (ceiling)
+  const retail = Math.round(mmr * retailMargin / 50) * 50;
+
+FIX B — Update client/src/pages/appraisal-tool.tsx:
+Change the PP and retail multipliers when anchored to adjMmr:
+  privateParty = adjMmr × 1.18   (keep — this is correct)
+  retail       = adjMmr × 1.32   (change from 1.38 — 1.38 overstates retail)
+
+The 1.38 multiplier assumes 38% markup which is accurate for luxury/exotic
+but overstates mainstream used vehicle retail. Use 1.32 as a more accurate
+average, and add a comment explaining the basis.
+
+FIX C — Update client/src/pages/classic-valuator.tsx:
+Change PP = wholesale × 1.15 to PP = wholesale × 1.20 for classics.
+Classic vehicles typically command higher private party premiums than modern
+used vehicles since they are not dealer-stocked. 1.20 is more accurate.
+
+
+CRITICAL FIX 4 — Fix the HOT flag not being updated after AI analysis
+----------------------------------------------------------------------
+File: server/routes.ts (wherever motivationScore is saved after AI runs)
+
+PROBLEM: A lead can be classified HOT by keyword scan before AI runs
+(e.g., triggered by the word "cheap" in the title), then receive a low
+motivationScore of 30 after AI analysis. The HOT flag is never corrected.
+
+AFTER the AI motivation analysis completes and motivationScore is saved,
+add this reconciliation logic:
+
+  // Reconcile HOT flag with AI motivation score
+  // If AI says low motivation, downgrade HOT unless price is exceptional
+  if (motivationScore !== null && motivationScore < 45) {
+    // Only keep HOT if price is genuinely below MMR (not just a keyword match)
+    const keepHot = dealScore !== null && dealScore >= 65;
+    if (!keepHot) {
+      await db.update(leads)
+        .set({ isHot: 0 })
+        .where(eq(leads.id, leadId));
+    }
+  }
+  
+  // Conversely — if AI finds very high motivation but HOT was not set, set it
+  if (motivationScore !== null && motivationScore >= 85 && dealScore >= 70) {
+    await db.update(leads)
+      .set({ isHot: 1 })
+      .where(eq(leads.id, leadId));
+  }
+
+Also remove "cheap", "deal", and "bargain" from the classifyHotLead 
+keyword list. These words are too generic and produce false positives
+on dealer-posted listings. Keep all other keywords.
+
+
+CRITICAL FIX 5 — Fix HiBid urgency badge to use auction end time
+-----------------------------------------------------------------
+File: client/src/components/leads-panel.tsx
+
+PROBLEM: hibidUrgencyBadge uses lead.createdAt (scrape timestamp) not
+auction end time. A lot scraped 1 hour ago with 5 days remaining shows
+the same badge as one ending in 30 minutes.
+
+STEP 5A — In the server scraping logic for HiBid, when saving leads,
+attempt to extract and store the auction end datetime from the HiBid
+listing page. Store it in a field called auctionEndsAt on the lead.
+If this field does not exist in the schema add it:
+  auctionEndsAt: text("auction_ends_at")  // ISO datetime string
+
+STEP 5B — Update hibidUrgencyBadge function in leads-panel.tsx:
+
+Replace:
+  function hibidUrgencyBadge(createdAt: string | Date | null): { label: string; cls: string } | null {
+    if (!createdAt) return null;
+    const hoursAgo = (Date.now() - new Date(createdAt).getTime()) / 3_600_000;
+    if (hoursAgo < 6)   return { label: "🚨 Just Listed", ... };
+    if (hoursAgo < 24)  return { label: "🔥 Fresh Bid",   ... };
+    if (hoursAgo < 72)  return { label: "⚡ Active Lot",  ... };
+    return null;
+  }
+
+With:
+  function hibidUrgencyBadge(
+    createdAt: string | Date | null,
+    auctionEndsAt?: string | Date | null
+  ): { label: string; cls: string } | null {
+    
+    // Prefer auction end time over scrape time
+    if (auctionEndsAt) {
+      const hoursUntilEnd = (new Date(auctionEndsAt).getTime() - Date.now()) / 3_600_000;
+      if (hoursUntilEnd < 0)   return null; // auction ended
+      if (hoursUntilEnd < 2)   return { label: "🚨 Ending Soon",  cls: "bg-red-500/20 text-red-300 border-red-500/40" };
+      if (hoursUntilEnd < 12)  return { label: "🔥 Closing Today", cls: "bg-orange-500/20 text-orange-300 border-orange-500/40" };
+      if (hoursUntilEnd < 48)  return { label: "⚡ 2 Days Left",   cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
+      if (hoursUntilEnd < 120) return { label: "📅 This Week",     cls: "bg-blue-500/20 text-blue-300 border-blue-500/40" };
+      return null;
+    }
+    
+    // Fall back to scrape time if no end time available
+    if (!createdAt) return null;
+    const hoursAgo = (Date.now() - new Date(createdAt).getTime()) / 3_600_000;
+    if (hoursAgo < 6)  return { label: "🆕 Just Scraped", cls: "bg-slate-500/20 text-slate-300 border-slate-500/40" };
+    if (hoursAgo < 24) return { label: "📋 Scraped Today", cls: "bg-slate-500/20 text-slate-300 border-slate-500/40" };
+    return null;
+  }
+
+Update all calls to hibidUrgencyBadge to pass auctionEndsAt:
+  const urgency = (lead.source === "hibid" || lead.source === "carsandbids")
+    ? hibidUrgencyBadge(
+        (lead as any).createdAt ?? null,
+        (lead as any).auctionEndsAt ?? null
+      )
+    : null;
+
+
+FIX 6 — Wire DOM penalty into calcMmr via useMmr hook
+------------------------------------------------------
+File: client/src/hooks/use-mmr.ts
+
+PROBLEM: Days on market is tracked in the schema but not passed to calcMmr.
+The DOM penalty in calcMmr exists but is never triggered.
+
+FIND the useMmr hook. Find the daysOnMarket calculation:
+  const daysOnMarket = (lead as any).listedAt
+    ? Math.floor(...)
+    : null;
+
+UPDATE to check multiple possible field names and use the most reliable one:
+  const daysOnMarket = (() => {
+    // Check multiple field names the schema might use
+    const firstSeen = (lead as any).firstSeenAt 
+      ?? (lead as any).listedAt 
+      ?? (lead as any).createdAt 
+      ?? null;
+    if (!firstSeen) return null;
+    const days = Math.floor(
+      (Date.now() - new Date(firstSeen).getTime()) / 86400000
+    );
+    // Only apply DOM penalty if lead is genuinely stale (>14 days)
+    // Avoid penalizing fresh scrapes
+    return days > 14 ? days : null;
+  })();
+
+Then make sure daysOnMarket is passed as the last parameter to calcMmr.
+
+
+FIX 7 — Reconcile the dual verdict display (MMR verdict vs Sniper Score)
+-------------------------------------------------------------------------
+File: client/src/components/leads-panel.tsx
+
+PROBLEM: The MMR verdict (SNIPE IT / GOOD DEAL / FAIR / RISK) and the
+Sniper Score badge (🎯 76%) are both shown on the same card and can
+contradict each other. A 24% gap shows "GOOD DEAL" in MMR verdict but
+"BORDERLINE" in Sniper meter (score 76, between 70-78 threshold).
+
+FIX: Align the calcSniperScore thresholds to match MMR verdict thresholds
+so they never contradict each other:
+
+Update calcSniperScore thresholds:
+  score = round((askingPrice / retail) × 100)
+  
+  score < 75:  SNIPE IT   → matches MMR "SNIPE IT"  (25%+ gap = price/retail < 75%)
+  score < 85:  GOOD DEAL  → matches MMR "GOOD DEAL" (15%+ gap = price/retail < 85%)
+  score < 95:  FAIR       → matches MMR "FAIR"       (5%+ gap = price/retail < 95%)
+  score >= 95: RISK        → matches MMR "RISK"
+
+Also update the CSS classes to match:
+  score < 75:  bg-emerald-500/20 text-emerald-300 border-emerald-500/40
+  score < 85:  bg-blue-500/20 text-blue-300 border-blue-500/40
+  score < 95:  bg-amber-500/20 text-amber-300 border-amber-500/40
+  score >= 95: bg-red-500/20 text-red-400 border-red-500/40
+
+
+FIX 8 — Fix EV battery penalty to be make/model aware
+------------------------------------------------------
+File: client/src/lib/mmr.ts
+
+PROBLEM: EV battery penalty is flat $360/year regardless of make, battery
+size, or actual degradation patterns. A Tesla Model S and a Nissan LEAF
+have very different battery degradation profiles.
+
+Replace:
+  if (vType === "ev" && age > 3) val -= age * 360;
+
+With:
+  if (vType === "ev" && age > 3) {
+    // Battery degradation varies significantly by make
+    // Premium EVs (Tesla, Lucid, Rivian) hold battery value better
+    // than budget EVs (LEAF, Bolt, older i3)
+    const premiumEv = new Set(["Tesla","Lucid","Rivian","Polestar"]);
+    const budgetEv = new Set(["Nissan","Chevrolet","BMW","MINI","Fiat"]);
+    
+    let penaltyPerYear: number;
+    if (premiumEv.has(make))      penaltyPerYear = 280;  // Better warranty/BMS
+    else if (budgetEv.has(make))  penaltyPerYear = 480;  // Faster real degradation
+    else                          penaltyPerYear = 360;  // Default mid-range
+    
+    // Penalty only on years beyond 3 (within warranty for most)
+    // Accelerates after year 8 (out of warranty)
+    const postWarrantyYears = Math.max(0, age - 8);
+    val -= (age - 3) * penaltyPerYear;
+    val -= postWarrantyYears * (penaltyPerYear * 0.3); // Extra post-warranty penalty
+  }
+
+
+FIX 9 — Fix flip estimator acquisition cost cap
+------------------------------------------------
+File: client/src/lib/flip-estimator.ts
+
+PROBLEM: acquisitionCost = min(askingPrice, mmrWholesale × 1.05)
+This caps acquisition at wholesale × 1.05 even when asking price is
+$20k over wholesale. The flip math artificially shows you buying at
+near-wholesale when you would actually pay the asking price.
+
+Replace:
+  const acquisitionCost = Math.min(askingPrice, mmrWholesale * 1.05);
+
+With:
+  // Use actual asking price as acquisition cost
+  // A rational buyer would not pay more than retail ceiling
+  // but we should not pretend they buy at wholesale when they won't
+  const acquisitionCost = askingPrice;
+  
+  // Flag if asking price exceeds wholesale by more than 10%
+  // This is surfaced in the verdict, not hidden in the math
+  const overpaidRisk = askingPrice > mmrWholesale * 1.10;
+
+
+Also add overpaidRisk to the FlipEstimate interface and return it:
+  overpaidRisk: boolean;
+
+And in the verdict logic, if overpaidRisk is true and verdict would 
+be "strong" or "viable", downgrade it one level:
+  if (overpaidRisk && verdict === "strong") verdict = "viable";
+  if (overpaidRisk && verdict === "viable") verdict = "tight";
+  
+  // Add warning to verdictLabel
+  if (overpaidRisk) verdictLabel = verdictLabel + " ⚠ OVER WHOLESALE";
+
+
+FIX 10 — Fix recon estimates to match real-world dealer averages
+----------------------------------------------------------------
+File: client/src/lib/flip-estimator.ts
+
+PROBLEM: Recon estimates are significantly below real-world dealer costs.
+Grade 3.0 (average) at $1,200 recon is unrealistic — industry average
+recon for a grade 3.0 used vehicle is $1,800-$2,400 at a franchise dealer.
+
+Update the recon table:
+  Grade ≤1.9 (Rough):       $6,500  (was $4,500)
+  Grade ≤2.4 (Below Avg):   $3,800  (was $2,800)
+  Grade ≤3.0 (Average):     $1,900  (was $1,200)
+  Grade ≤4.0 (Clean):       $850    (was $600)
+  Grade >4.0 (Extra Clean):  $300    (was $200)
+
+Update mileage adders:
+  >150k miles: +$1,200  (was $800)
+  >100k miles: +$600    (was $400)
+  >75k miles:  +$300    (was $200)
+
+Update age adders:
+  >10 years: +$700  (was $500)
+  >7 years:  +$350  (was $250)
+
+Also add a holding cost that was missing entirely:
+  // Average 45-day lot time at $8/day insurance + misc
+  const holdingCost = 360;
+  
+  Add holdingCost to:
+  - The cost components list
+  - totalInvestment calculation
+  - The breakdown array: { label: "Holding (45d)", amount: holdingCost, type: "cost" }
+
+
+FIX 11 — Fix flip estimator transport cost
+------------------------------------------
+File: client/src/lib/flip-estimator.ts
+
+PROBLEM: transportCost is flat $350 regardless of distance.
+A local private-seller buy has zero transport. An auction 200 miles
+away costs $300-$500.
+
+Add a transport parameter to calcFlipEstimate:
+
+Change function signature from:
+  export function calcFlipEstimate(
+    askingPrice: number,
+    mmrWholesale: number,
+    mmrRetail: number,
+    conditionGrade?: number,
+    mileage?: number,
+    year?: number,
+  ): FlipEstimate {
+
+To:
+  export function calcFlipEstimate(
+    askingPrice: number,
+    mmrWholesale: number,
+    mmrRetail: number,
+    conditionGrade?: number,
+    mileage?: number,
+    year?: number,
+    source?: string | null,    // lead source — affects fees
+    distanceMiles?: number | null,  // for transport estimate
+  ): FlipEstimate {
+
+Then replace the flat transport cost with:
+  // Transport — varies by source and distance
+  let transportCost: number;
+  if (source === "craigslist" || source === "facebook" || source === "offerup") {
+    // Local private seller — minimal transport
+    transportCost = distanceMiles && distanceMiles > 50 ? 250 : 0;
+  } else if (source === "hibid" || source === "carsandbids") {
+    // Auction — transport almost always needed
+    transportCost = distanceMiles 
+      ? Math.min(Math.max(distanceMiles * 1.20, 250), 900)
+      : 400; // default if no distance
+  } else {
+    transportCost = 350; // default
+  }
+
+Update the auction fees to vary by source:
+  // Auction fees only apply to auction sources
+  const isAuction = source === "hibid" || source === "carsandbids" || source === "manheim";
+  const auctionFees = isAuction 
+    ? Math.round(acquisitionCost * 0.025 + 350)
+    : 0;  // No auction fee for private party / marketplace buys
+
+Update all callers of calcFlipEstimate in leads-panel.tsx to pass
+lead.source as the source parameter:
+  const flipEstimate = detailMmr && detailLead.price
+    ? calcFlipEstimate(
+        detailLead.price,
+        detailMmr.mmr,
+        detailMmr.retail,
+        detailMmr.conditionGrade,
+        detailLead.mileage ?? undefined,
+        detailLead.year ?? undefined,
+        detailLead.source ?? null,
+        null, // distanceMiles — not available yet
+      )
+    : null;
+
+Also update the LeadCard inline flip calc to pass lead.source.
+
+
+FIX 12 — Add velocity multiplier for all Florida cities not just two
+---------------------------------------------------------------------
+File: client/src/pages/appraisal-tool.tsx
+
+PROBLEM: Velocity multiplier only checks Orlando and Dundee.
+Every other market returns 1.0× by default.
+
+Replace the two-city check with a proper Florida DMA map:
+
+  const FL_HIGH_VELOCITY = [
+    "orlando","kissimmee","sanford","deltona",          // Orlando DMA
+    "tampa","st pete","clearwater","brandon","lakeland", // Tampa DMA
+    "miami","hialeah","fort lauderdale","boca raton",   // Miami DMA
+    "jacksonville","orange park",                        // Jacksonville DMA
+    "fort myers","cape coral","naples",                  // SW Florida DMA
+    "sarasota","bradenton",                              // Sarasota DMA
+    "gainesville","ocala",                               // Central FL
+    "west palm","palm beach","wellington",               // Palm Beach DMA
+  ];
+  
+  const FL_MODERATE_VELOCITY = [
+    "pensacola","tallahassee","panama city",             // Panhandle
+    "daytona","port orange","deland",                   // Daytona DMA
+    "melbourne","viera","palm bay","titusville",         // Space Coast
+    "fort pierce","stuart","port st lucie",              // Treasure Coast
+  ];
+  
+  const locationLower = (location || "").toLowerCase();
+  
+  let velocityMultiplier = 1.0;
+  if (FL_HIGH_VELOCITY.some(city => locationLower.includes(city))) {
+    velocityMultiplier = 1.4;
+  } else if (FL_MODERATE_VELOCITY.some(city => locationLower.includes(city))) {
+    velocityMultiplier = 1.2;
+  } else if (locationLower.includes("fl") || locationLower.includes("florida")) {
+    velocityMultiplier = 1.1; // Generic FL — moderate boost
+  }
+
+
+FINAL CHECKS:
+- Make sure the app compiles with no TypeScript errors after all changes
+- Make sure the dev server starts successfully
+- Run: npx drizzle-kit push (if any schema changes were made for auctionEndsAt)
+- Do not change any UI layouts, page structures, or navigation
+- Do not add any new pages or routes
+- Do not change any existing API route paths
+- Make sure all callers of calcFlipEstimate are updated to match the new signature
+- Make sure the updated hibidUrgencyBadge signature is called correctly everywhere
+- Verify that the circular price estimation fix does not break any existing
+  dealScore display — scores will change (intentionally) but must still render
+- Make sure computeDealScore still returns a value clamped between 0 and 100

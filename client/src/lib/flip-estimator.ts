@@ -4,11 +4,13 @@ export interface FlipEstimate {
   auctionFees: number;
   transportCost: number;
   floorplanCost: number;
+  holdingCost: number;
   totalInvestment: number;
   retailTarget: number;
   grossProfit: number;
   netProfit: number;
   roi: number;
+  overpaidRisk: boolean;
   verdict: "strong" | "viable" | "tight" | "pass";
   verdictLabel: string;
   verdictColor: string;
@@ -26,33 +28,65 @@ export function calcFlipEstimate(
   conditionGrade?: number,
   mileage?: number,
   year?: number,
+  source?: string | null,
+  distanceMiles?: number | null,
 ): FlipEstimate {
   const currentYear = new Date().getFullYear();
   const age = year ? currentYear - year : 5;
   const grade = conditionGrade ?? 3.0;
   const miles = mileage ?? 75000;
 
-  const acquisitionCost = Math.min(askingPrice, mmrWholesale * 1.05);
+  // Use actual asking price — never hide overpayment in the math
+  const acquisitionCost = askingPrice;
 
+  // Flag if asking price is meaningfully above wholesale
+  const overpaidRisk = askingPrice > mmrWholesale * 1.10;
+
+  // Recon estimates calibrated to real-world franchise dealer averages
   let reconBase = 0;
-  if (grade <= 1.9)      reconBase = 4500;
-  else if (grade <= 2.4) reconBase = 2800;
-  else if (grade <= 3.0) reconBase = 1200;
-  else if (grade <= 4.0) reconBase = 600;
-  else                   reconBase = 200;
+  if (grade <= 1.9)      reconBase = 6500;
+  else if (grade <= 2.4) reconBase = 3800;
+  else if (grade <= 3.0) reconBase = 1900;
+  else if (grade <= 4.0) reconBase = 850;
+  else                   reconBase = 300;
 
-  if (miles > 150000)      reconBase += 800;
-  else if (miles > 100000) reconBase += 400;
-  else if (miles > 75000)  reconBase += 200;
+  // Mileage adders
+  if (miles > 150000)      reconBase += 1200;
+  else if (miles > 100000) reconBase += 600;
+  else if (miles > 75000)  reconBase += 300;
 
-  if (age > 10) reconBase += 500;
-  else if (age > 7) reconBase += 250;
+  // Age adders
+  if (age > 10) reconBase += 700;
+  else if (age > 7) reconBase += 350;
 
   const reconEstimate = reconBase;
-  const auctionFees = Math.round(acquisitionCost * 0.025 + 350);
-  const transportCost = 350;
+
+  // Auction fees — only for actual auction sources
+  const isAuction = source === "hibid" || source === "carsandbids" || source === "manheim";
+  const auctionFees = isAuction
+    ? Math.round(acquisitionCost * 0.025 + 350)
+    : 0;
+
+  // Transport — varies by source and estimated distance
+  let transportCost: number;
+  if (source === "craigslist" || source === "facebook" || source === "offerup") {
+    // Local private seller — minimal or zero transport
+    transportCost = distanceMiles && distanceMiles > 50 ? 250 : 0;
+  } else if (source === "hibid" || source === "carsandbids") {
+    // Auction — transport almost always required
+    transportCost = distanceMiles
+      ? Math.min(Math.max(distanceMiles * 1.20, 250), 900)
+      : 400;
+  } else {
+    transportCost = 350; // default for unknown/manual sources
+  }
+
   const floorplanCost = Math.round(acquisitionCost * 0.015);
-  const totalInvestment = acquisitionCost + reconEstimate + auctionFees + transportCost + floorplanCost;
+
+  // Holding cost — 45-day average lot time at $8/day (insurance + misc)
+  const holdingCost = 360;
+
+  const totalInvestment = acquisitionCost + reconEstimate + auctionFees + transportCost + floorplanCost + holdingCost;
   const retailTarget = mmrRetail;
   const grossProfit = retailTarget - totalInvestment;
   const miscCosts = Math.round(retailTarget * 0.03);
@@ -68,12 +102,20 @@ export function calcFlipEstimate(
   else if (netProfit >= 500)               { verdict = "tight";  verdictLabel = "TIGHT MARGIN"; verdictColor = "text-amber-400"; }
   else                                     { verdict = "pass";   verdictLabel = "PASS";          verdictColor = "text-red-400"; }
 
+  // Downgrade verdict when asking price significantly exceeds wholesale
+  if (overpaidRisk) {
+    if (verdict === "strong") verdict = "viable";
+    else if (verdict === "viable") verdict = "tight";
+    verdictLabel = verdictLabel + " ⚠ OVER WHOLESALE";
+  }
+
   const breakdown = [
     { label: "Acquisition",   amount: acquisitionCost, type: "cost" as const },
     { label: "Recon Est.",    amount: reconEstimate,   type: "cost" as const },
     { label: "Auction Fees",  amount: auctionFees,     type: "cost" as const },
     { label: "Transport",     amount: transportCost,   type: "cost" as const },
     { label: "Floorplan",     amount: floorplanCost,   type: "cost" as const },
+    { label: "Holding (45d)", amount: holdingCost,     type: "cost" as const },
     { label: "Misc (3%)",     amount: miscCosts,       type: "cost" as const },
     { label: "Retail Target", amount: retailTarget,    type: "revenue" as const },
     { label: "Net Profit",    amount: netProfit,       type: "profit" as const },
@@ -81,7 +123,7 @@ export function calcFlipEstimate(
 
   return {
     acquisitionCost, reconEstimate, auctionFees, transportCost,
-    floorplanCost, totalInvestment, retailTarget, grossProfit,
-    netProfit, roi, verdict, verdictLabel, verdictColor, breakdown,
+    floorplanCost, holdingCost, totalInvestment, retailTarget, grossProfit,
+    netProfit, roi, overpaidRisk, verdict, verdictLabel, verdictColor, breakdown,
   };
 }

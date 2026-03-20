@@ -214,6 +214,7 @@ export function calcMmr(
   listingTitle?: string | null,
   listingDescription?: string | null,
   location?: string | null,
+  daysOnMarket?: number | null,
 ): MmrResult | null {
   if (!make || !model || !year || !mileage) return null;
 
@@ -279,8 +280,30 @@ export function calcMmr(
     val *= getRegionalMultiplier(location, vType);
   }
 
-  // EV battery degradation penalty
-  if (vType === "ev" && age > 3) val -= age * 360;
+  // EV battery degradation penalty — make/model aware
+  if (vType === "ev" && age > 3) {
+    // Premium EVs (Tesla, Lucid, Rivian, Polestar) hold battery value better
+    // due to superior BMS, thermal management, and OTA updates
+    const premiumEv = new Set(["Tesla","Lucid","Rivian","Polestar"]);
+    // Budget EVs (LEAF, Bolt, older i3) degrade faster due to passive cooling
+    const budgetEv = new Set(["Nissan","Chevrolet","BMW","MINI","Fiat"]);
+
+    let penaltyPerYear: number;
+    if (premiumEv.has(make))      penaltyPerYear = 280;
+    else if (budgetEv.has(make))  penaltyPerYear = 480;
+    else                          penaltyPerYear = 360;
+
+    // Extra post-warranty penalty after year 8
+    const postWarrantyYears = Math.max(0, age - 8);
+    val -= (age - 3) * penaltyPerYear;
+    val -= postWarrantyYears * (penaltyPerYear * 0.3);
+  }
+
+  // DOM staleness penalty — only applies if genuinely stale (>14 days)
+  if (daysOnMarket && daysOnMarket > 14) {
+    const domPenaltyPct = daysOnMarket > 60 ? 0.03 : daysOnMarket > 30 ? 0.02 : 0.01;
+    val *= (1 - domPenaltyPct);
+  }
 
   val = Math.max(val, 1500);
 
@@ -288,7 +311,11 @@ export function calcMmr(
   const low    = Math.round((val - spread) / 25) * 25;
   const high   = Math.round((val + spread) / 25) * 25;
   const mmr    = Math.round(val / 25) * 25;
-  const retail = Math.round(mmr * (1.12 + Math.min(age * 0.005, 0.06)) / 50) * 50;
+
+  // Retail margin: industry average 15-23% over wholesale, increasing with age
+  // New vehicle: ×1.15 | 5yr: ×1.18 | 10yr: ×1.21 | 13yr+: ×1.23 (ceiling)
+  const retailMargin = 1.15 + Math.min(age * 0.006, 0.08);
+  const retail = Math.round(mmr * retailMargin / 50) * 50;
 
   let gap = 0;
   let gapPct = 0;

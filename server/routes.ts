@@ -135,7 +135,7 @@ function broadcastToClients(data: unknown) {
 
 function classifyHotLead(title: string, price: number | null): boolean {
   const lower = title.toLowerCase();
-  const hotKeywords = ["must sell", "obo", "or best offer", "price reduced", "below market", "motivated", "moving", "need gone", "urgent", "quick sale", "low miles", "one owner", "clean title", "runs great", "no issues", "well maintained", "priced to sell", "make offer", "sacrifice", "cheap", "deal", "bargain", "desperate"];
+  const hotKeywords = ["must sell", "obo", "or best offer", "price reduced", "below market", "motivated", "moving", "need gone", "urgent", "quick sale", "low miles", "one owner", "clean title", "runs great", "no issues", "well maintained", "priced to sell", "make offer", "sacrifice", "desperate"];
   for (const kw of hotKeywords) {
     if (lower.includes(kw)) return true;
   }
@@ -217,32 +217,53 @@ function computeDealScore(lead: {
     motivationComponent = 15;
   }
 
-  let priceComponent = 20;
-  if (lead.price && lead.price > 0) {
-    let estimatedValue = lead.marketValue || 0;
-    if (!estimatedValue && lead.year && lead.price) {
-      const age = new Date().getFullYear() - lead.year;
-      if (age <= 3) estimatedValue = lead.price * 1.3;
-      else if (age <= 7) estimatedValue = lead.price * 1.15;
-      else if (age <= 12) estimatedValue = lead.price * 1.05;
-      else estimatedValue = lead.price * 0.95;
-    }
+  // Use marketValue if available, otherwise derive from the same base price table
+  // as the client-side MMR engine — NEVER use askingPrice as its own benchmark
+  let estimatedRetail: number | null = lead.marketValue || null;
 
-    if (estimatedValue > 0) {
-      const priceDiffPct = ((estimatedValue - lead.price) / estimatedValue) * 100;
-      if (priceDiffPct >= 30) { priceComponent = 35; bonuses.push("Priced 30%+ below value"); }
-      else if (priceDiffPct >= 20) { priceComponent = 30; bonuses.push("Priced 20%+ below value"); }
-      else if (priceDiffPct >= 10) { priceComponent = 25; bonuses.push("Below market value"); }
-      else if (priceDiffPct >= 0) { priceComponent = 20; }
-      else if (priceDiffPct >= -10) { priceComponent = 15; }
-      else if (priceDiffPct >= -20) { priceComponent = 10; penalties.push("Above market value"); }
-      else { priceComponent = 5; penalties.push("Significantly overpriced"); }
-    }
+  if (!estimatedRetail && lead.make && lead.model && lead.year && lead.mileage) {
+    const BASE: Record<string, number> = {
+      Toyota: 28000, Honda: 24000, Ford: 28000, Chevrolet: 28000,
+      GMC: 34000, Dodge: 26000, Ram: 36000, Jeep: 32000,
+      Chrysler: 22000, BMW: 46000, "Mercedes-Benz": 58000, Audi: 42000,
+      Volkswagen: 26000, Volvo: 42000, Subaru: 26000, Mazda: 26000,
+      Nissan: 22000, INFINITI: 38000, Hyundai: 24000, Kia: 26000,
+      Lexus: 44000, Acura: 34000, Cadillac: 48000, Buick: 28000,
+      Lincoln: 46000, Porsche: 74000, "Land Rover": 65000, Jaguar: 55000,
+      Genesis: 42000, Tesla: 50000, Rivian: 72000, Polestar: 52000,
+    };
+    const base = BASE[lead.make] || 24000;
+    const age = new Date().getFullYear() - lead.year;
+    let dep = age <= 0 ? 0.85 : age === 1 ? 0.76 : age === 2 ? 0.68
+      : age === 3 ? 0.62 : age <= 5 ? 0.62 - (age - 3) * 0.04
+      : age <= 8 ? 0.54 - (age - 5) * 0.03
+      : age <= 12 ? 0.45 - (age - 8) * 0.025
+      : Math.max(0.10, 0.35 - (age - 12) * 0.015);
+    const wholesale = base * dep;
+    const retailMargin = 1.15 + Math.min(age * 0.006, 0.08);
+    estimatedRetail = Math.round(wholesale * retailMargin / 50) * 50;
+    // Apply mileage adjustment (sedan rate as conservative default)
+    const avgMiles = age * 12000;
+    const mDiff = (lead.mileage - avgMiles) / 1000;
+    estimatedRetail -= mDiff * 18;
+  }
 
-    if (lead.price < 3000 && lead.price > 500) {
-      priceComponent = Math.min(35, priceComponent + 5);
-      bonuses.push("Low asking price");
-    }
+  // Compute priceComponent using non-circular market estimate
+  let priceComponent = 15; // neutral default
+  if (lead.price && lead.price > 0 && estimatedRetail && estimatedRetail > 0) {
+    const gapPct = ((estimatedRetail - lead.price) / estimatedRetail) * 100;
+    if (gapPct >= 30)       { priceComponent = 35; bonuses.push("Priced 30%+ below market"); }
+    else if (gapPct >= 20)  { priceComponent = 30; bonuses.push("Priced 20%+ below market"); }
+    else if (gapPct >= 10)  { priceComponent = 25; bonuses.push("Below market value"); }
+    else if (gapPct >= 0)   { priceComponent = 18; }
+    else if (gapPct >= -10) { priceComponent = 12; }
+    else if (gapPct >= -20) { priceComponent = 7;  penalties.push("Above market value"); }
+    else                    { priceComponent = 3;  penalties.push("Significantly overpriced"); }
+  }
+  // Sub-$3k bonus only when AI also confirms high motivation (avoids inflating junk/salvage scores)
+  if (lead.price && lead.price < 3000 && lead.price > 500 && (lead.motivationScore ?? 0) > 60) {
+    priceComponent = Math.min(35, priceComponent + 3);
+    bonuses.push("Low asking price + motivated seller");
   }
 
   let ageComponent = 15;
@@ -381,6 +402,24 @@ async function runBackgroundAiAnalysis(
             dealScore: dealScoreResult.score,
             dealScoreBreakdown: JSON.stringify(dealScoreResult.breakdown),
           });
+
+          // Reconcile HOT flag with AI motivation score + deal score.
+          // Prevents keyword-triggered HOT flags (e.g., "sacrifice", "moving")
+          // from persisting when AI finds no real urgency.
+          const motivScore = updatedLead.motivationScore;
+          const dScore = dealScoreResult.score;
+          if (motivScore !== null && motivScore < 45) {
+            // Low motivation — only keep HOT if deal score is genuinely strong
+            const keepHot = dScore >= 65;
+            if (!keepHot && updatedLead.isHot === 1) {
+              await storage.updateLead(lead.id, { isHot: 0 });
+            }
+          } else if (motivScore !== null && motivScore >= 85 && dScore >= 70) {
+            // High motivation + strong deal — ensure HOT is set
+            if (!updatedLead.isHot) {
+              await storage.updateLead(lead.id, { isHot: 1 });
+            }
+          }
         }
       } catch (e: any) {
         console.error(`[DealScore] Failed for lead ${lead.id}: ${e.message}`);

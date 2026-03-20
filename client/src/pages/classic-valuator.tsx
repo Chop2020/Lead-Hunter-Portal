@@ -852,7 +852,7 @@ export default function ClassicValuator() {
     const cappedPct = Math.min(totalPct, 85);
 
     const wsVal = classicValuation?.valuation?.adjustedValue || decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.15) : decoded?.estimatedValueHigh;
+    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.18) : decoded?.estimatedValueHigh;
     const rtVal = classicValuation?.valuation?.rangeHigh || decoded?.retailValue;
     const historyDollar = wsVal ? Math.round(wsVal * cappedPct / 100) : 0;
     const historyDollarPP = ppVal ? Math.round(ppVal * cappedPct / 100) : 0;
@@ -869,7 +869,7 @@ export default function ClassicValuator() {
 
   const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail, provenanceWsBonus, provenancePpBonus, provenanceRtBonus } = useMemo(() => {
     const wsVal = classicValuation?.valuation?.adjustedValue || decoded?.wholesaleValue || decoded?.estimatedValueLow;
-    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.15) : decoded?.estimatedValueHigh;
+    const ppVal = classicValuation?.valuation ? Math.round(classicValuation.valuation.adjustedValue * 1.18) : decoded?.estimatedValueHigh;
     const rtVal = classicValuation?.valuation?.rangeHigh || decoded?.retailValue;
 
     const provWsBonus = wsVal && provenanceBonus.totalPct > 0 ? Math.round(wsVal * provenanceBonus.totalPct / 100) : 0;
