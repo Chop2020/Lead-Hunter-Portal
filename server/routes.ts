@@ -532,7 +532,27 @@ async function processIncomingLeads(
       scrapeId,
       title,
       price,
-      mileage: item.mileage ? parseInt(String(item.mileage).replace(/[^0-9]/g, "")) : null,
+      mileage: (() => {
+        // Use structured mileage if the scraper provided it (e.g. Facebook, HiBid)
+        if (item.mileage) return parseInt(String(item.mileage).replace(/[^0-9]/g, ""));
+        // Craigslist only scrapes the search results card — mileage is on the detail page.
+        // Extract from the listing title as best-effort fallback.
+        // Handles: "85k miles", "85K mi", "85k", "85,000 miles", "85000 miles"
+        const t = (title || "").toLowerCase();
+        // "85k miles" / "120k mi"
+        const kMi = t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/);
+        if (kMi) { const v = parseInt(kMi[1]) * 1000; if (v >= 1000 && v <= 400000) return v; }
+        // Standalone "85k" or "120K" (common shorthand at end of title or before OBO)
+        const kOnly = t.match(/\b(\d{2,3})k\b/);
+        if (kOnly) { const v = parseInt(kOnly[1]) * 1000; if (v >= 10000 && v <= 400000) return v; }
+        // "85,000 miles" / "85,000 mi" / "85,000" (comma format)
+        const commaMi = t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)?/);
+        if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) return v; }
+        // "85000 miles" / "150000 mi" (plain number followed by miles/mi)
+        const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
+        if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) return v; }
+        return null;
+      })(),
       year: item.year ? parseInt(item.year) : parsed.year,
       make: item.make || parsed.make,
       model: item.model || parsed.model,
