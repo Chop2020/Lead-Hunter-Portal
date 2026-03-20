@@ -51,6 +51,249 @@ const MODEL_BOOSTS: Record<string, number> = {
   "Lancer Evolution": 1.12,
 };
 
+const TRIM_BOOSTS: Record<string, number> = {
+  "TRD Pro":          1.14,
+  "Raptor":           1.24,
+  "Raptor R":         1.35,
+  "Shelby GT500":     1.35,
+  "Shelby GT350":     1.28,
+  "Hellcat":          1.22,
+  "Redeye":           1.28,
+  "Scat Pack":        1.10,
+  "392":              1.12,
+  "Rubicon":          1.18,
+  "Xtreme":           1.08,
+  "ZR2":              1.15,
+  "Colorado ZR2":     1.15,
+  "Trail Boss":       1.06,
+  "AT4X":             1.14,
+  "Denali Ultimate":  1.12,
+  "Denali":           1.08,
+  "High Country":     1.10,
+  "King Ranch":       1.08,
+  "Platinum":         1.10,
+  "Limited":          1.06,
+  "Lariat":           1.05,
+  "Laramie Longhorn": 1.10,
+  "Laramie":          1.06,
+  "Big Horn":         1.02,
+  "Lone Star":        1.02,
+  "TRD Off Road":     1.06,
+  "TRD Sport":        1.04,
+  "TRD SR5":          1.02,
+  "F Sport":          1.06,
+  "AMG":              1.18,
+  "AMG Line":         1.06,
+  "M Sport":          1.08,
+  "M Competition":    1.15,
+  "S Line":           1.06,
+  "S Line Plus":      1.08,
+  "Black Line":       1.04,
+  "R Line":           1.04,
+  "GTI":              1.08,
+  "Golf R":           1.15,
+  "ST":               1.08,
+  "ST-Line":          1.04,
+  "N Line":           1.06,
+  "N":                1.14,
+  "Type R":           1.20,
+  "Integra Type S":   1.18,
+  "WRX STI":          1.14,
+  "WRX":              1.06,
+  "BRZ tS":           1.06,
+  "Stinger GT":       1.06,
+  "Stinger GT2":      1.10,
+  "Sahara":           1.08,
+  "Sahara 4xe":       1.10,
+  "4xe":              1.08,
+  "Overland":         1.06,
+  "Summit":           1.08,
+  "Summit Reserve":   1.10,
+  "Trailhawk":        1.06,
+  "Meridian":         1.04,
+  "Touring":          1.06,
+  "Touring L":        1.08,
+  "EX-L":             1.05,
+  "EX":               1.03,
+  "Sport Touring":    1.05,
+  "Elite":            1.08,
+  "Prestige":         1.08,
+  "Premium":          1.04,
+  "Signature":        1.08,
+  "Black Label":      1.10,
+  "Reserve":          1.06,
+  "Advance":          1.06,
+  "Technology":       1.04,
+  "Pinnacle":         1.10,
+  "Calligraphy":      1.08,
+  "Palisade Calligraphy": 1.08,
+  "Genesis":          1.04,
+  "XSE":              1.04,
+  "XLE":              1.03,
+  "XLE Premium":      1.05,
+  "TRD":              1.04,
+  "Performance":      1.10,
+  "Long Range":       1.06,
+  "Plaid":            1.15,
+  "AWD":              1.04,
+  "Dual Motor":       1.06,
+  "GT":               1.08,
+  "GT Performance":   1.12,
+  "e-tron S":         1.08,
+  "e-tron GT":        1.06,
+  "Base":             0.96,
+  "SR":               0.97,
+  "L":                0.96,
+  "LS":               0.97,
+  "LT":               0.98,
+  "S":                0.98,
+  "SE":               0.99,
+  "XL":               0.97,
+  "STX":              0.98,
+  "Regular Cab":      0.96,
+  "Work Truck":       0.95,
+  "WT":               0.95,
+  "Fleet":            0.92,
+};
+
+function getTrimBoost(trim: string | null | undefined): number {
+  if (!trim) return 1.0;
+
+  const t = trim.trim();
+
+  if (TRIM_BOOSTS[t]) return TRIM_BOOSTS[t];
+
+  const lower = t.toLowerCase();
+  const exactKey = Object.keys(TRIM_BOOSTS).find(k => k.toLowerCase() === lower);
+  if (exactKey) return TRIM_BOOSTS[exactKey];
+
+  let bestBoost = 1.0;
+  let bestMatchLength = 0;
+
+  for (const [key, boost] of Object.entries(TRIM_BOOSTS)) {
+    if (lower.includes(key.toLowerCase()) && key.length > bestMatchLength) {
+      bestBoost = boost;
+      bestMatchLength = key.length;
+    }
+  }
+
+  return bestBoost;
+}
+
+function getDrivetrainBoost(
+  title: string | null | undefined,
+  trim: string | null | undefined,
+  vType: string,
+): number {
+  const text = `${title || ""} ${trim || ""}`.toLowerCase();
+
+  if (vType === "ev" || vType === "conv") return 1.0;
+
+  const is4WD =
+    text.includes("4wd") ||
+    text.includes("4x4") ||
+    text.includes("four wheel drive") ||
+    text.includes("4-wheel drive");
+
+  const isAWD =
+    text.includes("awd") ||
+    text.includes("all wheel drive") ||
+    text.includes("all-wheel drive");
+
+  const is2WD =
+    text.includes("2wd") ||
+    text.includes("2x4") ||
+    text.includes("two wheel drive") ||
+    text.includes("rear wheel drive") ||
+    text.includes("rwd") ||
+    text.includes("fwd") ||
+    text.includes("front wheel drive");
+
+  if (vType === "truck") {
+    if (is4WD)  return 1.06;
+    if (is2WD)  return 0.94;
+    return 1.0;
+  }
+
+  if (vType === "suv") {
+    if (is4WD || isAWD) return 1.04;
+    if (is2WD)          return 0.97;
+    return 1.0;
+  }
+
+  if (vType === "sedan") {
+    if (isAWD) return 1.03;
+    return 1.0;
+  }
+
+  return 1.0;
+}
+
+function getEngineBoost(
+  title: string | null | undefined,
+  trim: string | null | undefined,
+  description: string | null | undefined,
+  vType: string,
+): number {
+  const text = `${title || ""} ${trim || ""} ${description || ""}`.toLowerCase();
+
+  if (vType === "ev") return 1.0;
+
+  const isDiesel =
+    text.includes("diesel") ||
+    text.includes("duramax") ||
+    text.includes("powerstroke") ||
+    text.includes("cummins") ||
+    text.includes("6.7") ||
+    text.includes("6.6");
+
+  if (isDiesel && (vType === "truck" || vType === "suv")) return 1.10;
+
+  const isV8 =
+    text.includes("v8") ||
+    text.includes("5.0") ||
+    text.includes("5.7") ||
+    text.includes("6.2") ||
+    text.includes("6.4") ||
+    text.includes("392") ||
+    text.includes("hemi");
+
+  if (isV8 && vType === "truck")  return 1.05;
+  if (isV8 && vType === "conv")   return 1.06;
+  if (isV8 && vType === "suv")    return 1.03;
+
+  const isSupercharged =
+    text.includes("supercharged") ||
+    text.includes("supercharger") ||
+    text.includes("hellcat") ||
+    text.includes("shelby") ||
+    text.includes("gt500") ||
+    text.includes("gt350");
+
+  if (isSupercharged) return 1.08;
+
+  const isHybrid =
+    text.includes("hybrid") ||
+    text.includes("powerboost") ||
+    text.includes("isimhybrid");
+
+  if (isHybrid && vType === "truck") return 1.04;
+  if (isHybrid && vType === "suv")   return 1.03;
+  if (isHybrid && vType === "sedan") return 1.02;
+
+  const is4cyl =
+    (text.includes("4 cylinder") ||
+     text.includes("4-cylinder") ||
+     text.includes("2.3") ||
+     text.includes("2.5l") ||
+     text.includes("i4")) &&
+    vType === "truck";
+
+  if (is4cyl) return 0.97;
+
+  return 1.0;
+}
+
 const SEASONAL: Record<string, Record<string, number>> = {
   Jan: { conv: 0.88, truck: 0.97, suv: 1.02, sedan: 0.99, ev: 0.98 },
   Feb: { conv: 0.90, truck: 0.97, suv: 1.01, sedan: 0.99, ev: 0.98 },
@@ -100,6 +343,9 @@ export interface MmrResult {
   conditionGrade: number;
   regionalMultiplier: number;
   daysOnMarketPenalty: number;
+  trimBoost: number;
+  driveBoost: number;
+  engineBoost: number;
 }
 
 // TIER 1B — Condition grade extraction from listing text
@@ -218,6 +464,7 @@ export function calcMmr(
   listingDescription?: string | null,
   location?: string | null,
   daysOnMarket?: number | null,
+  trim?: string | null,
 ): MmrResult | null {
   if (!make || !model || !year || !mileage) return null;
 
@@ -227,6 +474,20 @@ export function calcMmr(
 
   let base = BASE_PRICES[make] || 24000;
   base *= MODEL_BOOSTS[model] || 1.0;
+
+  // Apply trim boost on top of model boost
+  // Trim boost is multiplicative — a Tacoma TRD Pro gets
+  // base × 1.18 (Tacoma) × 1.14 (TRD Pro) = × 1.345
+  const trimBoost = getTrimBoost(trim);
+  base *= trimBoost;
+
+  // Drivetrain premium — 4WD trucks worth significantly more than 2WD
+  const driveBoost = getDrivetrainBoost(listingTitle, trim, vType);
+  base *= driveBoost;
+
+  // Engine configuration premium — diesel/V8/hybrid signals
+  const engineBoost = getEngineBoost(listingTitle, trim, listingDescription, vType);
+  base *= engineBoost;
 
   let dep: number;
   if      (age <= 0) dep = 0.85;
@@ -286,10 +547,7 @@ export function calcMmr(
 
   // EV battery degradation penalty — make/model aware
   if (vType === "ev" && age > 3) {
-    // Premium EVs (Tesla, Lucid, Rivian, Polestar) hold battery value better
-    // due to superior BMS, thermal management, and OTA updates
     const premiumEv = new Set(["Tesla","Lucid","Rivian","Polestar"]);
-    // Budget EVs (LEAF, Bolt, older i3) degrade faster due to passive cooling
     const budgetEv = new Set(["Nissan","Chevrolet","BMW","MINI","Fiat"]);
 
     let penaltyPerYear: number;
@@ -297,7 +555,6 @@ export function calcMmr(
     else if (budgetEv.has(make))  penaltyPerYear = 480;
     else                          penaltyPerYear = 360;
 
-    // Extra post-warranty penalty after year 8
     const postWarrantyYears = Math.max(0, age - 8);
     val -= (age - 3) * penaltyPerYear;
     val -= postWarrantyYears * (penaltyPerYear * 0.3);
@@ -318,7 +575,6 @@ export function calcMmr(
   const mmr    = Math.round(val / 25) * 25;
 
   // Retail margin: industry average 15-23% over wholesale, increasing with age
-  // New vehicle: ×1.15 | 5yr: ×1.18 | 10yr: ×1.21 | 13yr+: ×1.23 (ceiling)
   const retailMargin = 1.15 + Math.min(age * 0.006, 0.08);
   const retail = Math.round(mmr * retailMargin / 50) * 50;
 
@@ -343,5 +599,8 @@ export function calcMmr(
     conditionGrade: grade,
     regionalMultiplier,
     daysOnMarketPenalty,
+    trimBoost,
+    driveBoost,
+    engineBoost,
   };
 }

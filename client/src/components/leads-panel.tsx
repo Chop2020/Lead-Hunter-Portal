@@ -1299,6 +1299,7 @@ function sentinelScoreLabel(score: number | null): { label: string; cls: string 
 function calcSniperScore(lead: Lead, mmr?: MmrResult | null): { score: number; verdict: string; cls: string } | null {
   const price = lead.price;
   const retail =
+    (lead as any).mmrRetailAtTime ||
     mmr?.retail ||
     (lead as any).adjMmrManual ||
     (lead as any).retailCeiling ||
@@ -1497,8 +1498,23 @@ function LeadCard({
       {mmr && (
         <div className="pl-6 flex items-center gap-2 flex-wrap text-xs mt-1">
           <span className="text-muted-foreground">MMR:</span>
-          <span className="font-bold font-mono text-primary">${mmr.mmr.toLocaleString()}</span>
-          <span className="text-muted-foreground">· Retail ~${mmr.retail.toLocaleString()}</span>
+          <span className="font-bold font-mono text-primary">
+            ${((lead as any).mmrAtTimeOfLead || mmr.mmr).toLocaleString()}
+          </span>
+          {(lead as any).mmrAtTimeOfLead &&
+           Math.abs(mmr.mmr - (lead as any).mmrAtTimeOfLead) > 200 && (
+            <span className={`text-[10px] font-mono ${
+              mmr.mmr > (lead as any).mmrAtTimeOfLead
+                ? "text-emerald-400"
+                : "text-amber-400"
+            }`}>
+              {mmr.mmr > (lead as any).mmrAtTimeOfLead ? "↑" : "↓"}
+              ${Math.abs(mmr.mmr - (lead as any).mmrAtTimeOfLead).toLocaleString()} now
+            </span>
+          )}
+          <span className="text-muted-foreground">
+            · Retail ~${((lead as any).mmrRetailAtTime || mmr.retail).toLocaleString()}
+          </span>
           {lead.price && mmr.gap !== 0 && (
             <span className={`font-semibold ${mmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
               {mmr.gap > 0
@@ -1511,11 +1527,35 @@ function LeadCard({
               · {mmr.verdictLabel}
             </span>
           )}
+          {mmr.trimBoost && mmr.trimBoost !== 1.0 && (
+            <span className={`text-[10px] ${mmr.trimBoost > 1.0 ? "text-emerald-400/70" : "text-red-400/70"}`}>
+              ({mmr.trimBoost > 1.0 ? "+" : ""}{Math.round((mmr.trimBoost - 1) * 100)}% trim)
+            </span>
+          )}
+          {mmr.driveBoost && mmr.driveBoost !== 1.0 && (
+            <span className={`text-[10px] ${mmr.driveBoost > 1.0 ? "text-emerald-400/70" : "text-red-400/70"}`}>
+              ({mmr.driveBoost > 1.0 ? "+" : ""}{Math.round((mmr.driveBoost - 1) * 100)}% {mmr.driveBoost > 1.0 ? "4WD" : "2WD"})
+            </span>
+          )}
+          {mmr.engineBoost && mmr.engineBoost !== 1.0 && (
+            <span className={`text-[10px] ${mmr.engineBoost > 1.0 ? "text-emerald-400/70" : "text-amber-400/70"}`}>
+              ({mmr.engineBoost > 1.0 ? "+" : ""}{Math.round((mmr.engineBoost - 1) * 100)}% {mmr.engineBoost >= 1.08 ? "V8/Diesel" : mmr.engineBoost >= 1.04 ? "V8" : "Hybrid"})
+            </span>
+          )}
         </div>
       )}
 
       {mmr && lead.price && (() => {
-        const flip = calcFlipEstimate(lead.price, mmr.mmr, mmr.retail, undefined, lead.mileage ?? undefined, lead.year ?? undefined, lead.source ?? null, null);
+        const flip = calcFlipEstimate(
+          lead.price,
+          (lead as any).mmrAtTimeOfLead || mmr.mmr,
+          (lead as any).mmrRetailAtTime  || mmr.retail,
+          mmr.conditionGrade,
+          lead.mileage ?? undefined,
+          lead.year    ?? undefined,
+          lead.source  ?? null,
+          null,
+        );
         if (flip.verdict === "pass") return null;
         return (
           <div className="pl-6 flex items-center gap-2 text-xs">

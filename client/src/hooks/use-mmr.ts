@@ -7,7 +7,6 @@ export function useMmr(lead: Lead): MmrResult | null {
     if (!lead.year || !lead.make || !lead.model || !lead.mileage) return null;
 
     // DOM penalty — only apply if lead is genuinely stale (>14 days)
-    // Checks multiple possible date fields in priority order
     const daysOnMarket = (() => {
       const firstSeen = (lead as any).firstSeenAt
         ?? (lead as any).listedAt
@@ -27,19 +26,28 @@ export function useMmr(lead: Lead): MmrResult | null {
       lead.mileage,
       lead.price ?? null,
       lead.mmrConditionGrade ?? null,
-      lead.title ?? null,
-      // Use raw description first — contains seller's own words with condition signals.
-      // Fall back to aiReasoning only if no raw description field is present.
+      // Include trim in title scan for condition signals
+      [lead.title, (lead as any).trim, (lead as any).features]
+        .filter(Boolean)
+        .join(" ") || null,
+      // Priority: raw listing text → scraped description → AI summary
+      // Raw listing text contains seller's own words with condition signals
+      // AI summaries are motivation analysis — not condition signals
       (lead as any).rawDescription
+        ?? (lead as any).listingDescription
         ?? (lead as any).description
+        ?? (lead as any).bodyText
         ?? lead.aiReasoning
         ?? null,
-      lead.dealerName ?? null,
+      (lead as any).location
+        ?? lead.dealerName
+        ?? null,
       daysOnMarket,
+      (lead as any).trim ?? null,
     );
   }, [
     lead.year, lead.make, lead.model, lead.mileage, lead.price,
     lead.mmrConditionGrade, lead.title, lead.aiReasoning, lead.dealerName,
-    lead.createdAt,
+    lead.createdAt, (lead as any).trim,
   ]);
 }
