@@ -293,6 +293,12 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [, setLocation] = useLocation();
 
   const sendToAppraisal = (lead: Lead) => {
+    // Clear any previous appraisal session so the new vehicle starts completely fresh
+    try {
+      sessionStorage.removeItem("appraisal_state");
+      sessionStorage.removeItem("lead_listing_photos");
+    } catch {}
+
     const photos: string[] = Array.isArray(lead.listingPhotos) ? [...lead.listingPhotos] : [];
     if (lead.imageUrl && !photos.includes(lead.imageUrl)) photos.unshift(lead.imageUrl);
     try { sessionStorage.setItem("lead_listing_photos", JSON.stringify(photos)); } catch {}
