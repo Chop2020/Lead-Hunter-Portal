@@ -1,0 +1,1190 @@
+I need to rebuild the Quick Scan page as a field-ready auction 
+valuation tool and add a Field Comparison Logger for recording 
+actual auction results. The goal is to use this on a phone at 
+a live auction this week and compare results against real MMR.
+
+CONTEXT:
+- Quick Scan page: client/src/pages/quick-scan.tsx
+- MMR engine: client/src/lib/mmr.ts  
+- Flip estimator: client/src/lib/flip-estimator.ts
+- Velocity score: client/src/lib/velocity-score.ts
+- Leads table has: mmrAtTimeOfLead, actualPurchasePrice, 
+  actualSalePrice, mmrAccuracyPct, outcomeRecordedAt
+- App uses dark theme throughout
+- Must work on mobile phone screen (375px width minimum)
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 1 — REBUILD QUICK SCAN AS FIELD VALUATION TOOL
+═══════════════════════════════════════════════════════════════
+
+Goal: Replace the current Quick Scan page with a fast mobile-first 
+valuation tool that gives a complete MMR breakdown in one screen 
+with no scrolling on a phone.
+
+STEP 1A — Replace the entire content of 
+client/src/pages/quick-scan.tsx with this new implementation:
+
+The page has THREE modes toggled by tabs at the top:
+  Tab 1: VIN Scan     (camera/manual VIN entry)
+  Tab 2: Manual Entry (year/make/model/mileage form)
+  Tab 3: Field Log    (today's comparison log)
+
+The page should be structured as a full-height flex column:
+  - Fixed header with tab switcher (no scroll)
+  - Scrollable content area below
+  - Fixed bottom action bar
+
+Use these imports:
+  import { useState, useEffect, useCallback } from "react";
+  import { calcMmr } from "@/lib/mmr";
+  import { calcFlipEstimate } from "@/lib/flip-estimator";
+  import { Button } from "@/components/ui/button";
+  import { Input } from "@/components/ui/input";
+  import { Badge } from "@/components/ui/badge";
+  import { useToast } from "@/hooks/use-toast";
+  import { 
+    Zap, Search, ClipboardList, RotateCcw, 
+    ChevronDown, Check, AlertTriangle, TrendingUp,
+    DollarSign, Target, Clock, Gavel
+  } from "lucide-react";
+
+STATE:
+  const [mode, setMode] = useState<"vin"|"manual"|"log">("manual");
+  const [vin, setVin] = useState("");
+  const [vinLoading, setVinLoading] = useState(false);
+  const [year, setYear] = useState("");
+  const [make, setMake] = useState("");
+  const [model, setModel] = useState("");
+  const [mileage, setMileage] = useState("");
+  const [trim, setTrim] = useState("");
+  const [askingPrice, setAskingPrice] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const [fieldLog, setFieldLog] = useState<any[]>([]);
+  const { toast } = useToast();
+
+Load fieldLog from localStorage on mount:
+  useEffect(() => {
+    const today = new Date().toDateString();
+    const stored = localStorage.getItem(`field_log_${today}`);
+    if (stored) {
+      try { setFieldLog(JSON.parse(stored)); } catch {}
+    }
+  }, []);
+
+Save fieldLog to localStorage whenever it changes:
+  useEffect(() => {
+    if (fieldLog.length === 0) return;
+    const today = new Date().toDateString();
+    localStorage.setItem(
+      `field_log_${today}`, 
+      JSON.stringify(fieldLog)
+    );
+  }, [fieldLog]);
+
+STEP 1B — VIN DECODE function:
+
+  const handleVinDecode = async () => {
+    const v = vin.replace(/\s/g, "").toUpperCase();
+    if (v.length !== 17) return;
+    setVinLoading(true);
+    try {
+      // Call server-side VIN decode to avoid CORS
+      const res = await fetch("/api/vin/decode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vin: v }),
+      });
+      const data = await res.json();
+      if (data.make) {
+        setYear(String(data.year || ""));
+        setMake(data.make || "");
+        setModel(data.model || "");
+        setTrim(data.trim || "");
+        setMode("manual");
+        toast({ 
+          title: "VIN decoded", 
+          description: `${data.year} ${data.make} ${data.model}`
+        });
+      } else {
+        throw new Error(data.error || "VIN not found");
+      }
+    } catch (err: any) {
+      toast({ 
+        title: "Decode failed", 
+        description: err.message,
+        variant: "destructive"
+      });
+    } finally {
+      setVinLoading(false);
+    }
+  };
+
+STEP 1C — CALCULATE function:
+
+  const handleCalculate = useCallback(() => {
+    if (!make || !model || !year || !mileage) return;
+    
+    const mmr = calcMmr(
+      make,
+      model,
+      parseInt(year),
+      parseInt(mileage),
+      askingPrice ? parseInt(askingPrice) : null,
+      null,
+      `${year} ${make} ${model} ${trim}`,
+      null,
+      null,
+      null,
+      trim || null,
+    );
+    
+    if (!mmr) {
+      toast({ 
+        title: "Cannot calculate", 
+        description: "Check year, make, model and mileage",
+        variant: "destructive"
+      });
+      return;
+    }
+    
+    // Calculate max bid
+    // Max bid = MMR wholesale - recon buffer - profit target
+    const reconBuffer = 1200;
+    const profitTarget = 1500;
+    const maxBid = Math.round(
+      (mmr.mmr - reconBuffer - profitTarget) / 25
+    ) * 25;
+    
+    // Calculate flip estimate if asking price provided
+    const flip = askingPrice
+      ? calcFlipEstimate(
+          parseInt(askingPrice),
+          mmr.mmr,
+          mmr.retail,
+          mmr.conditionGrade,
+          parseInt(mileage),
+          parseInt(year),
+          null,
+          null,
+        )
+      : null;
+    
+    setResult({
+      mmr,
+      maxBid,
+      flip,
+      vehicle: `${year} ${make} ${model}${trim ? ` ${trim}` : ""}`,
+      mileage: parseInt(mileage),
+      askingPrice: askingPrice ? parseInt(askingPrice) : null,
+      calculatedAt: new Date().toISOString(),
+    });
+  }, [make, model, year, mileage, trim, askingPrice]);
+
+STEP 1D — RESULTS DISPLAY:
+
+The result card should be compact and mobile-optimized.
+Show everything in one screenful on a phone.
+
+  {result && (
+    <div className="space-y-3 pb-4">
+      
+      {/* Vehicle header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-bold">{result.vehicle}</h2>
+          <p className="text-xs text-muted-foreground">
+            {result.mileage.toLocaleString()} mi
+            {result.mmr.conditionGrade !== 3.0 && (
+              <span className={`ml-2 ${
+                result.mmr.conditionGrade >= 4.0 
+                  ? "text-emerald-400" 
+                  : "text-amber-400"
+              }`}>
+                · Condition {result.mmr.conditionGrade.toFixed(1)}
+              </span>
+            )}
+          </p>
+        </div>
+        {result.mmr.verdictLabel && (
+          <Badge className={`text-xs font-bold ${
+            result.mmr.verdict === "snipe" 
+              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+            result.mmr.verdict === "good"  
+              ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+            result.mmr.verdict === "fair"  
+              ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+            "bg-red-500/20 text-red-400 border-red-500/30"
+          }`}>
+            {result.mmr.verdictLabel}
+          </Badge>
+        )}
+      </div>
+
+      {/* Key numbers — 2x2 grid */}
+      <div className="grid grid-cols-2 gap-2">
+        
+        {/* MMR Wholesale */}
+        <div className="rounded-lg border border-primary/20 
+          bg-primary/5 p-3 text-center">
+          <div className="text-[10px] text-muted-foreground 
+            uppercase tracking-wider mb-1">
+            MMR Wholesale
+          </div>
+          <div className="text-xl font-bold font-mono text-primary">
+            ${result.mmr.mmr.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-0.5">
+            {result.mmr.low.toLocaleString()} – 
+            {result.mmr.high.toLocaleString()}
+          </div>
+        </div>
+
+        {/* MAX BID — most important number */}
+        <div className="rounded-lg border border-amber-500/30 
+          bg-amber-500/10 p-3 text-center">
+          <div className="text-[10px] text-muted-foreground 
+            uppercase tracking-wider mb-1 flex items-center 
+            justify-center gap-1">
+            <Gavel className="w-3 h-3" />
+            Max Bid
+          </div>
+          <div className="text-xl font-bold font-mono text-amber-400">
+            ${result.maxBid.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-0.5">
+            After $1,200 recon + $1,500 profit
+          </div>
+        </div>
+
+        {/* Est Retail */}
+        <div className="rounded-lg border border-emerald-500/20 
+          bg-emerald-500/5 p-3 text-center">
+          <div className="text-[10px] text-muted-foreground 
+            uppercase tracking-wider mb-1">
+            Est. Retail
+          </div>
+          <div className="text-lg font-bold font-mono text-emerald-400">
+            ${result.mmr.retail.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-0.5">
+            Dealer asking price
+          </div>
+        </div>
+
+        {/* Asking vs MMR */}
+        <div className={`rounded-lg border p-3 text-center ${
+          result.mmr.gap > 0 
+            ? "border-emerald-500/20 bg-emerald-500/5" 
+            : result.askingPrice 
+            ? "border-red-500/20 bg-red-500/5"
+            : "border-border bg-muted/20"
+        }`}>
+          <div className="text-[10px] text-muted-foreground 
+            uppercase tracking-wider mb-1">
+            {result.askingPrice ? "vs Retail" : "Asking Price"}
+          </div>
+          {result.askingPrice ? (
+            <>
+              <div className={`text-lg font-bold font-mono ${
+                result.mmr.gap > 0 
+                  ? "text-emerald-400" 
+                  : "text-red-400"
+              }`}>
+                {result.mmr.gap > 0 ? "-" : "+"}
+                {Math.abs(result.mmr.gapPct)}%
+              </div>
+              <div className="text-[10px] text-muted-foreground mt-0.5">
+                {result.mmr.gap > 0 
+                  ? `$${result.mmr.gap.toLocaleString()} under`
+                  : `$${Math.abs(result.mmr.gap).toLocaleString()} over`
+                }
+              </div>
+            </>
+          ) : (
+            <div className="text-sm text-muted-foreground">
+              Enter bid to compare
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Adjustments applied */}
+      {(result.mmr.trimBoost !== 1.0 || 
+        result.mmr.driveBoost !== 1.0 || 
+        result.mmr.engineBoost !== 1.0 ||
+        result.mmr.conditionGrade !== 3.0) && (
+        <div className="flex flex-wrap gap-1.5">
+          <span className="text-[10px] text-muted-foreground uppercase 
+            tracking-wider">Applied:</span>
+          {result.mmr.trimBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded 
+              border font-medium ${
+              result.mmr.trimBoost > 1.0 
+                ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                : "text-red-400 border-red-500/30 bg-red-500/10"
+            }`}>
+              Trim {result.mmr.trimBoost > 1.0 ? "+" : ""}
+              {Math.round((result.mmr.trimBoost - 1) * 100)}%
+            </span>
+          )}
+          {result.mmr.driveBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded 
+              border font-medium ${
+              result.mmr.driveBoost > 1.0 
+                ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                : "text-red-400 border-red-500/30 bg-red-500/10"
+            }`}>
+              {result.mmr.driveBoost > 1.0 ? "4WD +" : "2WD "}
+              {Math.round((result.mmr.driveBoost - 1) * 100)}%
+            </span>
+          )}
+          {result.mmr.engineBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded 
+              border font-medium ${
+              result.mmr.engineBoost > 1.0 
+                ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                : "text-amber-400 border-amber-500/30 bg-amber-500/10"
+            }`}>
+              Engine {result.mmr.engineBoost > 1.0 ? "+" : ""}
+              {Math.round((result.mmr.engineBoost - 1) * 100)}%
+            </span>
+          )}
+          {result.mmr.conditionGrade !== 3.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded 
+              border font-medium ${
+              result.mmr.conditionGrade >= 4.0 
+                ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                : "text-red-400 border-red-500/30 bg-red-500/10"
+            }`}>
+              Cond {result.mmr.conditionGrade.toFixed(1)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Flip P&L if asking price entered */}
+      {result.flip && (
+        <div className={`rounded-lg border p-3 space-y-2 ${
+          result.flip.verdict === "strong" 
+            ? "border-emerald-500/20 bg-emerald-500/5" :
+          result.flip.verdict === "viable" 
+            ? "border-blue-500/20 bg-blue-500/5" :
+          result.flip.verdict === "tight"  
+            ? "border-amber-500/20 bg-amber-500/5" :
+          "border-red-500/20 bg-red-500/5"
+        }`}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground 
+              uppercase tracking-wider">
+              Flip P&L
+            </span>
+            <span className={`text-xs font-bold uppercase ${
+              result.flip.verdictColor
+            }`}>
+              {result.flip.verdictLabel}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div>
+              <div className="text-muted-foreground text-[10px]">
+                All-In
+              </div>
+              <div className="font-mono font-bold">
+                ${result.flip.totalInvestment.toLocaleString()}
+              </div>
+            </div>
+            <div>
+              <div className="text-muted-foreground text-[10px]">
+                Net Profit
+              </div>
+              <div className={`font-mono font-bold ${
+                result.flip.netProfit >= 0 
+                  ? "text-emerald-400" 
+                  : "text-red-400"
+              }`}>
+                {result.flip.netProfit >= 0 ? "+" : ""}
+                ${result.flip.netProfit.toLocaleString()}
+              </div>
+            </div>
+            <div>
+              <div className="text-muted-foreground text-[10px]">
+                ROI
+              </div>
+              <div className={`font-mono font-bold ${
+                result.flip.roi >= 15 
+                  ? "text-emerald-400" 
+                  : result.flip.roi >= 8 
+                  ? "text-amber-400" 
+                  : "text-red-400"
+              }`}>
+                {result.flip.roi}%
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Action buttons */}
+      <div className="grid grid-cols-2 gap-2 pt-1">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => handleLogResult(null)}
+          className="text-xs"
+        >
+          <ClipboardList className="w-3.5 h-3.5 mr-1.5" />
+          Log This Vehicle
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={handleReset}
+          className="text-xs"
+        >
+          <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+          New Vehicle
+        </Button>
+      </div>
+    </div>
+  )}
+
+STEP 1E — MANUAL ENTRY FORM (Tab 2):
+
+The form should be optimized for fast mobile entry.
+Large touch targets, number keyboards where appropriate.
+
+  <div className="space-y-3">
+    
+    {/* Year / Make / Model on same row */}
+    <div className="grid grid-cols-3 gap-2">
+      <Input
+        type="number"
+        placeholder="Year"
+        value={year}
+        onChange={e => setYear(e.target.value)}
+        inputMode="numeric"
+        className="text-center font-mono"
+      />
+      <Input
+        placeholder="Make"
+        value={make}
+        onChange={e => setMake(e.target.value)}
+        className="col-span-1"
+        list="make-suggestions"
+      />
+      <Input
+        placeholder="Model"
+        value={model}
+        onChange={e => setModel(e.target.value)}
+      />
+    </div>
+    
+    {/* Make suggestions datalist */}
+    <datalist id="make-suggestions">
+      {["Toyota","Ford","Chevrolet","Honda","Nissan","Jeep",
+        "Ram","GMC","Dodge","BMW","Mercedes-Benz","Audi",
+        "Subaru","Mazda","Hyundai","Kia","Lexus","Tesla",
+        "Volkswagen","Volvo"].map(m => (
+        <option key={m} value={m} />
+      ))}
+    </datalist>
+
+    {/* Trim */}
+    <Input
+      placeholder="Trim (optional — e.g. TRD Pro, Lariat, Rubicon)"
+      value={trim}
+      onChange={e => setTrim(e.target.value)}
+      className="text-sm"
+    />
+
+    {/* Mileage */}
+    <div className="relative">
+      <Input
+        type="number"
+        placeholder="Mileage"
+        value={mileage}
+        onChange={e => setMileage(e.target.value)}
+        inputMode="numeric"
+        className="pr-8"
+      />
+      <span className="absolute right-3 top-1/2 -translate-y-1/2 
+        text-xs text-muted-foreground">
+        mi
+      </span>
+    </div>
+
+    {/* Asking price / current bid */}
+    <div className="relative">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 
+        text-sm text-muted-foreground">
+        $
+      </span>
+      <Input
+        type="number"
+        placeholder="Asking price or current bid (optional)"
+        value={askingPrice}
+        onChange={e => setAskingPrice(e.target.value)}
+        inputMode="numeric"
+        className="pl-6"
+      />
+    </div>
+
+    {/* Calculate button — large, easy to tap */}
+    <Button
+      onClick={handleCalculate}
+      disabled={!make || !model || !year || !mileage}
+      className="w-full h-12 text-base font-bold"
+    >
+      <Zap className="w-5 h-5 mr-2" />
+      Get MMR Value
+    </Button>
+    
+  </div>
+
+STEP 1F — VIN TAB (Tab 1):
+
+  <div className="space-y-4">
+    <div className="space-y-2">
+      <Input
+        placeholder="Enter 17-digit VIN"
+        value={vin}
+        onChange={e => setVin(e.target.value.toUpperCase())}
+        maxLength={17}
+        className="font-mono text-center tracking-widest text-lg h-12"
+        style={{ letterSpacing: "0.15em" }}
+      />
+      <div className="flex justify-between text-xs px-1">
+        <span className={vin.length === 17 
+          ? "text-emerald-400" 
+          : "text-muted-foreground"}>
+          {vin.length}/17 characters
+          {vin.length === 17 ? " ✓" : ""}
+        </span>
+        <button 
+          onClick={() => setVin("")}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          Clear
+        </button>
+      </div>
+      <Button
+        onClick={handleVinDecode}
+        disabled={vin.length !== 17 || vinLoading}
+        className="w-full h-12 text-base font-bold"
+      >
+        {vinLoading 
+          ? "Decoding VIN..."
+          : "Decode VIN → Get MMR"
+        }
+      </Button>
+    </div>
+    
+    <div className="text-center text-xs text-muted-foreground">
+      <p>VIN decodes to year/make/model automatically</p>
+      <p className="mt-1">Then switches to Manual tab for calculation</p>
+    </div>
+
+    {/* Common VINs for testing */}
+    <div className="border-t pt-3 space-y-2">
+      <p className="text-[10px] text-muted-foreground uppercase 
+        tracking-wider">
+        Test VINs
+      </p>
+      {[
+        { vin: "1FTFW1ET5DFC10312", label: "2013 F-150" },
+        { vin: "1HGCM82633A004352", label: "2003 Accord" },
+        { vin: "5YJSA1DN1DFP14647", label: "2013 Tesla S" },
+      ].map(t => (
+        <button
+          key={t.vin}
+          onClick={() => setVin(t.vin)}
+          className="w-full text-left px-3 py-2 rounded border 
+            border-border text-xs hover:border-primary/40 
+            transition-colors flex justify-between"
+        >
+          <span className="text-muted-foreground">{t.label}</span>
+          <span className="font-mono text-primary">{t.vin}</span>
+        </button>
+      ))}
+    </div>
+  </div>
+
+STEP 1G — handleReset function:
+  const handleReset = () => {
+    setYear(""); setMake(""); setModel(""); 
+    setMileage(""); setTrim(""); setAskingPrice("");
+    setResult(null); setVin("");
+  };
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 2 — FIELD COMPARISON LOGGER (Tab 3)
+═══════════════════════════════════════════════════════════════
+
+Goal: One-tap logging of actual auction results vs your prediction.
+Fast enough to use between auction lots.
+
+STEP 2A — handleLogResult function:
+
+  const handleLogResult = (actualSalePrice: number | null) => {
+    if (!result) return;
+    
+    const entry = {
+      id:             Date.now(),
+      vehicle:        result.vehicle,
+      mileage:        result.mileage,
+      yourMmr:        result.mmr.mmr,
+      yourRetail:     result.mmr.retail,
+      yourMaxBid:     result.maxBid,
+      askingPrice:    result.askingPrice,
+      actualSalePrice: actualSalePrice,
+      verdict:        result.mmr.verdictLabel,
+      flip:           result.flip 
+        ? {
+            netProfit: result.flip.netProfit,
+            verdict:   result.flip.verdictLabel,
+          }
+        : null,
+      loggedAt:       new Date().toISOString(),
+      // Will be filled in later when actual price known
+      mmrVariance:    null as number | null,
+    };
+    
+    if (actualSalePrice && result.mmr.mmr) {
+      entry.mmrVariance = Math.round(
+        ((result.mmr.mmr - actualSalePrice) / result.mmr.mmr) * 100
+      );
+    }
+    
+    setFieldLog(prev => [entry, ...prev]);
+    toast({ 
+      title: "Logged", 
+      description: result.vehicle 
+    });
+  };
+
+STEP 2B — Add "Log with Sale Price" dialog.
+
+When user taps "Log This Vehicle" show a quick dialog:
+
+  const [logDialogOpen, setLogDialogOpen] = useState(false);
+  const [actualSaleInput, setActualSaleInput] = useState("");
+
+  // In the "Log This Vehicle" button onClick:
+  onClick={() => setLogDialogOpen(true)}
+
+  // Dialog JSX (add at bottom of page):
+  {logDialogOpen && result && (
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-end">
+      <div className="w-full bg-card border-t border-border 
+        rounded-t-xl p-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Log: {result.vehicle}</h3>
+          <button onClick={() => setLogDialogOpen(false)}>
+            ✕
+          </button>
+        </div>
+        
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">
+            Your MMR: <strong>${result.mmr.mmr.toLocaleString()}</strong>
+            {" · "}
+            Max Bid: <strong>${result.maxBid.toLocaleString()}</strong>
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs text-muted-foreground 
+            uppercase tracking-wider">
+            Actual Sale Price (if known)
+          </label>
+          <div className="relative">
+            <span className="absolute left-3 top-1/2 
+              -translate-y-1/2 text-muted-foreground">$</span>
+            <Input
+              type="number"
+              placeholder="What did it sell for?"
+              value={actualSaleInput}
+              onChange={e => setActualSaleInput(e.target.value)}
+              inputMode="numeric"
+              className="pl-6 h-12 text-base"
+              autoFocus
+            />
+          </div>
+          {actualSaleInput && result.mmr.mmr && (
+            <div className={`text-sm font-bold text-center p-2 
+              rounded ${
+              parseInt(actualSaleInput) <= result.mmr.mmr 
+                ? "text-emerald-400 bg-emerald-500/10" 
+                : "text-red-400 bg-red-500/10"
+            }`}>
+              {parseInt(actualSaleInput) <= result.mmr.mmr
+                ? `✓ Sold below your MMR by $${(result.mmr.mmr - parseInt(actualSaleInput)).toLocaleString()}`
+                : `✗ Sold above your MMR by $${(parseInt(actualSaleInput) - result.mmr.mmr).toLocaleString()}`
+              }
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              handleLogResult(null);
+              setLogDialogOpen(false);
+            }}
+          >
+            Log Without Price
+          </Button>
+          <Button
+            onClick={() => {
+              handleLogResult(
+                actualSaleInput 
+                  ? parseInt(actualSaleInput) 
+                  : null
+              );
+              setActualSaleInput("");
+              setLogDialogOpen(false);
+            }}
+          >
+            <Check className="w-4 h-4 mr-1.5" />
+            Log It
+          </Button>
+        </div>
+      </div>
+    </div>
+  )}
+
+STEP 2C — FIELD LOG TAB display (Tab 3):
+
+  <div className="space-y-3">
+    
+    {/* Today's summary stats */}
+    {fieldLog.length > 0 && (
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded border border-border p-2">
+          <div className="text-lg font-bold font-mono">
+            {fieldLog.length}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            Logged
+          </div>
+        </div>
+        <div className="rounded border border-border p-2">
+          <div className={`text-lg font-bold font-mono ${
+            fieldLog.filter(e => e.mmrVariance !== null)
+              .reduce((s, e) => s + (e.mmrVariance || 0), 0) /
+              Math.max(1, fieldLog.filter(
+                e => e.mmrVariance !== null
+              ).length) >= 0
+            ? "text-emerald-400"
+            : "text-red-400"
+          }`}>
+            {fieldLog.filter(e => e.mmrVariance !== null).length > 0
+              ? `${Math.round(
+                  fieldLog
+                    .filter(e => e.mmrVariance !== null)
+                    .reduce((s, e) => s + (e.mmrVariance || 0), 0) /
+                  fieldLog.filter(e => e.mmrVariance !== null).length
+                )}%`
+              : "—"
+            }
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            Avg Variance
+          </div>
+        </div>
+        <div className="rounded border border-border p-2">
+          <div className="text-lg font-bold font-mono text-emerald-400">
+            {fieldLog.filter(e => 
+              e.mmrVariance !== null && e.mmrVariance >= 0
+            ).length}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            Your MMR ≥ Sale
+          </div>
+        </div>
+      </div>
+    )}
+
+    {/* Log entries */}
+    {fieldLog.length === 0 ? (
+      <div className="text-center py-12 text-muted-foreground">
+        <ClipboardList className="w-10 h-10 mx-auto mb-3 opacity-30" />
+        <p className="text-sm">No vehicles logged today</p>
+        <p className="text-xs mt-1">
+          Calculate a vehicle then tap Log This Vehicle
+        </p>
+      </div>
+    ) : (
+      <div className="space-y-2">
+        {fieldLog.map((entry) => (
+          <div key={entry.id} 
+            className="rounded border border-border p-3 space-y-2">
+            
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium leading-tight">
+                  {entry.vehicle}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {entry.mileage?.toLocaleString()} mi · 
+                  {new Date(entry.loggedAt).toLocaleTimeString(
+                    [], { hour: "2-digit", minute: "2-digit" }
+                  )}
+                </p>
+              </div>
+              {entry.verdict && (
+                <Badge variant="outline" className="text-[10px] shrink-0">
+                  {entry.verdict}
+                </Badge>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-xs text-center">
+              <div>
+                <div className="text-muted-foreground text-[10px]">
+                  Your MMR
+                </div>
+                <div className="font-mono font-bold text-primary">
+                  ${entry.yourMmr.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-muted-foreground text-[10px]">
+                  Max Bid
+                </div>
+                <div className="font-mono font-bold text-amber-400">
+                  ${entry.yourMaxBid.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-muted-foreground text-[10px]">
+                  Sold For
+                </div>
+                {entry.actualSalePrice ? (
+                  <div className={`font-mono font-bold ${
+                    entry.actualSalePrice <= entry.yourMmr 
+                      ? "text-emerald-400" 
+                      : "text-red-400"
+                  }`}>
+                    ${entry.actualSalePrice.toLocaleString()}
+                  </div>
+                ) : (
+                  <button
+                    className="text-primary text-[10px] underline"
+                    onClick={() => {
+                      const price = prompt(
+                        "What did it sell for?"
+                      );
+                      if (price && !isNaN(parseInt(price))) {
+                        const salePrice = parseInt(price);
+                        setFieldLog(prev => prev.map(e => 
+                          e.id === entry.id 
+                            ? {
+                                ...e,
+                                actualSalePrice: salePrice,
+                                mmrVariance: Math.round(
+                                  ((e.yourMmr - salePrice) / 
+                                   e.yourMmr) * 100
+                                ),
+                              }
+                            : e
+                        ));
+                      }
+                    }}
+                  >
+                    Tap to enter
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Variance indicator */}
+            {entry.mmrVariance !== null && (
+              <div className={`text-[10px] text-center font-medium 
+                rounded px-2 py-1 ${
+                entry.mmrVariance >= 5 
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : entry.mmrVariance >= 0
+                  ? "bg-blue-500/10 text-blue-400"
+                  : "bg-red-500/10 text-red-400"
+              }`}>
+                {entry.mmrVariance >= 0
+                  ? `✓ Your MMR was ${entry.mmrVariance}% above sale price`
+                  : `✗ Your MMR was ${Math.abs(entry.mmrVariance)}% below sale price`
+                }
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    )}
+
+    {/* Export today's log */}
+    {fieldLog.length > 0 && (
+      <Button
+        variant="outline"
+        className="w-full"
+        onClick={() => {
+          const csv = [
+            ["Vehicle","Mileage","Your MMR","Max Bid",
+             "Asking","Sold For","Variance %","Time"].join(","),
+            ...fieldLog.map(e => [
+              `"${e.vehicle}"`,
+              e.mileage || "",
+              e.yourMmr,
+              e.yourMaxBid,
+              e.askingPrice || "",
+              e.actualSalePrice || "",
+              e.mmrVariance !== null ? `${e.mmrVariance}%` : "",
+              new Date(e.loggedAt).toLocaleTimeString(),
+            ].join(","))
+          ].join("\n");
+          
+          const blob = new Blob([csv], { type: "text/csv" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `field-log-${
+            new Date().toISOString().split("T")[0]
+          }.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+          
+          toast({ 
+            title: "Log exported", 
+            description: `${fieldLog.length} vehicles exported to CSV`
+          });
+        }}
+      >
+        Export Today's Log (CSV)
+      </Button>
+    )}
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 3 — MAX BID CALCULATOR WITH ADJUSTABLE PARAMETERS
+═══════════════════════════════════════════════════════════════
+
+Goal: Let the user adjust recon buffer and profit target 
+on the fly so max bid updates in real time.
+
+STEP 3A — Add adjustable max bid parameters.
+
+Add state:
+  const [reconBuffer, setReconBuffer] = useState(1200);
+  const [profitTarget, setProfitTarget] = useState(1500);
+  const [showBidParams, setShowBidParams] = useState(false);
+
+Show a collapsible "Adjust" section under the max bid card:
+
+  {result && (
+    <div>
+      <button
+        onClick={() => setShowBidParams(!showBidParams)}
+        className="text-xs text-primary flex items-center gap-1 
+          mx-auto"
+      >
+        <ChevronDown className={`w-3 h-3 transition-transform ${
+          showBidParams ? "rotate-180" : ""
+        }`} />
+        Adjust bid parameters
+      </button>
+      
+      {showBidParams && (
+        <div className="mt-2 p-3 rounded border border-border 
+          bg-muted/20 space-y-3">
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-muted-foreground">
+                Recon Buffer
+              </span>
+              <span className="font-mono font-bold">
+                ${reconBuffer.toLocaleString()}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={5000}
+              step={100}
+              value={reconBuffer}
+              onChange={e => {
+                setReconBuffer(Number(e.target.value));
+                // Recalculate max bid
+                if (result?.mmr) {
+                  const newMaxBid = Math.round(
+                    (result.mmr.mmr - Number(e.target.value) 
+                     - profitTarget) / 25
+                  ) * 25;
+                  setResult((r: any) => ({ 
+                    ...r, maxBid: newMaxBid 
+                  }));
+                }
+              }}
+              className="w-full accent-primary"
+            />
+            <div className="flex justify-between text-[10px] 
+              text-muted-foreground">
+              <span>$0</span>
+              <span>$5,000</span>
+            </div>
+          </div>
+          
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-muted-foreground">
+                Profit Target
+              </span>
+              <span className="font-mono font-bold">
+                ${profitTarget.toLocaleString()}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={500}
+              max={5000}
+              step={250}
+              value={profitTarget}
+              onChange={e => {
+                setProfitTarget(Number(e.target.value));
+                if (result?.mmr) {
+                  const newMaxBid = Math.round(
+                    (result.mmr.mmr - reconBuffer 
+                     - Number(e.target.value)) / 25
+                  ) * 25;
+                  setResult((r: any) => ({ 
+                    ...r, maxBid: newMaxBid 
+                  }));
+                }
+              }}
+              className="w-full accent-primary"
+            />
+            <div className="flex justify-between text-[10px] 
+              text-muted-foreground">
+              <span>$500</span>
+              <span>$5,000</span>
+            </div>
+          </div>
+
+          <div className="text-xs text-center text-muted-foreground 
+            border-t pt-2">
+            Max Bid = MMR (${result.mmr.mmr.toLocaleString()}) 
+            - Recon (${reconBuffer.toLocaleString()}) 
+            - Profit Target (${profitTarget.toLocaleString()}) 
+            = <strong className="text-amber-400">
+                ${result.maxBid.toLocaleString()}
+              </strong>
+          </div>
+        </div>
+      )}
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FEATURE 4 — AUCTION DAY REPORT PAGE
+═══════════════════════════════════════════════════════════════
+
+Goal: After the auction, see a full breakdown of how your 
+predictions compared to actual hammer prices.
+
+STEP 4A — Create client/src/pages/field-report.tsx:
+
+The page reads today's field log from localStorage and displays:
+
+  SECTION 1 — Day Summary
+  ┌─────────────────────────────────────┐
+  │ Auction Day Report — March 21, 2026 │
+  │                                     │
+  │ 12 vehicles logged                  │
+  │ 8 had sale prices recorded          │
+  │ Your MMR avg variance: +4.2%        │
+  │ MMR was HIGH vs sale: 5 vehicles    │
+  │ MMR was LOW vs sale:  3 vehicles    │
+  └─────────────────────────────────────┘
+
+  SECTION 2 — Accuracy Chart
+  Simple bar showing:
+  - Green bars: vehicles where your MMR > sale price 
+    (you had the right number or better)
+  - Red bars: vehicles where your MMR < sale price
+    (market paid more than you thought)
+
+  SECTION 3 — Vehicle-by-Vehicle Table
+  Columns: Vehicle | Your MMR | Sold For | Variance | Grade
+
+  Grade system:
+    A: Your MMR within 5% of sale price (accurate)
+    B: Your MMR 5-10% above sale (slightly conservative)
+    C: Your MMR 10-20% above sale (too conservative)  
+    D: Your MMR below sale price (undervalued the vehicle)
+    F: Your MMR 20%+ below sale (significantly off)
+
+  SECTION 4 — Key Insights
+  Auto-generated observations:
+  - "Your MMR was consistently high on [make] vehicles"
+  - "Trucks sold X% above your estimates on average"
+  - "Best prediction: [vehicle] — only $Y off"
+  - "Biggest miss: [vehicle] — $Y off"
+
+  SECTION 5 — Send to Calibration button
+  Button that POSTs all logged vehicles with actual sale prices
+  to /api/mmr/calibration as outcome records so the calibration
+  dashboard accumulates real data.
+
+STEP 4B — Add route to App.tsx:
+  import FieldReport from "@/pages/field-report";
+  <Route path="/field-report" component={FieldReport} />
+
+STEP 4C — Add link from Quick Scan field log tab to report:
+At the bottom of the Field Log tab add:
+  {fieldLog.length >= 3 && (
+    <Button
+      variant="outline"
+      className="w-full"
+      onClick={() => setLocation("/field-report")}
+    >
+      View Full Auction Day Report →
+    </Button>
+  )}
+
+STEP 4D — Add nav link in sidebar.tsx:
+Add under the HUNT group:
+  { path: "/field-report", label: "Field Report", icon: BarChart2 }
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Quick Scan page must work completely offline for the 
+  MMR calculation — calcMmr runs client-side with no fetch
+- The only network call is the VIN decode — everything else 
+  must work with no internet connection
+- Make sure field log persists in localStorage across page 
+  refreshes using today's date as the key
+- Make sure the field log clears automatically the next day
+  (different date key = fresh log)
+- Make sure max bid is always rounded to nearest $25
+- Make sure the manual entry form shows a numeric keyboard 
+  on mobile for year, mileage, and price fields 
+  (use inputMode="numeric")
+- Make sure the page is fully usable on a 375px wide screen
+  with no horizontal scrolling
+- Make sure all touch targets are at least 44px tall 
+  (h-11 or h-12 for buttons)
+- Make sure the log dialog slides up from the bottom like 
+  a native mobile sheet (items-end on the overlay)
+- The Export CSV button must work without any server calls
+  using client-side Blob creation
+- Add the field-report route to App.tsx
+- Add the field-report nav link to sidebar.tsx
+- Make sure the /api/vin/decode route exists on the server
+  If it does not exist create it — it should call NHTSA 
+  vPIC API server-side and return year, make, model, trim
+- Do not break any existing Quick Scan functionality

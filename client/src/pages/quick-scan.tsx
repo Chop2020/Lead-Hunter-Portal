@@ -1,433 +1,864 @@
-import { useState, useRef, useEffect, useCallback } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useState, useEffect, useCallback } from "react";
+import { useLocation } from "wouter";
+import { calcMmr } from "@/lib/mmr";
+import { calcFlipEstimate } from "@/lib/flip-estimator";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
-import { Link } from "wouter";
 import {
-  Camera,
-  X,
-  ArrowLeft,
-  Loader2,
-  Car,
-  DollarSign,
-  Zap,
-  Hash,
-  Gauge,
-  ScanLine,
+  Zap, Search, ClipboardList, RotateCcw,
+  ChevronDown, Check, TrendingUp,
+  Gavel, BarChart2,
 } from "lucide-react";
 
-interface QuickScanResult {
-  vin: string;
-  year: number;
-  make: string;
-  model: string;
-  trim: string;
-  bodyStyle: string;
-  engineType: string;
-  cylinders: string;
-  displacement: string;
-  transmission: string;
-  driveType: string;
-  wholesaleValue: number;
-  retailValue: number;
-  estimatedValueLow: number;
-  estimatedValueHigh: number;
-  summary: string;
-}
+export default function QuickScan() {
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
 
-function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const hasScannedRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const [scanStatus, setScanStatus] = useState("Starting camera...");
-  const [ocrLoading, setOcrLoading] = useState(false);
-  const onScanRef = useRef(onScan);
-  onScanRef.current = onScan;
+  const [mode, setMode] = useState<"vin" | "manual" | "log">("manual");
+  const [vin, setVin] = useState("");
+  const [vinLoading, setVinLoading] = useState(false);
+  const [year, setYear] = useState("");
+  const [make, setMake] = useState("");
+  const [model, setModel] = useState("");
+  const [mileage, setMileage] = useState("");
+  const [trim, setTrim] = useState("");
+  const [askingPrice, setAskingPrice] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const [fieldLog, setFieldLog] = useState<any[]>([]);
 
-  const cleanup = useCallback(() => {
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-  }, []);
+  const [reconBuffer, setReconBuffer] = useState(1200);
+  const [profitTarget, setProfitTarget] = useState(1500);
+  const [showBidParams, setShowBidParams] = useState(false);
 
-  const handleSnap = useCallback(async () => {
-    if (ocrLoading) return;
-    try {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
-
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0);
-
-      setOcrLoading(true);
-      setScanStatus("Reading VIN with AI...");
-
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-
-      const response = await fetch("/api/vin-ocr", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: dataUrl }),
-      });
-      const result = await response.json();
-
-      if (result.vin) {
-        hasScannedRef.current = true;
-        cleanup();
-        onScanRef.current(result.vin);
-      } else {
-        setScanStatus(result.error || "Could not read VIN. Try a different angle or get closer.");
-      }
-    } catch {
-      setScanStatus("AI read failed. Check connection and try again.");
-    } finally {
-      setOcrLoading(false);
-    }
-  }, [cleanup, ocrLoading]);
+  const [logDialogOpen, setLogDialogOpen] = useState(false);
+  const [actualSaleInput, setActualSaleInput] = useState("");
 
   useEffect(() => {
-    let mounted = true;
+    const today = new Date().toDateString();
+    const stored = localStorage.getItem(`field_log_${today}`);
+    if (stored) {
+      try { setFieldLog(JSON.parse(stored)); } catch {}
+    }
+  }, []);
 
-    const startCamera = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-          audio: false,
-        });
-        if (!mounted) { stream.getTracks().forEach(t => t.stop()); return; }
-        streamRef.current = stream;
+  useEffect(() => {
+    if (fieldLog.length === 0) return;
+    const today = new Date().toDateString();
+    localStorage.setItem(`field_log_${today}`, JSON.stringify(fieldLog));
+  }, [fieldLog]);
 
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        video.setAttribute("playsinline", "true");
-        await video.play();
-        if (mounted) setScanStatus("Point camera at VIN, then tap Snap & Read");
-      } catch (err: any) {
-        if (!mounted) return;
-        const msg = err?.message || err?.name || "";
-        if (msg.includes("NotAllowedError") || msg.includes("Permission")) {
-          setError("Camera access denied. Please allow camera permissions in your browser settings and try again.");
-        } else if (msg.includes("NotFoundError") || msg.includes("Requested device not found")) {
-          setError("No camera found on this device.");
-        } else {
-          setError(msg || "Unable to access camera. Please check permissions.");
-        }
+  const handleVinDecode = async () => {
+    const v = vin.replace(/\s/g, "").toUpperCase();
+    if (v.length !== 17) return;
+    setVinLoading(true);
+    try {
+      const res = await fetch("/api/vin/decode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vin: v }),
+      });
+      const data = await res.json();
+      if (data.make) {
+        setYear(String(data.year || ""));
+        setMake(data.make || "");
+        setModel(data.model || "");
+        setTrim(data.trim || "");
+        setMode("manual");
+        toast({ title: "VIN decoded", description: `${data.year} ${data.make} ${data.model}` });
+      } else {
+        throw new Error(data.error || "VIN not found");
       }
-    };
-
-    startCamera();
-    return () => { mounted = false; cleanup(); };
-  }, [cleanup]);
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black" data-testid="quick-vin-scanner">
-      <canvas ref={canvasRef} className="hidden" />
-
-      {error ? (
-        <div className="absolute inset-0 flex items-center justify-center p-4">
-          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-6 max-w-sm" data-testid="text-scanner-error">
-            <p>{error}</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => setError(null)} data-testid="button-retry-scanner">
-              Try Again
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <video
-            ref={videoRef}
-            className="absolute inset-0 w-full h-full object-cover"
-            playsInline
-            muted
-            autoPlay
-            data-testid="video-scanner"
-          />
-
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative" style={{ width: "80%", maxWidth: "500px" }}>
-              <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full h-0.5 bg-red-500 animate-pulse" />
-                </div>
-              </div>
-              <div className="absolute -top-1.5 -left-1.5 w-5 h-5 border-t-3 border-l-3 border-green-400 rounded-tl" />
-              <div className="absolute -top-1.5 -right-1.5 w-5 h-5 border-t-3 border-r-3 border-green-400 rounded-tr" />
-              <div className="absolute -bottom-1.5 -left-1.5 w-5 h-5 border-b-3 border-l-3 border-green-400 rounded-bl" />
-              <div className="absolute -bottom-1.5 -right-1.5 w-5 h-5 border-b-3 border-r-3 border-green-400 rounded-br" />
-            </div>
-          </div>
-        </>
-      )}
-
-      <button
-        onClick={() => { cleanup(); onClose(); }}
-        className="absolute z-20 w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center text-white border border-white/20 active:bg-black/80"
-        style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", left: "max(1rem, env(safe-area-inset-left, 0px))" }}
-        data-testid="button-close-quick-scanner"
-      >
-        <X className="w-6 h-6" />
-      </button>
-
-      {!error && (
-        <button
-          onClick={handleSnap}
-          disabled={ocrLoading}
-          className="absolute z-20 w-20 h-20 rounded-full flex flex-col items-center justify-center gap-1 border-[3px] active:scale-95 transition-transform disabled:opacity-70"
-          style={{
-            top: "max(1rem, env(safe-area-inset-top, 0px))",
-            right: "max(1rem, env(safe-area-inset-right, 0px))",
-            background: ocrLoading
-              ? "rgba(0,0,0,0.7)"
-              : "linear-gradient(135deg, rgba(34,211,238,0.9), rgba(59,130,246,0.9))",
-            borderColor: ocrLoading ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.8)",
-            boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
-          }}
-          data-testid="button-snap-photo"
-        >
-          {ocrLoading ? (
-            <Loader2 className="w-8 h-8 text-white animate-spin" />
-          ) : (
-            <>
-              <Camera className="w-7 h-7 text-white" />
-              <span className="text-[9px] font-bold text-white uppercase tracking-wide">SNAP</span>
-            </>
-          )}
-        </button>
-      )}
-
-      <div className="absolute bottom-0 left-0 right-0 z-10 px-4 bg-gradient-to-t from-black/80 to-transparent" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
-        <div className="text-center space-y-1 py-2">
-          <p className="text-sm text-white font-medium" data-testid="text-scan-status">{scanStatus}</p>
-          <p className="text-[10px] text-white/50">Point at VIN plate or sticker, then tap SNAP in the top-right</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default function QuickScan() {
-  const { toast } = useToast();
-  const [vinInput, setVinInput] = useState("");
-  const [showScanner, setShowScanner] = useState(false);
-  const [result, setResult] = useState<QuickScanResult | null>(null);
-
-  const scanMutation = useMutation({
-    mutationFn: async (vin: string) => {
-      const res = await apiRequest("POST", "/api/quick-scan", { vin });
-      return res.json() as Promise<QuickScanResult>;
-    },
-    onSuccess: (data) => {
-      setResult(data);
-      toast({ title: "Scan Complete", description: `${data.year} ${data.make} ${data.model}` });
-    },
-    onError: (err: any) => {
-      toast({ title: "Scan Failed", description: err.message, variant: "destructive" });
-    },
-  });
-
-  const handleScan = (vin: string) => {
-    setShowScanner(false);
-    setVinInput(vin);
-    setResult(null);
-    scanMutation.mutate(vin);
+    } catch (err: any) {
+      toast({ title: "Decode failed", description: err.message, variant: "destructive" });
+    } finally {
+      setVinLoading(false);
+    }
   };
 
-  const handleManualSubmit = () => {
-    const cleaned = vinInput.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-    if (cleaned.length !== 17) {
-      toast({ title: "Invalid VIN", description: "VIN must be 17 characters", variant: "destructive" });
+  const calcMaxBid = useCallback((mmrVal: number, recon: number, profit: number) => {
+    return Math.round((mmrVal - recon - profit) / 25) * 25;
+  }, []);
+
+  const handleCalculate = useCallback(() => {
+    if (!make || !model || !year || !mileage) return;
+
+    const mmr = calcMmr(
+      make,
+      model,
+      parseInt(year),
+      parseInt(mileage),
+      askingPrice ? parseInt(askingPrice) : null,
+      null,
+      `${year} ${make} ${model} ${trim}`,
+      null,
+      null,
+      null,
+      trim || null,
+    );
+
+    if (!mmr) {
+      toast({ title: "Cannot calculate", description: "Check year, make, model and mileage", variant: "destructive" });
       return;
     }
-    setResult(null);
-    scanMutation.mutate(cleaned);
+
+    const maxBid = calcMaxBid(mmr.mmr, reconBuffer, profitTarget);
+
+    const flip = askingPrice
+      ? calcFlipEstimate(
+          parseInt(askingPrice),
+          mmr.mmr,
+          mmr.retail,
+          mmr.conditionGrade,
+          parseInt(mileage),
+          parseInt(year),
+          null,
+          null,
+        )
+      : null;
+
+    setResult({
+      mmr,
+      maxBid,
+      flip,
+      vehicle: `${year} ${make} ${model}${trim ? ` ${trim}` : ""}`,
+      mileage: parseInt(mileage),
+      askingPrice: askingPrice ? parseInt(askingPrice) : null,
+      calculatedAt: new Date().toISOString(),
+    });
+    setShowBidParams(false);
+  }, [make, model, year, mileage, trim, askingPrice, reconBuffer, profitTarget, calcMaxBid, toast]);
+
+  const handleReset = () => {
+    setYear(""); setMake(""); setModel("");
+    setMileage(""); setTrim(""); setAskingPrice("");
+    setResult(null); setVin("");
+    setShowBidParams(false);
   };
 
-  const handleNewScan = () => {
-    setResult(null);
-    setVinInput("");
-    setShowScanner(true);
+  const handleLogResult = (actualSalePrice: number | null) => {
+    if (!result) return;
+
+    const entry: any = {
+      id: Date.now(),
+      vehicle: result.vehicle,
+      mileage: result.mileage,
+      yourMmr: result.mmr.mmr,
+      yourRetail: result.mmr.retail,
+      yourMaxBid: result.maxBid,
+      askingPrice: result.askingPrice,
+      actualSalePrice,
+      verdict: result.mmr.verdictLabel,
+      flip: result.flip ? { netProfit: result.flip.netProfit, verdict: result.flip.verdictLabel } : null,
+      loggedAt: new Date().toISOString(),
+      mmrVariance: null as number | null,
+    };
+
+    if (actualSalePrice && result.mmr.mmr) {
+      entry.mmrVariance = Math.round(((result.mmr.mmr - actualSalePrice) / result.mmr.mmr) * 100);
+    }
+
+    setFieldLog(prev => [entry, ...prev]);
+    toast({ title: "Logged", description: result.vehicle });
   };
+
+  const tabs = [
+    { id: "vin" as const, label: "VIN Scan", icon: Search },
+    { id: "manual" as const, label: "Manual", icon: Zap },
+    { id: "log" as const, label: `Field Log${fieldLog.length > 0 ? ` (${fieldLog.length})` : ""}`, icon: ClipboardList },
+  ];
 
   return (
-    <div className="h-full bg-background overflow-y-auto">
-      <div className="max-w-lg mx-auto px-3 py-4 space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link href="/">
-              <Button size="icon" variant="ghost" data-testid="button-back-home">
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-            </Link>
-            <div>
-              <h1 className="text-lg font-bold flex items-center gap-2">
-                <ScanLine className="w-5 h-5 text-primary" />
-                Quick Scan
-              </h1>
-              <p className="text-xs text-muted-foreground">Scan VIN, get instant value</p>
-            </div>
+    <div className="flex flex-col h-full bg-background overflow-hidden" data-testid="quick-scan-page">
+      {/* Fixed header */}
+      <div className="shrink-0 border-b border-border bg-background/95 backdrop-blur px-3 pt-3 pb-0">
+        <div className="flex items-center justify-between mb-3 max-w-lg mx-auto">
+          <div>
+            <h1 className="text-base font-bold flex items-center gap-1.5">
+              <Gavel className="w-4 h-4 text-amber-400" />
+              Field Valuation
+            </h1>
+            <p className="text-[10px] text-muted-foreground">Auction-ready MMR tool</p>
           </div>
-          <Link href="/appraisal">
-            <Button size="sm" variant="outline" data-testid="link-full-appraisal">
-              Full Appraisal
-            </Button>
-          </Link>
+          <Badge variant="outline" className="text-[10px] text-amber-400 border-amber-500/30">
+            Offline-capable
+          </Badge>
         </div>
 
-        {!result && !scanMutation.isPending && (
-          <Card className="p-4 space-y-4">
-            {showScanner ? (
-              <VinScanner onScan={handleScan} onClose={() => setShowScanner(false)} />
-            ) : (
-              <>
+        {/* Tab switcher */}
+        <div className="flex max-w-lg mx-auto">
+          {tabs.map(t => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setMode(t.id)}
+                data-testid={`tab-${t.id}`}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+                  mode === t.id
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Scrollable content */}
+      <div className="flex-1 overflow-y-auto px-3 py-4">
+        <div className="max-w-lg mx-auto space-y-4">
+
+          {/* ── TAB: VIN SCAN ── */}
+          {mode === "vin" && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Input
+                  placeholder="Enter 17-digit VIN"
+                  value={vin}
+                  onChange={e => setVin(e.target.value.toUpperCase())}
+                  maxLength={17}
+                  className="font-mono text-center tracking-widest text-lg h-12"
+                  style={{ letterSpacing: "0.15em" }}
+                  data-testid="input-vin"
+                />
+                <div className="flex justify-between text-xs px-1">
+                  <span className={vin.length === 17 ? "text-emerald-400" : "text-muted-foreground"}>
+                    {vin.length}/17 characters{vin.length === 17 ? " ✓" : ""}
+                  </span>
+                  <button onClick={() => setVin("")} className="text-muted-foreground hover:text-foreground">
+                    Clear
+                  </button>
+                </div>
                 <Button
-                  className="w-full h-24 text-lg gap-3"
-                  onClick={() => setShowScanner(true)}
-                  data-testid="button-open-scanner"
+                  onClick={handleVinDecode}
+                  disabled={vin.length !== 17 || vinLoading}
+                  className="w-full h-12 text-base font-bold"
+                  data-testid="button-decode-vin"
                 >
-                  <Camera className="w-8 h-8" />
-                  Scan VIN Barcode
+                  {vinLoading ? "Decoding VIN..." : "Decode VIN → Get MMR"}
                 </Button>
+              </div>
 
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <div className="flex-1 h-px bg-border" />
-                  <span>or type it in</span>
-                  <div className="flex-1 h-px bg-border" />
-                </div>
+              <div className="text-center text-xs text-muted-foreground">
+                <p>VIN decodes to year/make/model automatically</p>
+                <p className="mt-1">Then switches to Manual tab for calculation</p>
+              </div>
 
-                <div className="flex gap-2">
-                  <Input
-                    placeholder="Enter 17-digit VIN..."
-                    value={vinInput}
-                    onChange={(e) => setVinInput(e.target.value.toUpperCase())}
-                    className="font-mono text-sm"
-                    maxLength={17}
-                    data-testid="input-quick-vin"
-                  />
-                  <Button onClick={handleManualSubmit} disabled={vinInput.length < 17} data-testid="button-quick-decode">
-                    <Zap className="w-4 h-4" />
-                  </Button>
-                </div>
-              </>
-            )}
-          </Card>
-        )}
-
-        {scanMutation.isPending && (
-          <Card className="p-8">
-            <div className="flex flex-col items-center gap-3 text-center">
-              <Loader2 className="w-10 h-10 animate-spin text-primary" />
-              <div>
-                <p className="text-sm font-medium">Decoding VIN & Estimating Value...</p>
-                <p className="text-xs text-muted-foreground mt-1">This takes a few seconds</p>
+              <div className="border-t pt-3 space-y-2">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Test VINs</p>
+                {[
+                  { vin: "1FTFW1ET5DFC10312", label: "2013 F-150" },
+                  { vin: "1HGCM82633A004352", label: "2003 Accord" },
+                  { vin: "5YJSA1DN1DFP14647", label: "2013 Tesla S" },
+                ].map(t => (
+                  <button
+                    key={t.vin}
+                    onClick={() => setVin(t.vin)}
+                    className="w-full text-left px-3 py-2 rounded border border-border text-xs hover:border-primary/40 transition-colors flex justify-between"
+                  >
+                    <span className="text-muted-foreground">{t.label}</span>
+                    <span className="font-mono text-primary">{t.vin}</span>
+                  </button>
+                ))}
               </div>
             </div>
-          </Card>
-        )}
+          )}
 
-        {result && (
-          <div className="space-y-3">
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center gap-2">
-                <Car className="w-5 h-5 text-primary" />
-                <h2 className="text-lg font-bold" data-testid="text-quick-scan-title">
-                  {result.year} {result.make} {result.model}
-                </h2>
+          {/* ── TAB: MANUAL ENTRY ── */}
+          {mode === "manual" && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <Input
+                  type="number"
+                  placeholder="Year"
+                  value={year}
+                  onChange={e => setYear(e.target.value)}
+                  inputMode="numeric"
+                  className="text-center font-mono"
+                  data-testid="input-year"
+                />
+                <Input
+                  placeholder="Make"
+                  value={make}
+                  onChange={e => setMake(e.target.value)}
+                  list="make-suggestions"
+                  data-testid="input-make"
+                />
+                <Input
+                  placeholder="Model"
+                  value={model}
+                  onChange={e => setModel(e.target.value)}
+                  data-testid="input-model"
+                />
               </div>
-              {result.trim && (
-                <Badge variant="secondary" className="text-xs" data-testid="badge-quick-trim">{result.trim}</Badge>
+
+              <datalist id="make-suggestions">
+                {["Toyota","Ford","Chevrolet","Honda","Nissan","Jeep",
+                  "Ram","GMC","Dodge","BMW","Mercedes-Benz","Audi",
+                  "Subaru","Mazda","Hyundai","Kia","Lexus","Tesla",
+                  "Volkswagen","Volvo"].map(m => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+
+              <Input
+                placeholder="Trim (optional — e.g. TRD Pro, Lariat, Rubicon)"
+                value={trim}
+                onChange={e => setTrim(e.target.value)}
+                className="text-sm"
+                data-testid="input-trim"
+              />
+
+              <div className="relative">
+                <Input
+                  type="number"
+                  placeholder="Mileage"
+                  value={mileage}
+                  onChange={e => setMileage(e.target.value)}
+                  inputMode="numeric"
+                  className="pr-8"
+                  data-testid="input-mileage"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">mi</span>
+              </div>
+
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
+                <Input
+                  type="number"
+                  placeholder="Asking price or current bid (optional)"
+                  value={askingPrice}
+                  onChange={e => setAskingPrice(e.target.value)}
+                  inputMode="numeric"
+                  className="pl-6"
+                  data-testid="input-asking-price"
+                />
+              </div>
+
+              <Button
+                onClick={handleCalculate}
+                disabled={!make || !model || !year || !mileage}
+                className="w-full h-12 text-base font-bold"
+                data-testid="button-calculate"
+              >
+                <Zap className="w-5 h-5 mr-2" />
+                Get MMR Value
+              </Button>
+
+              {/* ── RESULT CARD ── */}
+              {result && (
+                <div className="space-y-3 pt-1">
+                  {/* Vehicle header */}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold" data-testid="text-result-vehicle">{result.vehicle}</h2>
+                      <p className="text-xs text-muted-foreground">
+                        {result.mileage.toLocaleString()} mi
+                        {result.mmr.conditionGrade !== 3.0 && (
+                          <span className={`ml-2 ${result.mmr.conditionGrade >= 4.0 ? "text-emerald-400" : "text-amber-400"}`}>
+                            · Condition {result.mmr.conditionGrade.toFixed(1)}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    {result.mmr.verdictLabel && (
+                      <Badge className={`text-xs font-bold shrink-0 ${
+                        result.mmr.verdict === "snipe"
+                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
+                        result.mmr.verdict === "good"
+                          ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
+                        result.mmr.verdict === "fair"
+                          ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
+                        "bg-red-500/20 text-red-400 border-red-500/30"
+                      }`} data-testid="badge-verdict">
+                        {result.mmr.verdictLabel}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* 2×2 key numbers grid */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-center">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">MMR Wholesale</div>
+                      <div className="text-xl font-bold font-mono text-primary" data-testid="text-mmr-wholesale">
+                        ${result.mmr.mmr.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">
+                        {result.mmr.low.toLocaleString()} – {result.mmr.high.toLocaleString()}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-center">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1 flex items-center justify-center gap-1">
+                        <Gavel className="w-3 h-3" />
+                        Max Bid
+                      </div>
+                      <div className="text-xl font-bold font-mono text-amber-400" data-testid="text-max-bid">
+                        ${result.maxBid.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">
+                        After ${reconBuffer.toLocaleString()} recon + ${profitTarget.toLocaleString()} profit
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-center">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Est. Retail</div>
+                      <div className="text-lg font-bold font-mono text-emerald-400" data-testid="text-retail">
+                        ${result.mmr.retail.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Dealer asking price</div>
+                    </div>
+
+                    <div className={`rounded-lg border p-3 text-center ${
+                      result.mmr.gap > 0
+                        ? "border-emerald-500/20 bg-emerald-500/5"
+                        : result.askingPrice
+                        ? "border-red-500/20 bg-red-500/5"
+                        : "border-border bg-muted/20"
+                    }`}>
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">
+                        {result.askingPrice ? "vs Retail" : "Asking Price"}
+                      </div>
+                      {result.askingPrice ? (
+                        <>
+                          <div className={`text-lg font-bold font-mono ${result.mmr.gap > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                            {result.mmr.gap > 0 ? "-" : "+"}{Math.abs(result.mmr.gapPct)}%
+                          </div>
+                          <div className="text-[10px] text-muted-foreground mt-0.5">
+                            {result.mmr.gap > 0
+                              ? `$${result.mmr.gap.toLocaleString()} under`
+                              : `$${Math.abs(result.mmr.gap).toLocaleString()} over`}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-sm text-muted-foreground pt-1">Enter bid to compare</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Adjustable max bid params */}
+                  <div>
+                    <button
+                      onClick={() => setShowBidParams(!showBidParams)}
+                      className="text-xs text-primary flex items-center gap-1 mx-auto"
+                      data-testid="button-toggle-bid-params"
+                    >
+                      <ChevronDown className={`w-3 h-3 transition-transform ${showBidParams ? "rotate-180" : ""}`} />
+                      Adjust bid parameters
+                    </button>
+
+                    {showBidParams && (
+                      <div className="mt-2 p-3 rounded border border-border bg-muted/20 space-y-3">
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Recon Buffer</span>
+                            <span className="font-mono font-bold">${reconBuffer.toLocaleString()}</span>
+                          </div>
+                          <input
+                            type="range" min={0} max={5000} step={100} value={reconBuffer}
+                            onChange={e => {
+                              const val = Number(e.target.value);
+                              setReconBuffer(val);
+                              if (result?.mmr) {
+                                setResult((r: any) => ({ ...r, maxBid: calcMaxBid(r.mmr.mmr, val, profitTarget) }));
+                              }
+                            }}
+                            className="w-full accent-primary"
+                          />
+                          <div className="flex justify-between text-[10px] text-muted-foreground">
+                            <span>$0</span><span>$5,000</span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Profit Target</span>
+                            <span className="font-mono font-bold">${profitTarget.toLocaleString()}</span>
+                          </div>
+                          <input
+                            type="range" min={500} max={5000} step={250} value={profitTarget}
+                            onChange={e => {
+                              const val = Number(e.target.value);
+                              setProfitTarget(val);
+                              if (result?.mmr) {
+                                setResult((r: any) => ({ ...r, maxBid: calcMaxBid(r.mmr.mmr, reconBuffer, val) }));
+                              }
+                            }}
+                            className="w-full accent-primary"
+                          />
+                          <div className="flex justify-between text-[10px] text-muted-foreground">
+                            <span>$500</span><span>$5,000</span>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-center text-muted-foreground border-t pt-2">
+                          Max Bid = MMR (${result.mmr.mmr.toLocaleString()}) − Recon (${reconBuffer.toLocaleString()}) − Profit (${profitTarget.toLocaleString()}) = <strong className="text-amber-400">${result.maxBid.toLocaleString()}</strong>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Boost badges */}
+                  {(result.mmr.trimBoost !== 1.0 || result.mmr.driveBoost !== 1.0 || result.mmr.engineBoost !== 1.0 || result.mmr.conditionGrade !== 3.0) && (
+                    <div className="flex flex-wrap gap-1.5 items-center">
+                      <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Applied:</span>
+                      {result.mmr.trimBoost && result.mmr.trimBoost !== 1.0 && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
+                          result.mmr.trimBoost > 1.0
+                            ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                            : "text-red-400 border-red-500/30 bg-red-500/10"
+                        }`}>
+                          Trim {result.mmr.trimBoost > 1.0 ? "+" : ""}{Math.round((result.mmr.trimBoost - 1) * 100)}%
+                        </span>
+                      )}
+                      {result.mmr.driveBoost && result.mmr.driveBoost !== 1.0 && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
+                          result.mmr.driveBoost > 1.0
+                            ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                            : "text-red-400 border-red-500/30 bg-red-500/10"
+                        }`}>
+                          {result.mmr.driveBoost > 1.0 ? "4WD +" : "2WD "}{Math.round((result.mmr.driveBoost - 1) * 100)}%
+                        </span>
+                      )}
+                      {result.mmr.engineBoost && result.mmr.engineBoost !== 1.0 && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
+                          result.mmr.engineBoost > 1.0
+                            ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                            : "text-amber-400 border-amber-500/30 bg-amber-500/10"
+                        }`}>
+                          Engine {result.mmr.engineBoost > 1.0 ? "+" : ""}{Math.round((result.mmr.engineBoost - 1) * 100)}%
+                        </span>
+                      )}
+                      {result.mmr.conditionGrade !== 3.0 && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
+                          result.mmr.conditionGrade >= 4.0
+                            ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                            : "text-red-400 border-red-500/30 bg-red-500/10"
+                        }`}>
+                          Cond {result.mmr.conditionGrade.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Flip P&L */}
+                  {result.flip && (
+                    <div className={`rounded-lg border p-3 space-y-2 ${
+                      result.flip.verdict === "strong"
+                        ? "border-emerald-500/20 bg-emerald-500/5" :
+                      result.flip.verdict === "viable"
+                        ? "border-blue-500/20 bg-blue-500/5" :
+                      result.flip.verdict === "tight"
+                        ? "border-amber-500/20 bg-amber-500/5" :
+                      "border-red-500/20 bg-red-500/5"
+                    }`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                          <TrendingUp className="w-3 h-3" /> Flip P&L
+                        </span>
+                        <span className={`text-xs font-bold uppercase ${result.flip.verdictColor}`}>
+                          {result.flip.verdictLabel}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">All-In</div>
+                          <div className="font-mono font-bold">${result.flip.totalInvestment.toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">Net Profit</div>
+                          <div className={`font-mono font-bold ${result.flip.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                            {result.flip.netProfit >= 0 ? "+" : ""}${result.flip.netProfit.toLocaleString()}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">ROI</div>
+                          <div className={`font-mono font-bold ${
+                            result.flip.roi >= 15 ? "text-emerald-400" :
+                            result.flip.roi >= 8  ? "text-amber-400" :
+                            "text-red-400"
+                          }`}>
+                            {result.flip.roi}%
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Action buttons */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setLogDialogOpen(true)}
+                      className="text-xs h-11"
+                      data-testid="button-log-vehicle"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 mr-1.5" />
+                      Log This Vehicle
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleReset}
+                      className="text-xs h-11"
+                      data-testid="button-reset"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                      New Vehicle
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── TAB: FIELD LOG ── */}
+          {mode === "log" && (
+            <div className="space-y-3">
+              {fieldLog.length > 0 && (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded border border-border p-2">
+                    <div className="text-lg font-bold font-mono">{fieldLog.length}</div>
+                    <div className="text-[10px] text-muted-foreground">Logged</div>
+                  </div>
+                  <div className="rounded border border-border p-2">
+                    <div className={`text-lg font-bold font-mono ${
+                      fieldLog.filter(e => e.mmrVariance !== null)
+                        .reduce((s, e) => s + (e.mmrVariance || 0), 0) /
+                        Math.max(1, fieldLog.filter(e => e.mmrVariance !== null).length) >= 0
+                        ? "text-emerald-400"
+                        : "text-red-400"
+                    }`}>
+                      {fieldLog.filter(e => e.mmrVariance !== null).length > 0
+                        ? `${Math.round(
+                            fieldLog.filter(e => e.mmrVariance !== null)
+                              .reduce((s, e) => s + (e.mmrVariance || 0), 0) /
+                            fieldLog.filter(e => e.mmrVariance !== null).length
+                          )}%`
+                        : "—"}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">Avg Variance</div>
+                  </div>
+                  <div className="rounded border border-border p-2">
+                    <div className="text-lg font-bold font-mono text-emerald-400">
+                      {fieldLog.filter(e => e.mmrVariance !== null && e.mmrVariance >= 0).length}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">MMR ≥ Sale</div>
+                  </div>
+                </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                {result.bodyStyle && (
-                  <div>
-                    <span className="text-xs text-muted-foreground block">Body</span>
-                    <span>{result.bodyStyle}</span>
-                  </div>
-                )}
-                {result.engineType && (
-                  <div>
-                    <span className="text-xs text-muted-foreground block">Engine</span>
-                    <span>{result.displacement} {result.cylinders && `${result.cylinders}cyl`}</span>
-                  </div>
-                )}
-                {result.transmission && (
-                  <div>
-                    <span className="text-xs text-muted-foreground block">Trans</span>
-                    <span>{result.transmission}</span>
-                  </div>
-                )}
-                {result.driveType && (
-                  <div>
-                    <span className="text-xs text-muted-foreground block">Drive</span>
-                    <span>{result.driveType}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 text-[10px] text-muted-foreground font-mono">
-                <Hash className="w-3 h-3" />
-                {result.vin}
-              </div>
-            </Card>
-
-            {(result.wholesaleValue > 0 || result.retailValue > 0) && (
-              <Card className="p-4 space-y-3">
-                <div className="flex items-center gap-2">
-                  <DollarSign className="w-5 h-5 text-emerald-500" />
-                  <h3 className="text-sm font-semibold">Estimated Values</h3>
-                  <Badge variant="secondary" className="text-[10px] ml-auto">Avg Condition</Badge>
+              {fieldLog.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  <ClipboardList className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                  <p className="text-sm">No vehicles logged today</p>
+                  <p className="text-xs mt-1">Calculate a vehicle then tap Log This Vehicle</p>
                 </div>
+              ) : (
+                <div className="space-y-2">
+                  {fieldLog.map(entry => (
+                    <div key={entry.id} className="rounded border border-border p-3 space-y-2" data-testid={`log-entry-${entry.id}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-medium leading-tight">{entry.vehicle}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {entry.mileage?.toLocaleString()} mi ·{" "}
+                            {new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          </p>
+                        </div>
+                        {entry.verdict && (
+                          <Badge variant="outline" className="text-[10px] shrink-0">{entry.verdict}</Badge>
+                        )}
+                      </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-lg border bg-amber-500/5 border-amber-500/20 p-3 text-center">
-                    <span className="text-[10px] text-muted-foreground uppercase block">Wholesale</span>
-                    <span className="text-xl font-bold text-amber-500" data-testid="text-quick-wholesale">
-                      ${result.wholesaleValue.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="rounded-lg border bg-blue-500/5 border-blue-500/20 p-3 text-center">
-                    <span className="text-[10px] text-muted-foreground uppercase block">Retail</span>
-                    <span className="text-xl font-bold text-blue-500" data-testid="text-quick-retail">
-                      ${result.retailValue.toLocaleString()}
-                    </span>
-                  </div>
+                      <div className="grid grid-cols-3 gap-2 text-xs text-center">
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">Your MMR</div>
+                          <div className="font-mono font-bold text-primary">${entry.yourMmr.toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">Max Bid</div>
+                          <div className="font-mono font-bold text-amber-400">${entry.yourMaxBid.toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground text-[10px]">Sold For</div>
+                          {entry.actualSalePrice ? (
+                            <div className={`font-mono font-bold ${
+                              entry.actualSalePrice <= entry.yourMmr ? "text-emerald-400" : "text-red-400"
+                            }`}>
+                              ${entry.actualSalePrice.toLocaleString()}
+                            </div>
+                          ) : (
+                            <button
+                              className="text-primary text-[10px] underline"
+                              onClick={() => {
+                                const price = prompt("What did it sell for?");
+                                if (price && !isNaN(parseInt(price))) {
+                                  const salePrice = parseInt(price);
+                                  setFieldLog(prev => prev.map(e =>
+                                    e.id === entry.id
+                                      ? { ...e, actualSalePrice: salePrice, mmrVariance: Math.round(((e.yourMmr - salePrice) / e.yourMmr) * 100) }
+                                      : e
+                                  ));
+                                }
+                              }}
+                            >
+                              Tap to enter
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {entry.mmrVariance !== null && (
+                        <div className={`text-[10px] text-center font-medium rounded px-2 py-1 ${
+                          entry.mmrVariance >= 5
+                            ? "bg-emerald-500/10 text-emerald-400" :
+                          entry.mmrVariance >= 0
+                            ? "bg-blue-500/10 text-blue-400" :
+                          "bg-red-500/10 text-red-400"
+                        }`}>
+                          {entry.mmrVariance >= 0
+                            ? `✓ Your MMR was ${entry.mmrVariance}% above sale price`
+                            : `✗ Your MMR was ${Math.abs(entry.mmrVariance)}% below sale price`}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
+              )}
 
-                <p className="text-[10px] text-muted-foreground text-center">
-                  Estimates assume average condition and mileage for this model year.
-                  Use Full Appraisal for condition-adjusted values.
-                </p>
-              </Card>
-            )}
-
-            <div className="flex gap-2">
-              <Button className="flex-1" onClick={handleNewScan} data-testid="button-scan-another">
-                <Camera className="w-4 h-4 mr-2" />
-                Scan Another
-              </Button>
-              <Link href={`/appraisal?vin=${result.vin}`} className="flex-1">
-                <Button variant="outline" className="w-full" data-testid="button-full-appraisal">
-                  <Gauge className="w-4 h-4 mr-2" />
-                  Full Appraisal
+              {fieldLog.length > 0 && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  data-testid="button-export-csv"
+                  onClick={() => {
+                    const csv = [
+                      ["Vehicle","Mileage","Your MMR","Max Bid","Asking","Sold For","Variance %","Time"].join(","),
+                      ...fieldLog.map(e => [
+                        `"${e.vehicle}"`,
+                        e.mileage || "",
+                        e.yourMmr,
+                        e.yourMaxBid,
+                        e.askingPrice || "",
+                        e.actualSalePrice || "",
+                        e.mmrVariance !== null ? `${e.mmrVariance}%` : "",
+                        new Date(e.loggedAt).toLocaleTimeString(),
+                      ].join(","))
+                    ].join("\n");
+                    const blob = new Blob([csv], { type: "text/csv" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `field-log-${new Date().toISOString().split("T")[0]}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    toast({ title: "Log exported", description: `${fieldLog.length} vehicles exported to CSV` });
+                  }}
+                >
+                  Export Today's Log (CSV)
                 </Button>
-              </Link>
+              )}
+
+              {fieldLog.length >= 3 && (
+                <Button
+                  variant="outline"
+                  className="w-full border-primary/30 text-primary"
+                  onClick={() => setLocation("/field-report")}
+                  data-testid="button-view-field-report"
+                >
+                  <BarChart2 className="w-4 h-4 mr-2" />
+                  View Full Auction Day Report →
+                </Button>
+              )}
+            </div>
+          )}
+
+        </div>
+      </div>
+
+      {/* Log dialog — slides up from bottom */}
+      {logDialogOpen && result && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end" data-testid="log-dialog">
+          <div className="w-full bg-card border-t border-border rounded-t-xl p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-sm">Log: {result.vehicle}</h3>
+              <button onClick={() => { setLogDialogOpen(false); setActualSaleInput(""); }} className="text-muted-foreground hover:text-foreground text-lg">
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <p className="text-xs text-muted-foreground">
+                Your MMR: <strong className="text-foreground">${result.mmr.mmr.toLocaleString()}</strong>
+                {" · "}
+                Max Bid: <strong className="text-amber-400">${result.maxBid.toLocaleString()}</strong>
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs text-muted-foreground uppercase tracking-wider">
+                Actual Sale Price (if known)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                <Input
+                  type="number"
+                  placeholder="What did it sell for?"
+                  value={actualSaleInput}
+                  onChange={e => setActualSaleInput(e.target.value)}
+                  inputMode="numeric"
+                  className="pl-6 h-12 text-base"
+                  autoFocus
+                  data-testid="input-actual-sale"
+                />
+              </div>
+              {actualSaleInput && result.mmr.mmr && (
+                <div className={`text-sm font-bold text-center p-2 rounded ${
+                  parseInt(actualSaleInput) <= result.mmr.mmr
+                    ? "text-emerald-400 bg-emerald-500/10"
+                    : "text-red-400 bg-red-500/10"
+                }`}>
+                  {parseInt(actualSaleInput) <= result.mmr.mmr
+                    ? `✓ Sold below your MMR by $${(result.mmr.mmr - parseInt(actualSaleInput)).toLocaleString()}`
+                    : `✗ Sold above your MMR by $${(parseInt(actualSaleInput) - result.mmr.mmr).toLocaleString()}`}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  handleLogResult(null);
+                  setLogDialogOpen(false);
+                  setActualSaleInput("");
+                }}
+                data-testid="button-log-without-price"
+              >
+                Log Without Price
+              </Button>
+              <Button
+                onClick={() => {
+                  handleLogResult(actualSaleInput ? parseInt(actualSaleInput) : null);
+                  setActualSaleInput("");
+                  setLogDialogOpen(false);
+                }}
+                data-testid="button-log-confirm"
+              >
+                <Check className="w-4 h-4 mr-1.5" />
+                Log It
+              </Button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

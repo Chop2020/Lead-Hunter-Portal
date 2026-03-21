@@ -22,6 +22,7 @@ import LeadMap from "@/pages/lead-map";
 import Watchlist from "@/pages/watchlist";
 import MmrCalibration from "@/pages/mmr-calibration";
 import AuctionImporter from "@/pages/auction-importer";
+import FieldReport from "@/pages/field-report";
 import { useEffect } from "react";
 import { useLocation } from "wouter";
 import Sidebar from "@/components/sidebar";
@@ -47,6 +48,7 @@ function Router() {
       <Route path="/watchlist" component={Watchlist} />
       <Route path="/calibration" component={MmrCalibration} />
       <Route path="/auction" component={AuctionImporter} />
+      <Route path="/field-report" component={FieldReport} />
       <Route component={NotFound} />
     </Switch>
   );

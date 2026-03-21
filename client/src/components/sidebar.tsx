@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import {
   Crosshair, Star, Zap, LayoutDashboard, ShieldAlert, ListFilter, Map,
   ClipboardCheck, Calculator, BarChart2, Package, Kanban, Bookmark,
-  DollarSign, Bell, Settings, ChevronLeft, ChevronRight, Menu, X,
+  DollarSign, Bell, Settings, ChevronLeft, ChevronRight, Menu, X, FileBarChart,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -26,7 +26,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: "Lead Hunter",    href: "/",           icon: Crosshair },
       { label: "Classic Hunter", href: "/classics",   icon: Star },
-      { label: "Quick Scan",     href: "/quick-scan", icon: Zap },
+      { label: "Quick Scan",     href: "/quick-scan",   icon: Zap },
+      { label: "Field Report",   href: "/field-report", icon: FileBarChart },
     ],
   },
   {
