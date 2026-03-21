@@ -124,6 +124,16 @@ export const leads = pgTable("leads", {
   regionalMarketDaysSupply: integer("regional_market_days_supply"),
   regionalDataFetchedAt: text("regional_data_fetched_at"),
   regionalConfidence: integer("regional_confidence"),
+  // Recall & safety data — stamped at scrape time, refreshable on-demand
+  recallCount: integer("recall_count").default(0),
+  recallOpenCount: integer("recall_open_count").default(0),
+  recallCriticalCount: integer("recall_critical_count").default(0),
+  recallCompletedCount: integer("recall_completed_count").default(0),
+  recallSummary: text("recall_summary"),
+  recallCheckedAt: text("recall_checked_at"),
+  recallCheckSource: text("recall_check_source"),
+  hasCriticalRecall: integer("has_critical_recall").default(0),
+  recallMmrImpact: integer("recall_mmr_impact").default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -506,6 +516,11 @@ export const sessionVehicles = pgTable("session_vehicles", {
   hasConditionConcern: integer("has_condition_concern").default(0),
   photos:              text("photos").default("[]"),
   leadId:              integer("lead_id"),
+  recallOpenCount:     integer("recall_open_count").default(0),
+  recallCriticalCount: integer("recall_critical_count").default(0),
+  recallCompletedCount: integer("recall_completed_count").default(0),
+  hasCriticalRecall:   integer("has_critical_recall").default(0),
+  recallMmrImpact:     integer("recall_mmr_impact").default(0),
   createdAt:           text("created_at").default(sql`CURRENT_TIMESTAMP`),
   scannedAt:           text("scanned_at").default(sql`CURRENT_TIMESTAMP`),
 });

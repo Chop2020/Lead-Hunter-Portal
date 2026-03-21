@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2, Share2, FileText, MessageSquare, Send } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { RecallCard } from "@/components/recall-display";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter, BarChart, Bar, Cell } from "recharts";
 
 const TRANSPORT_BUFFER = 1200;
@@ -615,6 +616,8 @@ export default function AppraisalTool() {
   const [reconBuffer, setReconBuffer] = useState(s?.reconBuffer ?? "");
   const [reliabilityData, setReliabilityData] = useState<{ categories: Array<{ category: string; issues: Array<{ title: string; description: string; estimatedCost: number; matchedKeyword: string | null }> }>; recalls: Array<{ campaignNumber: string; component: string; summary: string; consequence: string; remedy: string }>; issueSource: string; status?: string } | null>(s?.reliabilityData ?? null);
   const [reliabilityLoading, setReliabilityLoading] = useState(false);
+  const [recallApiData, setRecallApiData] = useState<any>(null);
+  const [recallApiLoading, setRecallApiLoading] = useState(false);
   const [checkedIssues, setCheckedIssues] = useState<Record<string, boolean>>(s?.checkedIssues ?? {});
   const [expandedRecalls, setExpandedRecalls] = useState<Record<number, boolean>>({});
   const [retailCeiling, setRetailCeiling] = useState<number | null>(s?.retailCeiling ?? null);
@@ -1021,6 +1024,18 @@ export default function AppraisalTool() {
       .finally(() => setReliabilityLoading(false));
     return () => controller.abort();
   }, [decoded?.year, decoded?.make, decoded?.model, decoded?.vin]);
+
+  // Fetch recall data from NHTSA via new API route
+  useEffect(() => {
+    if (!decoded?.make || !decoded?.model || !decoded?.year) return;
+    setRecallApiLoading(true);
+    setRecallApiData(null);
+    fetch(`/api/vehicle/recalls-by-ymmt?make=${encodeURIComponent(decoded.make)}&model=${encodeURIComponent(decoded.model)}&year=${decoded.year}`)
+      .then(r => r.json())
+      .then(d => setRecallApiData(d))
+      .catch(() => {})
+      .finally(() => setRecallApiLoading(false));
+  }, [decoded?.year, decoded?.make, decoded?.model]);
 
   const depreciationData = useMemo(() => {
     if (!parsedMsrp || parsedMsrp <= 0 || !decoded?.year) return null;
@@ -2602,6 +2617,21 @@ export default function AppraisalTool() {
 
         {hasValuation && decoded?.make && decoded?.model && (
           <AuctionCompsSection make={decoded.make} model={decoded.model} year={decoded.year || undefined} />
+        )}
+
+        {/* Recall & Safety Card — fetches live from NHTSA via our API */}
+        {decoded?.make && decoded?.model && decoded?.year && (
+          <RecallCard
+            recallCount={recallApiData?.totalCount || 0}
+            recallOpenCount={recallApiData?.openCount || 0}
+            recallCriticalCount={recallApiData?.criticalCount || 0}
+            recallCompletedCount={recallApiData?.completedCount || 0}
+            recallSummary={recallApiData?.recalls ? JSON.stringify(recallApiData.recalls.slice(0, 10)) : null}
+            recallCheckedAt={recallApiData?.checkedAt || null}
+            recallMmrImpact={0}
+            hasCriticalRecall={recallApiData?.hasCritical === true}
+            loading={recallApiLoading}
+          />
         )}
 
         {decoded && (

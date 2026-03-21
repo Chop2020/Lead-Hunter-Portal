@@ -351,6 +351,10 @@ export interface MmrResult {
   regionalConfidence: number;
   regionalMarketValue: number | null;
   usedLiveRegional: boolean;
+  recallImpact: number;
+  recallImpactPct: number;
+  recallOpenCount: number;
+  recallCritical: boolean;
 }
 
 // TIER 1B — Condition grade extraction from listing text
@@ -475,6 +479,9 @@ export function calcMmr(
   liveRegionalSource?: string | null,
   liveRegionalZip?: string | null,
   liveRegionalConfidence?: number | null,
+  recallOpenCount?: number | null,
+  recallCriticalCount?: number | null,
+  recallMmrImpact?: number | null,
 ): MmrResult | null {
   if (!make || !model || !year || !mileage) return null;
 
@@ -611,6 +618,28 @@ export function calcMmr(
     val *= (1 - daysOnMarketPenalty / 100);
   }
 
+  // ── Recall deduction ────────────────────────────────────────────────────────
+  let recallImpact    = 0;
+  let recallImpactPct = 0;
+  const openRecalls   = recallOpenCount   || 0;
+  const critRecalls   = recallCriticalCount || 0;
+
+  if (openRecalls > 0) {
+    if (recallMmrImpact && recallMmrImpact > 0) {
+      recallImpact    = recallMmrImpact;
+      recallImpactPct = Math.round((recallImpact / val) * 100);
+    } else {
+      let pct = 0;
+      if (critRecalls >= 1) pct += critRecalls * 8;
+      const nonCrit = openRecalls - critRecalls;
+      if (nonCrit >= 1)     pct += nonCrit * 3;
+      pct = Math.min(25, pct);
+      recallImpactPct = pct;
+      recallImpact    = Math.round((val * pct) / 100 / 25) * 25;
+    }
+    val -= recallImpact;
+  }
+
   val = Math.max(val, 1500);
 
   const spread = val * (0.04 + Math.min(age * 0.003, 0.045));
@@ -651,5 +680,9 @@ export function calcMmr(
     regionalConfidence,
     regionalMarketValue,
     usedLiveRegional,
+    recallImpact,
+    recallImpactPct,
+    recallOpenCount: openRecalls,
+    recallCritical: critRecalls > 0,
   };
 }

@@ -9,7 +9,7 @@ import { queryClient } from "@/lib/queryClient";
 import {
   BarChart2, TrendingUp, DollarSign, Award, Database,
   Loader2, CheckCircle, AlertTriangle, ArrowUpRight, ArrowDownRight,
-  RefreshCw, MapPin,
+  RefreshCw, MapPin, Shield,
 } from "lucide-react";
 
 interface RecentDeal {
@@ -102,6 +102,22 @@ export default function MmrCalibration() {
 
   const [backfillingRegional, setBackfillingRegional] = useState(false);
   const [regionalResult, setRegionalResult] = useState<string | null>(null);
+  const [backfillingRecalls, setBackfillingRecalls] = useState(false);
+  const [recallsResult, setRecallsResult] = useState<string | null>(null);
+
+  const handleBackfillRecalls = async () => {
+    setBackfillingRecalls(true);
+    setRecallsResult(null);
+    try {
+      const res = await fetch("/api/admin/backfill-recalls", { method: "POST" });
+      const d = await res.json();
+      setRecallsResult(d.message);
+    } catch {
+      setRecallsResult("Backfill failed");
+    } finally {
+      setBackfillingRecalls(false);
+    }
+  };
 
   const handleBackfillRegional = async () => {
     setBackfillingRegional(true);
@@ -158,6 +174,12 @@ export default function MmrCalibration() {
               : <><MapPin className="w-3.5 h-3.5 mr-1.5" />Backfill Regional Data</>}
           </Button>
           {regionalResult && <span className="text-xs text-emerald-400">{regionalResult}</span>}
+          <Button variant="outline" size="sm" onClick={handleBackfillRecalls} disabled={backfillingRecalls} data-testid="button-backfill-recalls">
+            {backfillingRecalls
+              ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Backfilling Recalls...</>
+              : <><Shield className="w-3.5 h-3.5 mr-1.5" />Backfill Recall Data</>}
+          </Button>
+          {recallsResult && <span className="text-xs text-emerald-400">{recallsResult}</span>}
         </div>
       </div>
 

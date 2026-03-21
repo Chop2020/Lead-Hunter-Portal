@@ -46,6 +46,7 @@ import {
   ChevronDown,
   RotateCcw,
 } from "lucide-react";
+import { RecallBadge, RecallCard, RecallInline } from "@/components/recall-display";
 
 interface LeadsPanelProps {
   scrapeId: number | null;
@@ -322,6 +323,26 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
   const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
   const [refreshingRegional, setRefreshingRegional] = useState(false);
+  const [refreshingRecalls, setRefreshingRecalls] = useState(false);
+
+  const handleRefreshRecalls = async () => {
+    if (!detailLead?.id) return;
+    setRefreshingRecalls(true);
+    try {
+      const res = await fetch(`/api/leads/${detailLead.id}/refresh-recalls`, { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        toast({ title: "Recall data updated", description: data.message });
+        queryClient.invalidateQueries({ queryKey: ["/api/scrapes", scrapeId, "leads"] });
+      } else {
+        toast({ title: "Recall refresh failed", description: data.error || "Unknown error", variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Recall refresh failed", description: err.message, variant: "destructive" });
+    } finally {
+      setRefreshingRecalls(false);
+    }
+  };
 
   const handleRefreshRegional = async () => {
     if (!detailLead?.id) return;
@@ -823,6 +844,20 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 )}
               </div>
             </div>
+
+            {/* Recall & Safety Card */}
+            <RecallCard
+              recallCount={(detailLead as any).recallCount || 0}
+              recallOpenCount={(detailLead as any).recallOpenCount || 0}
+              recallCriticalCount={(detailLead as any).recallCriticalCount || 0}
+              recallCompletedCount={(detailLead as any).recallCompletedCount || 0}
+              recallSummary={(detailLead as any).recallSummary}
+              recallCheckedAt={(detailLead as any).recallCheckedAt}
+              recallMmrImpact={(detailLead as any).recallMmrImpact || 0}
+              hasCriticalRecall={(detailLead as any).hasCriticalRecall === 1}
+              onRefresh={handleRefreshRecalls}
+              refreshing={refreshingRecalls}
+            />
 
             {comps && comps.count >= 2 && (
               <div className="space-y-2">
@@ -1751,6 +1786,12 @@ function LeadCard({
                 VIN ✓
               </Badge>
             )}
+            <RecallBadge
+              recallOpenCount={(lead as any).recallOpenCount || 0}
+              hasCriticalRecall={(lead as any).hasCriticalRecall === 1}
+              recallMmrImpact={(lead as any).recallMmrImpact || 0}
+              data-testid={`badge-recall-${lead.id}`}
+            />
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <span data-testid={`text-price-${lead.id}`} className="text-base font-bold text-primary">

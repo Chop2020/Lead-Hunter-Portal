@@ -25,6 +25,7 @@ import {
   X,
   Trash2,
 } from "lucide-react";
+import { RecallBadge } from "@/components/recall-display";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -124,6 +125,11 @@ function PipelineCard({
             {lead.source}
           </Badge>
         )}
+        <RecallBadge
+          recallOpenCount={(lead as any).recallOpenCount || 0}
+          hasCriticalRecall={(lead as any).hasCriticalRecall === 1}
+          recallMmrImpact={(lead as any).recallMmrImpact || 0}
+        />
       </div>
 
       {phone && (

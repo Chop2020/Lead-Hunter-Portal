@@ -48,6 +48,10 @@ export function useMmr(lead: Lead): MmrResult | null {
       (lead as any).regionalDataSource   ?? null,
       (lead as any).zipCode              ?? null,
       (lead as any).regionalConfidence   ?? null,
+      // Recall data — from DB, stamped at scrape time
+      (lead as any).recallOpenCount      ?? null,
+      (lead as any).recallCriticalCount  ?? null,
+      (lead as any).recallMmrImpact      ?? null,
     );
   }, [
     lead.year, lead.make, lead.model, lead.mileage, lead.price,
@@ -55,5 +59,6 @@ export function useMmr(lead: Lead): MmrResult | null {
     lead.createdAt, (lead as any).trim,
     (lead as any).regionalMarketValue, (lead as any).regionalConfidence,
     (lead as any).zipCode,
+    (lead as any).recallOpenCount, (lead as any).recallMmrImpact,
   ]);
 }

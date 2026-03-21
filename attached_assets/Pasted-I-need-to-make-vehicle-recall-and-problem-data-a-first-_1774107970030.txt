@@ -1,0 +1,1541 @@
+I need to make vehicle recall and problem data a first-class 
+signal that appears across every valuation surface in the app —
+Lead Hunter cards, lead detail view, Deal Intelligence Score,
+Command Center, Appraisal Tool, Quick Scan, Pipeline, and 
+Auction Sessions.
+
+CONTEXT:
+- NHTSA API already used for VIN decode (free, no key)
+- Auto.dev recall endpoint exists: GET /api/vehicle/recalls/:vin
+- server/lib/autodev.ts has getRecalls() function
+- RecallBadge component exists in quick-scan.tsx
+- Leads table has: vin, make, model, year
+- computeDealScore is in server/routes.ts or server/lib/scoring.ts
+- MMR engine: client/src/lib/mmr.ts
+- Leads panel: client/src/components/leads-panel.tsx
+- Command Center: client/src/pages/command-center.tsx
+- Appraisal Tool: client/src/pages/appraisal-tool.tsx
+- Pipeline: client/src/pages/pipeline.tsx
+
+GOAL:
+1. Fetch and store recall data on every lead with a VIN
+2. Wire recall severity into Deal Intelligence Score
+3. Show recall badges everywhere leads appear
+4. Show full recall detail in all valuation views
+5. Apply automatic MMR deductions for open recalls
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — ADD RECALL FIELDS TO SCHEMA
+═══════════════════════════════════════════════════════════════
+
+FILE: shared/schema.ts
+
+Add these fields to the leads table:
+
+  recallCount:          integer("recall_count").default(0),
+  recallOpenCount:      integer("recall_open_count").default(0),
+  recallCriticalCount:  integer("recall_critical_count").default(0),
+  recallCompletedCount: integer("recall_completed_count").default(0),
+  recallSummary:        text("recall_summary"),
+  // JSON array of { id, component, summary, severity, completed }
+  recallCheckedAt:      text("recall_checked_at"),
+  recallCheckSource:    text("recall_check_source"),
+  // "autodev" | "nhtsa" | "none"
+  hasCriticalRecall:    integer("has_critical_recall").default(0),
+  // 1 if any open critical recall exists
+  recallMmrImpact:      integer("recall_mmr_impact").default(0),
+  // dollar amount to deduct from MMR due to recalls
+
+Run: npx drizzle-kit push
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — RECALL FETCHER UTILITY
+Central service for all recall lookups
+═══════════════════════════════════════════════════════════════
+
+Create server/lib/recall-checker.ts:
+
+import { getRecalls } from "./autodev";
+
+export interface RecallCheckResult {
+  source:          string;
+  totalCount:      number;
+  openCount:       number;
+  criticalCount:   number;
+  completedCount:  number;
+  hasCritical:     boolean;
+  mmrImpact:       number;  // dollar deduction
+  impactPct:       number;  // percentage deduction 0-30
+  summary:         string;  // human readable
+  recalls:         {
+    id:          string;
+    component:   string;
+    summary:     string;
+    severity:    string | null;
+    completed:   boolean;
+    campaignNumber: string;
+  }[];
+  checkedAt:       string;
+}
+
+// Calculate MMR impact from recall data
+export function calcRecallMmrImpact(
+  openCount:     number,
+  criticalCount: number,
+  vehicleValue:  number,
+): { impact: number; impactPct: number } {
+  if (openCount === 0) {
+    return { impact: 0, impactPct: 0 };
+  }
+
+  // Base deduction per open recall
+  // Critical recalls have higher impact than standard
+  let impactPct = 0;
+
+  if (criticalCount >= 1) {
+    // Critical safety recall (airbag, brakes, steering)
+    // Dealers won't buy without completion certificate
+    impactPct += criticalCount * 8;  // 8% per critical
+  }
+
+  // Non-critical open recalls
+  const nonCritical = openCount - criticalCount;
+  if (nonCritical >= 1) {
+    impactPct += nonCritical * 3;    // 3% per standard recall
+  }
+
+  // Cap at 25% total deduction
+  impactPct = Math.min(25, impactPct);
+
+  const impact = Math.round((vehicleValue * impactPct) / 100 / 25) * 25;
+
+  return { impact, impactPct };
+}
+
+// Main recall check function
+// Tries Auto.dev first, falls back to direct NHTSA
+export async function checkRecalls(
+  vin:   string | null,
+  make?: string | null,
+  model?: string | null,
+  year?: number | null,
+): Promise<RecallCheckResult | null> {
+  const empty: RecallCheckResult = {
+    source:        "none",
+    totalCount:    0,
+    openCount:     0,
+    criticalCount: 0,
+    completedCount: 0,
+    hasCritical:   false,
+    mmrImpact:     0,
+    impactPct:     0,
+    summary:       "No recall data",
+    recalls:       [],
+    checkedAt:     new Date().toISOString(),
+  };
+
+  // ── Try Auto.dev VIN-based lookup first ──────────────────────
+  if (vin && vin.length === 17) {
+    try {
+      const result = await getRecalls(vin);
+
+      if (result.recalls.length > 0 || result.openCount === 0) {
+        const criticalCount = result.recalls.filter(
+          r => !r.completed && r.severity === "critical"
+        ).length;
+
+        const { impact, impactPct } = calcRecallMmrImpact(
+          result.openCount,
+          criticalCount,
+          25000, // placeholder — real value applied later
+        );
+
+        const summary = buildRecallSummary(
+          result.openCount,
+          criticalCount,
+          result.completedCount,
+          result.recalls,
+        );
+
+        return {
+          source:         "autodev",
+          totalCount:     result.recalls.length,
+          openCount:      result.openCount,
+          criticalCount,
+          completedCount: result.completedCount,
+          hasCritical:    result.criticalOpen,
+          mmrImpact:      impact,
+          impactPct,
+          summary,
+          recalls:        result.recalls.map(r => ({
+            id:             r.id,
+            component:      r.component,
+            summary:        r.summary,
+            severity:       r.severity,
+            completed:      r.completed,
+            campaignNumber: r.campaignNumber,
+          })),
+          checkedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      console.error("Auto.dev recall error:", err);
+    }
+  }
+
+  // ── Fall back to NHTSA direct API ────────────────────────────
+  if (make && model && year) {
+    try {
+      const nhtsaUrl = 
+        `https://api.nhtsa.gov/recalls/recallsByVehicle` +
+        `?make=${encodeURIComponent(make)}` +
+        `&model=${encodeURIComponent(model)}` +
+        `&modelYear=${year}`;
+
+      const res = await fetch(nhtsaUrl, {
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) return empty;
+
+      const data = await res.json();
+      const results: any[] = data?.results || [];
+
+      if (results.length === 0) {
+        return {
+          ...empty,
+          source:    "nhtsa",
+          summary:   "No recalls on record (NHTSA)",
+          checkedAt: new Date().toISOString(),
+        };
+      }
+
+      // NHTSA doesn't have "open vs completed" status
+      // Treat all as open since we can't verify completion
+      const recalls = results.map((r: any) => ({
+        id:             r.NHTSACampaignNumber || r.id || "",
+        component:      r.Component || "",
+        summary:        r.Summary || r.Consequence || "",
+        severity:       classifyNhtsaSeverity(r.Component || ""),
+        completed:      false, // NHTSA doesn't tell us completion
+        campaignNumber: r.NHTSACampaignNumber || "",
+      }));
+
+      const criticalCount = recalls.filter(
+        r => r.severity === "critical"
+      ).length;
+
+      const summary = buildRecallSummary(
+        recalls.length,
+        criticalCount,
+        0,
+        recalls,
+      );
+
+      return {
+        source:         "nhtsa",
+        totalCount:     recalls.length,
+        openCount:      recalls.length,
+        // Assume all open — NHTSA doesn't have completion status
+        criticalCount,
+        completedCount: 0,
+        hasCritical:    criticalCount > 0,
+        mmrImpact:      0, // calc when real value known
+        impactPct:      0,
+        summary,
+        recalls,
+        checkedAt:      new Date().toISOString(),
+      };
+    } catch (err) {
+      console.error("NHTSA recall error:", err);
+    }
+  }
+
+  return empty;
+}
+
+// Classify NHTSA recall severity by component
+function classifyNhtsaSeverity(component: string): string {
+  const c = component.toLowerCase();
+  const CRITICAL = [
+    "airbag","air bag","srs","frontal","side curtain",
+    "brake","brakes","steering","fuel system","fuel tank",
+    "fire","engine stall","loss of control","rollover",
+    "seat belt","seatbelt","child restraint","accelerat",
+  ];
+  const MODERATE = [
+    "electrical","wiring","power window","door latch",
+    "hood latch","suspension","wheel","tire",
+    "transmission","drivetrain",
+  ];
+  if (CRITICAL.some(k => c.includes(k))) return "critical";
+  if (MODERATE.some(k => c.includes(k))) return "moderate";
+  return "minor";
+}
+
+// Build human-readable recall summary
+function buildRecallSummary(
+  openCount:     number,
+  criticalCount: number,
+  completedCount: number,
+  recalls:       any[],
+): string {
+  if (openCount === 0 && completedCount === 0) {
+    return "No recalls on record";
+  }
+  if (openCount === 0) {
+    return `${completedCount} recall(s) — all completed ✓`;
+  }
+
+  const parts: string[] = [];
+  if (criticalCount > 0) {
+    parts.push(`${criticalCount} CRITICAL open`);
+  }
+  const nonCritical = openCount - criticalCount;
+  if (nonCritical > 0) {
+    parts.push(`${nonCritical} standard open`);
+  }
+  if (completedCount > 0) {
+    parts.push(`${completedCount} completed`);
+  }
+
+  // Add top component names
+  const components = recalls
+    .filter(r => !r.completed)
+    .slice(0, 2)
+    .map(r => r.component)
+    .filter(Boolean);
+
+  if (components.length > 0) {
+    parts.push(`(${components.join(", ")})`);
+  }
+
+  return parts.join(" · ");
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — WIRE RECALL CHECK INTO SCRAPING PIPELINE
+Stamp recall data on every lead with a VIN at scrape time
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts (or wherever leads are saved)
+
+Import at top:
+  import { checkRecalls, calcRecallMmrImpact } from "./lib/recall-checker";
+
+After the MMR stamping block and regional data block, add:
+
+  // ── Check recalls if VIN available ──────────────────────────
+  let recallData: any = null;
+
+  if (leadData.vin && leadData.vin.length === 17) {
+    try {
+      recallData = await checkRecalls(
+        leadData.vin,
+        leadData.make,
+        leadData.model,
+        leadData.year,
+      );
+    } catch (err) {
+      console.error("Recall check error:", err);
+    }
+  } else if (leadData.make && leadData.model && leadData.year) {
+    // No VIN — use NHTSA make/model/year lookup
+    try {
+      recallData = await checkRecalls(
+        null,
+        leadData.make,
+        leadData.model,
+        leadData.year,
+      );
+    } catch (err) {
+      console.error("NHTSA recall check error:", err);
+    }
+  }
+
+  // Calculate MMR impact using actual MMR value
+  if (recallData && mmrAtTimeOfLead && recallData.openCount > 0) {
+    const { impact, impactPct } = calcRecallMmrImpact(
+      recallData.openCount,
+      recallData.criticalCount,
+      mmrAtTimeOfLead,
+    );
+    recallData.mmrImpact  = impact;
+    recallData.impactPct  = impactPct;
+  }
+
+For INSERT operations add to values:
+  recallCount:          recallData?.totalCount      || 0,
+  recallOpenCount:      recallData?.openCount       || 0,
+  recallCriticalCount:  recallData?.criticalCount   || 0,
+  recallCompletedCount: recallData?.completedCount  || 0,
+  recallSummary:        recallData?.recalls
+    ? JSON.stringify(recallData.recalls.slice(0, 10))
+    : null,
+  recallCheckedAt:      recallData?.checkedAt       || null,
+  recallCheckSource:    recallData?.source          || null,
+  hasCriticalRecall:    recallData?.hasCritical ? 1 : 0,
+  recallMmrImpact:      recallData?.mmrImpact       || 0,
+
+For UPSERT — only update recall fields if not checked 
+in last 7 days (recalls don't change frequently):
+  ...(shouldUpdateRecalls(existingLead) && recallData
+    ? {
+        recallCount:          recallData.totalCount,
+        recallOpenCount:      recallData.openCount,
+        recallCriticalCount:  recallData.criticalCount,
+        recallCompletedCount: recallData.completedCount,
+        recallSummary:        JSON.stringify(
+                                recallData.recalls.slice(0, 10)
+                              ),
+        recallCheckedAt:      recallData.checkedAt,
+        recallCheckSource:    recallData.source,
+        hasCriticalRecall:    recallData.hasCritical ? 1 : 0,
+        recallMmrImpact:      recallData.mmrImpact,
+      }
+    : {}),
+
+Add helper:
+  function shouldUpdateRecalls(lead: any): boolean {
+    if (!lead.recallCheckedAt) return true;
+    const age = Date.now() - 
+      new Date(lead.recallCheckedAt).getTime();
+    return age > 7 * 24 * 60 * 60 * 1000; // 7 days
+  }
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — WIRE RECALLS INTO DEAL INTELLIGENCE SCORE
+Recalls should penalize the deal score automatically
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts or server/lib/scoring.ts
+(wherever computeDealScore lives)
+
+Update the DealScoreInput interface to include:
+  recallOpenCount?:    number | null;
+  recallCriticalCount?: number | null;
+  hasCriticalRecall?:  boolean | null;
+  recallMmrImpact?:    number | null;
+
+Add a recall penalty component to computeDealScore.
+
+Find the TITLE BONUSES / PENALTIES section and add 
+BEFORE the final score calculation:
+
+  // ── RECALL PENALTY (up to -15 pts) ─────────────────────────
+  let recallPenalty = 0;
+  const openRecalls   = input.recallOpenCount   || 0;
+  const critRecalls   = input.recallCriticalCount || 0;
+  const hasCritical   = input.hasCriticalRecall || false;
+
+  if (hasCritical) {
+    recallPenalty = 15;
+    penalties.push(
+      `${critRecalls} critical open recall(s)`
+    );
+  } else if (openRecalls >= 3) {
+    recallPenalty = 10;
+    penalties.push(`${openRecalls} open recalls`);
+  } else if (openRecalls >= 2) {
+    recallPenalty = 7;
+    penalties.push(`${openRecalls} open recalls`);
+  } else if (openRecalls === 1) {
+    recallPenalty = 4;
+    penalties.push("1 open recall");
+  }
+
+Update the final raw score calculation to subtract recalls:
+
+  const raw =
+    priceComponent       +
+    motivationComponent  +
+    freshnessComponent   +
+    crossListingComponent +
+    inventoryComponent   +
+    conditionComponent   +
+    velocityComponent    +
+    bonusPoints          -
+    penaltyPoints        -
+    recallPenalty;       // ← ADD THIS
+
+Update the breakdown object to include:
+  recallPenalty,
+  recallOpenCount:    openRecalls,
+  recallCriticalCount: critRecalls,
+
+Update all callers of computeDealScore to pass recall fields:
+  recallOpenCount:     lead.recallOpenCount    || 0,
+  recallCriticalCount: lead.recallCriticalCount || 0,
+  hasCriticalRecall:   lead.hasCriticalRecall  === 1,
+  recallMmrImpact:     lead.recallMmrImpact    || 0,
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — WIRE RECALLS INTO MMR CALCULATION
+Open recalls reduce wholesale value automatically
+═══════════════════════════════════════════════════════════════
+
+FILES:
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts
+(Identical changes to both)
+
+STEP 5A — Update MmrResult interface:
+  recallImpact:     number;  // dollar deduction applied
+  recallImpactPct:  number;  // percentage deducted
+  recallOpenCount:  number;
+  recallCritical:   boolean;
+
+STEP 5B — Update calcMmr signature with new optional params:
+
+  export function calcMmr(
+    // ... existing params ...
+    liveRegionalValue?:      number | null,
+    liveRegionalRetail?:     number | null,
+    liveRegionalSource?:     string | null,
+    liveRegionalZip?:        string | null,
+    liveRegionalConfidence?: number | null,
+    // NEW recall params
+    recallOpenCount?:        number | null,
+    recallCriticalCount?:    number | null,
+    recallMmrImpact?:        number | null,
+  ): MmrResult | null {
+
+STEP 5C — Add recall deduction inside calcMmr.
+
+Find the EV battery penalty section:
+  if (vType === "ev" && age > 3) { ... }
+
+After it add:
+
+  // ── Recall deduction ────────────────────────────────────────
+  let recallImpact    = 0;
+  let recallImpactPct = 0;
+  const openRecalls   = recallOpenCount || 0;
+  const critRecalls   = recallCriticalCount || 0;
+
+  if (openRecalls > 0) {
+    if (recallMmrImpact && recallMmrImpact > 0) {
+      // Use pre-calculated server-side impact
+      recallImpact    = recallMmrImpact;
+      recallImpactPct = Math.round((recallImpact / val) * 100);
+    } else {
+      // Calculate client-side
+      let pct = 0;
+      if (critRecalls >= 1)   pct += critRecalls * 8;
+      const nonCrit = openRecalls - critRecalls;
+      if (nonCrit >= 1)       pct += nonCrit * 3;
+      pct = Math.min(25, pct);
+
+      recallImpactPct = pct;
+      recallImpact    = Math.round((val * pct) / 100 / 25) * 25;
+    }
+    val -= recallImpact;
+  }
+
+  val = Math.max(val, 1500);
+
+STEP 5D — Add to return statement:
+  recallImpact,
+  recallImpactPct,
+  recallOpenCount:  openRecalls,
+  recallCritical:   critRecalls > 0,
+
+STEP 5E — Update use-mmr.ts to pass recall data from lead:
+
+  calcMmr(
+    lead.make,
+    lead.model,
+    lead.year,
+    lead.mileage,
+    lead.price ?? null,
+    (lead as any).mmrConditionGrade ?? null,
+    [lead.title, (lead as any).trim].filter(Boolean).join(" "),
+    (lead as any).rawDescription
+      ?? (lead as any).description
+      ?? lead.aiReasoning
+      ?? null,
+    (lead as any).location ?? lead.dealerName ?? null,
+    daysOnMarket,
+    (lead as any).trim ?? null,
+    (lead as any).regionalMarketValue   ?? null,
+    (lead as any).regionalRetailValue   ?? null,
+    (lead as any).regionalDataSource    ?? null,
+    (lead as any).zipCode               ?? null,
+    (lead as any).regionalConfidence    ?? null,
+    // NEW — recall params
+    (lead as any).recallOpenCount       ?? null,
+    (lead as any).recallCriticalCount   ?? null,
+    (lead as any).recallMmrImpact       ?? null,
+  );
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — CREATE REUSABLE RECALL DISPLAY COMPONENTS
+Used everywhere leads appear
+═══════════════════════════════════════════════════════════════
+
+Create client/src/components/recall-display.tsx:
+
+import { AlertTriangle, CheckCircle, Info, Shield } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+
+interface RecallBadgeProps {
+  openCount:    number;
+  criticalCount: number;
+  completedCount: number;
+  size?: "sm" | "md";
+}
+
+// Compact badge for lead cards
+export function RecallBadge({
+  openCount,
+  criticalCount,
+  completedCount,
+  size = "sm",
+}: RecallBadgeProps) {
+  if (openCount === 0 && completedCount === 0) return null;
+
+  if (openCount === 0) {
+    // All recalls completed — positive signal
+    return (
+      <Badge
+        variant="outline"
+        className={`${size === "sm" ? "text-[10px] px-1.5 py-0" : "text-xs px-2 py-0.5"}
+          bg-emerald-500/10 text-emerald-400 
+          border-emerald-500/30 font-medium`}
+        title={`${completedCount} recall(s) all completed`}
+      >
+        <CheckCircle className="w-2.5 h-2.5 mr-0.5 inline" />
+        Recalls Clear
+      </Badge>
+    );
+  }
+
+  if (criticalCount > 0) {
+    return (
+      <Badge
+        variant="outline"
+        className={`${size === "sm" ? "text-[10px] px-1.5 py-0" : "text-xs px-2 py-0.5"}
+          bg-red-500/20 text-red-300 border-red-500/40 
+          font-bold animate-pulse`}
+        title={`${criticalCount} CRITICAL open recall(s)`}
+      >
+        <AlertTriangle className="w-2.5 h-2.5 mr-0.5 inline" />
+        {criticalCount} CRITICAL RECALL{criticalCount > 1 ? "S" : ""}
+      </Badge>
+    );
+  }
+
+  return (
+    <Badge
+      variant="outline"
+      className={`${size === "sm" ? "text-[10px] px-1.5 py-0" : "text-xs px-2 py-0.5"}
+        bg-amber-500/20 text-amber-300 border-amber-500/30 
+        font-bold`}
+      title={`${openCount} open recall(s)`}
+    >
+      <AlertTriangle className="w-2.5 h-2.5 mr-0.5 inline" />
+      {openCount} Open Recall{openCount > 1 ? "s" : ""}
+    </Badge>
+  );
+}
+
+interface RecallCardProps {
+  openCount:      number;
+  criticalCount:  number;
+  completedCount: number;
+  mmrImpact:      number;
+  impactPct:      number;
+  recalls:        any[];
+  source:         string | null;
+  checkedAt:      string | null;
+  vin?:           string | null;
+  make?:          string | null;
+  model?:         string | null;
+  year?:          number | null;
+  onRefresh?:     () => void;
+  refreshing?:    boolean;
+}
+
+// Full recall card for detail views
+export function RecallCard({
+  openCount, criticalCount, completedCount,
+  mmrImpact, impactPct, recalls, source,
+  checkedAt, vin, make, model, year,
+  onRefresh, refreshing,
+}: RecallCardProps) {
+
+  // Parse recalls JSON if string
+  let parsedRecalls: any[] = [];
+  try {
+    parsedRecalls = typeof recalls === "string"
+      ? JSON.parse(recalls)
+      : recalls || [];
+  } catch {}
+
+  const totalCount = openCount + completedCount;
+
+  const borderClass =
+    criticalCount > 0 ? "border-red-500/30 bg-red-500/5" :
+    openCount > 0     ? "border-amber-500/30 bg-amber-500/5" :
+    totalCount > 0    ? "border-emerald-500/20 bg-emerald-500/5" :
+    "border-border bg-muted/10";
+
+  return (
+    <div className={`rounded-md border p-3 space-y-3 ${borderClass}`}>
+
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Shield className={`w-4 h-4 ${
+            criticalCount > 0 ? "text-red-400" :
+            openCount > 0     ? "text-amber-400" :
+            "text-emerald-400"
+          }`} />
+          <span className="text-xs font-medium text-muted-foreground 
+            uppercase tracking-wider">
+            Recall & Safety Status
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {source && (
+            <span className="text-[10px] text-muted-foreground">
+              via {source === "autodev" ? "Auto.dev" : 
+                   source === "nhtsa"   ? "NHTSA" : source}
+            </span>
+          )}
+          {onRefresh && (
+            <button
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="text-[10px] text-primary hover:underline"
+            >
+              {refreshing ? "Checking..." : "Re-check"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Status summary */}
+      {totalCount === 0 ? (
+        <div className="flex items-center gap-2 text-sm 
+          text-emerald-400">
+          <CheckCircle className="w-4 h-4" />
+          <span>No recalls on record</span>
+          {!vin && (
+            <span className="text-xs text-muted-foreground">
+              (Make/model/year lookup — VIN check more accurate)
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {[
+            {
+              label: "Open Recalls",
+              val:   openCount,
+              color: openCount > 0
+                ? criticalCount > 0 ? "text-red-400" : "text-amber-400"
+                : "text-emerald-400",
+            },
+            {
+              label: "Critical",
+              val:   criticalCount,
+              color: criticalCount > 0 ? "text-red-400" : "text-muted-foreground",
+            },
+            {
+              label: "Completed",
+              val:   completedCount,
+              color: "text-emerald-400",
+            },
+          ].map(item => (
+            <div key={item.label} className="rounded 
+              bg-background/40 p-2">
+              <div className="text-[10px] text-muted-foreground 
+                uppercase tracking-wider">
+                {item.label}
+              </div>
+              <div className={`text-lg font-bold font-mono 
+                ${item.color}`}>
+                {item.val}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* MMR impact */}
+      {mmrImpact > 0 && (
+        <div className="flex items-center justify-between 
+          text-xs border-t border-white/10 pt-2">
+          <span className="text-muted-foreground">
+            MMR deduction applied:
+          </span>
+          <span className="font-bold text-red-400 font-mono">
+            -${mmrImpact.toLocaleString()} ({impactPct}% of wholesale)
+          </span>
+        </div>
+      )}
+
+      {/* Individual recalls list */}
+      {parsedRecalls.length > 0 && (
+        <div className="space-y-2 border-t border-white/10 pt-2">
+          <p className="text-[10px] text-muted-foreground 
+            uppercase tracking-wider font-semibold">
+            {openCount > 0 ? "Open Recalls" : "All Recalls"}
+          </p>
+          {parsedRecalls
+            .sort((a, b) => {
+              // Critical first, then by completion status
+              if (a.severity === "critical" && 
+                  b.severity !== "critical") return -1;
+              if (!a.completed && b.completed) return -1;
+              return 0;
+            })
+            .slice(0, 5)
+            .map((recall, i) => (
+              <div
+                key={i}
+                className={`rounded border p-2 space-y-1 ${
+                  !recall.completed && recall.severity === "critical"
+                    ? "border-red-500/30 bg-red-500/5"
+                    : !recall.completed
+                    ? "border-amber-500/20 bg-amber-500/5"
+                    : "border-emerald-500/20 bg-emerald-500/5"
+                }`}
+              >
+                <div className="flex items-center 
+                  justify-between gap-2">
+                  <span className={`text-xs font-bold ${
+                    recall.severity === "critical"
+                      ? "text-red-300"
+                      : "text-amber-300"
+                  }`}>
+                    {recall.component || "Unknown Component"}
+                  </span>
+                  <div className="flex items-center gap-1.5 
+                    shrink-0">
+                    {recall.severity && (
+                      <span className={`text-[10px] px-1.5 
+                        rounded border font-bold uppercase ${
+                        recall.severity === "critical"
+                          ? "text-red-300 border-red-500/40 bg-red-500/10"
+                          : recall.severity === "moderate"
+                          ? "text-amber-300 border-amber-500/40 bg-amber-500/10"
+                          : "text-blue-300 border-blue-500/40 bg-blue-500/10"
+                      }`}>
+                        {recall.severity}
+                      </span>
+                    )}
+                    <span className={`text-[10px] px-1.5 
+                      rounded border font-medium ${
+                      recall.completed
+                        ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
+                        : "text-red-300 border-red-500/30 bg-red-500/10"
+                    }`}>
+                      {recall.completed ? "✓ Done" : "OPEN"}
+                    </span>
+                  </div>
+                </div>
+                {recall.summary && (
+                  <p className="text-[10px] text-muted-foreground 
+                    leading-relaxed">
+                    {recall.summary.length > 150
+                      ? recall.summary.slice(0, 150) + "..."
+                      : recall.summary}
+                  </p>
+                )}
+                {recall.campaignNumber && (
+                  <p className="text-[10px] text-muted-foreground/50">
+                    Campaign: {recall.campaignNumber}
+                  </p>
+                )}
+              </div>
+            ))}
+          {parsedRecalls.length > 5 && (
+            <p className="text-[10px] text-muted-foreground 
+              text-center">
+              +{parsedRecalls.length - 5} more recalls — 
+              check NHTSA.gov for full list
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Action links */}
+      {(vin || (make && model && year)) && (
+        <div className="flex gap-3 text-xs border-t 
+          border-white/10 pt-2">
+          {vin && (
+            
+              href={`https://www.nhtsa.gov/vehicle/${vin}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline 
+                flex items-center gap-0.5"
+            >
+              NHTSA full report ↗
+            </a>
+          )}
+          {make && model && year && (
+            
+              href={
+                `https://www.nhtsa.gov/vehicle-safety/` +
+                `recalls#recalls-by-vehicle`
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline 
+                flex items-center gap-0.5"
+            >
+              Search by make/model ↗
+            </a>
+          )}
+          {checkedAt && (
+            <span className="text-muted-foreground ml-auto">
+              Checked {new Date(checkedAt).toLocaleDateString()}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Minimal inline text for tight spaces
+export function RecallInline({
+  openCount,
+  criticalCount,
+  mmrImpact,
+}: {
+  openCount:     number;
+  criticalCount: number;
+  mmrImpact:     number;
+}) {
+  if (openCount === 0) return null;
+  return (
+    <span className={`text-[10px] font-bold ${
+      criticalCount > 0 ? "text-red-400" : "text-amber-400"
+    }`}>
+      {criticalCount > 0
+        ? `⚠ ${criticalCount} CRITICAL RECALL`
+        : `⚠ ${openCount} recall${openCount > 1 ? "s" : ""}`
+      }
+      {mmrImpact > 0 && (
+        <span className="font-normal text-muted-foreground ml-1">
+          (-${mmrImpact.toLocaleString()})
+        </span>
+      )}
+    </span>
+  );
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 7 — ADD RECALLS TO LEADS PANEL (LEAD HUNTER)
+Recall badge on every card + full card in detail view
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+STEP 7A — Import recall components:
+  import { 
+    RecallBadge, 
+    RecallCard, 
+    RecallInline 
+  } from "@/components/recall-display";
+
+STEP 7B — Add RecallBadge to LeadCard badges row.
+
+Find the badges row in LeadCard where source badges, 
+cross-listing badges etc are shown.
+
+Add after the cross-listing badges:
+
+  {/* Recall badge */}
+  {((lead as any).recallOpenCount > 0 || 
+    (lead as any).recallCompletedCount > 0) && (
+    <RecallBadge
+      openCount={    (lead as any).recallOpenCount      || 0}
+      criticalCount={(lead as any).recallCriticalCount  || 0}
+      completedCount={(lead as any).recallCompletedCount || 0}
+      size="sm"
+    />
+  )}
+
+STEP 7C — Add RecallInline to the MMR row in LeadCard.
+
+Find the MMR row (the one showing MMR: $XX,XXX · Retail).
+After the verdict label add:
+
+  {mmr?.recallImpact > 0 && (
+    <RecallInline
+      openCount={mmr.recallOpenCount}
+      criticalCount={mmr.recallCritical ? 
+        (lead as any).recallCriticalCount || 1 : 0}
+      mmrImpact={mmr.recallImpact}
+    />
+  )}
+
+STEP 7D — Add full RecallCard to lead detail view.
+
+In the detail view, find where the vehicle history card 
+(CarsXE) is shown. Add RecallCard BEFORE it:
+
+  {/* Recall & Safety Card */}
+  <RecallCard
+    openCount={     (detailLead as any).recallOpenCount      || 0}
+    criticalCount={ (detailLead as any).recallCriticalCount  || 0}
+    completedCount={(detailLead as any).recallCompletedCount || 0}
+    mmrImpact={     (detailLead as any).recallMmrImpact      || 0}
+    impactPct={
+      detailMmr?.recallImpactPct || 0
+    }
+    recalls={       (detailLead as any).recallSummary        || "[]"}
+    source={        (detailLead as any).recallCheckSource    || null}
+    checkedAt={     (detailLead as any).recallCheckedAt      || null}
+    vin={           detailLead.vin}
+    make={          detailLead.make}
+    model={         detailLead.model}
+    year={          detailLead.year ?? undefined}
+    onRefresh={handleRefreshRecalls}
+    refreshing={refreshingRecalls}
+  />
+
+Add refresh handler:
+  const [refreshingRecalls, setRefreshingRecalls] = 
+    useState(false);
+
+  const handleRefreshRecalls = async () => {
+    if (!detailLead?.id) return;
+    setRefreshingRecalls(true);
+    try {
+      const res = await fetch(
+        `/api/leads/${detailLead.id}/refresh-recalls`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (data.success) {
+        toast({
+          title: "Recalls updated",
+          description: data.message,
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["/api/scrapes", scrapeId, "leads"]
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: "Recall check failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setRefreshingRecalls(false);
+    }
+  };
+
+STEP 7E — Add on-demand recall refresh API route:
+
+  app.post("/api/leads/:id/refresh-recalls", async (req, res) => {
+    const leadId = parseInt(req.params.id);
+    const [lead] = await db.select()
+      .from(leads).where(eq(leads.id, leadId)).limit(1);
+    if (!lead) return res.status(404).json({ error: "Not found" });
+
+    try {
+      const recallData = await checkRecalls(
+        lead.vin || null,
+        lead.make, lead.model, lead.year,
+      );
+
+      if (recallData && lead.mmrAtTimeOfLead) {
+        const { impact, impactPct } = calcRecallMmrImpact(
+          recallData.openCount,
+          recallData.criticalCount,
+          lead.mmrAtTimeOfLead,
+        );
+        recallData.mmrImpact = impact;
+        recallData.impactPct = impactPct;
+      }
+
+      await db.update(leads).set({
+        recallCount:          recallData?.totalCount      || 0,
+        recallOpenCount:      recallData?.openCount       || 0,
+        recallCriticalCount:  recallData?.criticalCount   || 0,
+        recallCompletedCount: recallData?.completedCount  || 0,
+        recallSummary:        recallData?.recalls
+          ? JSON.stringify(recallData.recalls.slice(0, 10))
+          : null,
+        recallCheckedAt:      recallData?.checkedAt       || null,
+        recallCheckSource:    recallData?.source          || null,
+        hasCriticalRecall:    recallData?.hasCritical ? 1 : 0,
+        recallMmrImpact:      recallData?.mmrImpact       || 0,
+      }).where(eq(leads.id, leadId));
+
+      res.json({
+        success: true,
+        message: recallData?.openCount > 0
+          ? `${recallData.openCount} open recall(s) found — ` +
+            `MMR reduced by $${recallData.mmrImpact}`
+          : "No open recalls found",
+        recallData,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+
+═══════════════════════════════════════════════════════════════
+STEP 8 — ADD RECALLS TO COMMAND CENTER
+Recall badge on FeedCard + RecallCard in IntelPanel
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/command-center.tsx
+
+STEP 8A — Import recall components at top:
+  import { 
+    RecallBadge, 
+    RecallCard 
+  } from "@/components/recall-display";
+
+STEP 8B — Add RecallBadge to FeedCard badges row.
+
+Find the FeedCard component badges section.
+Add after the existing badges:
+
+  {((lead as any).recallOpenCount > 0 ||
+    (lead as any).recallCompletedCount > 0) && (
+    <RecallBadge
+      openCount={    (lead as any).recallOpenCount      || 0}
+      criticalCount={(lead as any).recallCriticalCount  || 0}
+      completedCount={(lead as any).recallCompletedCount || 0}
+      size="sm"
+    />
+  )}
+
+STEP 8C — Add RecallCard to IntelPanel.
+
+Find the IntelPanel component.
+After the Vision AI Report section add:
+
+  {/* Recall & Safety */}
+  {((lead as any).recallOpenCount !== undefined || 
+    lead.vin) && (
+    <RecallCard
+      openCount={    (lead as any).recallOpenCount      || 0}
+      criticalCount={(lead as any).recallCriticalCount  || 0}
+      completedCount={(lead as any).recallCompletedCount|| 0}
+      mmrImpact={    (lead as any).recallMmrImpact      || 0}
+      impactPct={    engineMmr?.recallImpactPct         || 0}
+      recalls={      (lead as any).recallSummary        || "[]"}
+      source={       (lead as any).recallCheckSource    || null}
+      checkedAt={    (lead as any).recallCheckedAt      || null}
+      vin={          lead.vin}
+      make={         lead.make}
+      model={        lead.model}
+      year={         lead.year ?? undefined}
+    />
+  )}
+
+STEP 8D — Show critical recall warning in the verdict 
+section of IntelPanel.
+
+Find where flip/safe/pass verdict is displayed in IntelPanel.
+Add a critical recall override warning ABOVE the verdict:
+
+  {(lead as any).hasCriticalRecall === 1 && (
+    <div className="rounded border border-red-500/40 
+      bg-red-500/10 p-2.5 flex items-center gap-2">
+      <AlertTriangle className="w-4 h-4 text-red-400 
+        shrink-0" />
+      <div>
+        <p className="text-xs font-bold text-red-300">
+          CRITICAL RECALL — Dealer Resale Risk
+        </p>
+        <p className="text-[10px] text-muted-foreground mt-0.5">
+          Most dealers won't buy without recall completion 
+          certificate. Verify completion before bidding.
+        </p>
+      </div>
+    </div>
+  )}
+
+Make sure AlertTriangle is imported from lucide-react 
+in command-center.tsx.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 9 — ADD RECALLS TO APPRAISAL TOOL
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/appraisal-tool.tsx
+
+STEP 9A — Import recall components:
+  import { RecallCard } from "@/components/recall-display";
+
+STEP 9B — Add recall state:
+  const [recallData, setRecallData]       = useState<any>(null);
+  const [recallLoading, setRecallLoading] = useState(false);
+
+STEP 9C — Fetch recalls when VIN is decoded.
+
+Find where VIN decode results are applied to the form.
+After the VIN decode success callback add:
+
+  // Auto-fetch recalls when VIN is available
+  if (decodedVin && decodedVin.length === 17) {
+    setRecallLoading(true);
+    fetch(`/api/vehicle/recalls/${decodedVin}`)
+      .then(r => r.json())
+      .then(data => {
+        if (!data.error) setRecallData(data);
+      })
+      .catch(() => {})
+      .finally(() => setRecallLoading(false));
+  }
+
+Also fetch by make/model/year if no VIN but YMMT is known:
+  useEffect(() => {
+    if (vin && vin.length === 17) return; // VIN lookup handles it
+    if (!make || !model || !year) return;
+
+    fetch(
+      `/api/vehicle/recalls-by-ymmt?` +
+      `make=${encodeURIComponent(make)}` +
+      `&model=${encodeURIComponent(model)}` +
+      `&year=${year}`
+    )
+      .then(r => r.json())
+      .then(data => {
+        if (!data.error) setRecallData(data);
+      })
+      .catch(() => {});
+  }, [make, model, year]);
+
+Add API route for YMMT recalls:
+  app.get("/api/vehicle/recalls-by-ymmt", async (req, res) => {
+    const { make, model, year } = req.query;
+    if (!make || !model || !year) {
+      return res.status(400).json({ 
+        error: "make, model, year required" 
+      });
+    }
+    try {
+      const result = await checkRecalls(
+        null,
+        make as string,
+        model as string,
+        parseInt(year as string),
+      );
+      res.json(result || { 
+        totalCount: 0, openCount: 0, recalls: [] 
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+STEP 9D — Add RecallCard to appraisal form.
+
+Find the section in the appraisal tool that shows 
+vehicle information after VIN decode or YMMT entry.
+Add RecallCard there:
+
+  {(recallData || recallLoading) && (
+    <div className="space-y-2">
+      {recallLoading ? (
+        <div className="flex items-center gap-2 text-xs 
+          text-muted-foreground p-3 rounded border border-border">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          Checking recalls...
+        </div>
+      ) : recallData && (
+        <RecallCard
+          openCount={     recallData.openCount      || 0}
+          criticalCount={ recallData.criticalCount  || 0}
+          completedCount={recallData.completedCount || 0}
+          mmrImpact={
+            adjMmr && recallData.openCount > 0
+              ? Math.round(adjMmr * (
+                  recallData.criticalCount * 0.08 +
+                  (recallData.openCount - recallData.criticalCount)
+                  * 0.03
+                ))
+              : 0
+          }
+          impactPct={
+            recallData.criticalCount * 8 +
+            (recallData.openCount - recallData.criticalCount) * 3
+          }
+          recalls={recallData.recalls || []}
+          source={recallData.source || null}
+          checkedAt={recallData.checkedAt || null}
+          vin={vin || null}
+          make={make || null}
+          model={model || null}
+          year={year ? parseInt(year) : undefined}
+        />
+      )}
+    </div>
+  )}
+
+Make sure Loader2 is imported from lucide-react 
+in appraisal-tool.tsx.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 10 — ADD RECALLS TO PIPELINE AND SESSION DETAIL
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/pipeline.tsx
+
+Find wherever vehicle cards or lead cards are rendered 
+in the pipeline.
+
+Add import:
+  import { RecallBadge } from "@/components/recall-display";
+
+Add RecallBadge to each pipeline card badges area:
+  {((lead as any).recallOpenCount > 0) && (
+    <RecallBadge
+      openCount={    (lead as any).recallOpenCount     || 0}
+      criticalCount={(lead as any).recallCriticalCount || 0}
+      completedCount={(lead as any).recallCompletedCount || 0}
+      size="sm"
+    />
+  )}
+
+FILE: client/src/pages/session-detail.tsx
+
+In the session vehicle cards add RecallBadge:
+  import { RecallBadge } from "@/components/recall-display";
+
+  {(vehicle.recallOpenCount > 0) && (
+    <RecallBadge
+      openCount={    vehicle.recallOpenCount     || 0}
+      criticalCount={vehicle.recallCriticalCount || 0}
+      completedCount={vehicle.recallCompletedCount || 0}
+      size="sm"
+    />
+  )}
+
+Note: sessionVehicles table does not have recall fields yet.
+Add these fields to the sessionVehicles table in shared/schema.ts:
+  recallOpenCount:     integer("recall_open_count").default(0),
+  recallCriticalCount: integer("recall_critical_count").default(0),
+  recallCompletedCount: integer("recall_completed_count").default(0),
+  hasCriticalRecall:   integer("has_critical_recall").default(0),
+  recallMmrImpact:     integer("recall_mmr_impact").default(0),
+
+When a vehicle is added to a session in Quick Scan
+(handleAddToSession in quick-scan.tsx), include recall
+data from the lead if available or from any VIN check
+that already ran.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 11 — BACKFILL RECALLS ON EXISTING LEADS
+═══════════════════════════════════════════════════════════════
+
+Add backfill route to server/routes.ts:
+
+  app.post("/api/admin/backfill-recalls", async (req, res) => {
+    try {
+      // Get leads without recall data that have VIN or YMMT
+      const unprocessed = await db.select()
+        .from(leads)
+        .where(
+          and(
+            isNull(leads.recallCheckedAt),
+            or(
+              isNotNull(leads.vin),
+              and(
+                isNotNull(leads.make),
+                isNotNull(leads.model),
+                isNotNull(leads.year),
+              )
+            )
+          )
+        )
+        .limit(300);
+
+      let checked = 0;
+      let withRecalls = 0;
+      let critical = 0;
+      let skipped = 0;
+
+      for (const lead of unprocessed) {
+        try {
+          const recallData = await checkRecalls(
+            lead.vin || null,
+            lead.make, lead.model, lead.year,
+          );
+
+          if (!recallData) { skipped++; continue; }
+
+          let mmrImpact = 0;
+          if (recallData.openCount > 0 && lead.mmrAtTimeOfLead) {
+            const calc = calcRecallMmrImpact(
+              recallData.openCount,
+              recallData.criticalCount,
+              lead.mmrAtTimeOfLead,
+            );
+            mmrImpact = calc.impact;
+          }
+
+          await db.update(leads).set({
+            recallCount:          recallData.totalCount,
+            recallOpenCount:      recallData.openCount,
+            recallCriticalCount:  recallData.criticalCount,
+            recallCompletedCount: recallData.completedCount,
+            recallSummary:        JSON.stringify(
+                                    recallData.recalls.slice(0, 10)
+                                  ),
+            recallCheckedAt:      recallData.checkedAt,
+            recallCheckSource:    recallData.source,
+            hasCriticalRecall:    recallData.hasCritical ? 1 : 0,
+            recallMmrImpact:      mmrImpact,
+          }).where(eq(leads.id, lead.id));
+
+          checked++;
+          if (recallData.openCount > 0)   withRecalls++;
+          if (recallData.criticalCount > 0) critical++;
+
+          // Delay to avoid NHTSA rate limiting
+          await new Promise(r => setTimeout(r, 200));
+        } catch {
+          skipped++;
+        }
+      }
+
+      res.json({
+        success: true,
+        checked,
+        withRecalls,
+        critical,
+        skipped,
+        message:
+          `Checked ${checked} leads. ` +
+          `${withRecalls} have open recalls. ` +
+          `${critical} have critical recalls. ` +
+          `${skipped} skipped.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+Add backfill button to mmr-calibration.tsx:
+
+  const [backfillingRecalls, setBackfillingRecalls] = 
+    useState(false);
+  const [recallBackfillResult, setRecallBackfillResult] = 
+    useState<string | null>(null);
+
+  const handleBackfillRecalls = async () => {
+    setBackfillingRecalls(true);
+    setRecallBackfillResult(null);
+    try {
+      const res = await fetch("/api/admin/backfill-recalls", {
+        method: "POST",
+      });
+      const data = await res.json();
+      setRecallBackfillResult(data.message);
+    } catch {
+      setRecallBackfillResult("Backfill failed");
+    } finally {
+      setBackfillingRecalls(false));
+    }
+  };
+
+  // In JSX:
+  <Button
+    variant="outline"
+    size="sm"
+    onClick={handleBackfillRecalls}
+    disabled={backfillingRecalls}
+  >
+    {backfillingRecalls
+      ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+          Checking Recalls...</>
+      : <><Shield className="w-3.5 h-3.5 mr-1.5" />
+          Backfill Recall Data</>
+    }
+  </Button>
+  {recallBackfillResult && (
+    <span className="text-xs text-emerald-400">
+      {recallBackfillResult}
+    </span>
+  )}
+
+Import Shield from lucide-react in mmr-calibration.tsx.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Run npx drizzle-kit push for all new schema fields
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+
+RECALL DATA SAFETY CHECKS:
+- checkRecalls must NEVER crash the scraping pipeline
+  Wrap all recall fetches in try/catch
+  Always return a valid object even on total failure
+- NHTSA rate limiting: add 200ms delay between calls
+  in the backfill route
+- Auto.dev rate limiting: recall calls count against 
+  the 1,000 free calls/month — use NHTSA fallback 
+  when Auto.dev key is not configured
+- Recall data older than 7 days gets refreshed 
+  on next scrape (recalls rarely change but do get 
+  completed over time)
+
+MMR DEDUCTION CHECKS:
+- Critical recall: 8% per critical open recall
+- Standard recall: 3% per open recall
+- Maximum total deduction: 25% of MMR
+- These are applied AFTER all other adjustments
+  (condition, mileage, regional, DOM)
+- The deduction shows explicitly in the MMR card 
+  so the user understands why the number is lower
+
+DISPLAY CHECKS:
+- RecallBadge shows on EVERY lead card that has 
+  recall data — not just ones with open recalls
+  (completed recalls = "Recalls Clear" green badge)
+- Critical recalls animate with pulse effect
+- RecallCard "Re-check" button only appears when 
+  onRefresh prop is provided
+- RecallInline only shows when mmrImpact > 0
+- NHTSA link opens in new tab
+
+DEAL INTELLIGENCE SCORE CHECKS:
+- Critical recall: -15 pts maximum
+- 3+ open recalls: -10 pts
+- 2 open recalls: -7 pts
+- 1 open recall: -4 pts
+- 0 open recalls: no penalty
+- Completed recalls: no penalty (they're resolved)
+- These penalties show in the score breakdown "Why?" 
+  section so the user can see recall impact on score
+
+AFTER ALL CHANGES:
+1. Go to /calibration
+2. Click "Backfill Recall Data"
+3. Check the result message — you'll see how many 
+   leads in your database have open recalls
+4. Open a lead detail for a Toyota Tacoma or F-150 
+   from recent years — these commonly have recalls
+5. Verify the RecallCard shows with correct data
+6. Verify the MMR number is lower than before if 
+   there are open recalls
+7. Verify the Deal Intelligence Score is lower 
+   if there are critical recalls

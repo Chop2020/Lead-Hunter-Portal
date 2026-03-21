@@ -49,6 +49,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { Link } from "wouter";
+import { RecallBadge, RecallCard } from "@/components/recall-display";
 import { calcMmr } from "@/lib/mmr";
 
 interface VinScanResult {
@@ -569,6 +570,12 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
                 ANALOG
               </Badge>
             )}
+            <RecallBadge
+              recallOpenCount={(lead as any).recallOpenCount || 0}
+              hasCriticalRecall={(lead as any).hasCriticalRecall === 1}
+              recallMmrImpact={(lead as any).recallMmrImpact || 0}
+              data-testid={`badge-recall-${lead.id}`}
+            />
           </div>
         </div>
 
@@ -886,6 +893,18 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           </div>
         )}
       </div>
+
+      {/* Recall & Safety Card */}
+      <RecallCard
+        recallCount={(lead as any).recallCount || 0}
+        recallOpenCount={(lead as any).recallOpenCount || 0}
+        recallCriticalCount={(lead as any).recallCriticalCount || 0}
+        recallCompletedCount={(lead as any).recallCompletedCount || 0}
+        recallSummary={(lead as any).recallSummary}
+        recallCheckedAt={(lead as any).recallCheckedAt}
+        recallMmrImpact={(lead as any).recallMmrImpact || 0}
+        hasCriticalRecall={(lead as any).hasCriticalRecall === 1}
+      />
 
       <div className="p-3 rounded-lg bg-muted/30 space-y-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">

@@ -13,6 +13,7 @@ import { extractVinFromText } from "./lib/vin-extractor";
 import { calcMmr as calcMmrServer } from "./lib/mmr-engine";
 import { getRegionalMarketData, getRegionalMarketDataFast, type RegionalMarketResult } from "./lib/regional-market";
 import { cityToZip, extractState } from "./lib/zip-extractor";
+import { checkRecalls, calcRecallMmrImpact, shouldUpdateRecalls } from "./lib/recall-checker";
 import { db } from "./storage";
 import { leads as leadsTable, auctionHouses, auctionSessions, sessionVehicles } from "@shared/schema";
 import { eq, isNull, isNotNull, and, sql } from "drizzle-orm";
@@ -213,6 +214,10 @@ interface DealScoreInput {
   trim?:           string | null;
   description?:    string | null;
   dealerName?:     string | null;
+  recallOpenCount?:    number | null;
+  recallCriticalCount?: number | null;
+  hasCriticalRecall?:  boolean | number | null;
+  recallMmrImpact?:    number | null;
 }
 
 interface DealScoreResult {
@@ -380,6 +385,26 @@ function computeDealScore(input: DealScoreInput): DealScoreResult {
   const bonusPoints     = Math.min(8, uniqueBonuses.length * 1.5);
   const penaltyPoints   = Math.min(12, uniquePenalties.length * 2.5);
 
+  // ── RECALL PENALTY (up to -15 pts) ─────────────────────────────────────────
+  let recallPenalty = 0;
+  const openRecalls  = input.recallOpenCount    || 0;
+  const critRecalls  = input.recallCriticalCount || 0;
+  const hasCritical  = input.hasCriticalRecall  || false;
+
+  if (hasCritical) {
+    recallPenalty = 15;
+    penalties.push(`${critRecalls} critical open recall(s)`);
+  } else if (openRecalls >= 3) {
+    recallPenalty = 10;
+    penalties.push(`${openRecalls} open recalls`);
+  } else if (openRecalls >= 2) {
+    recallPenalty = 7;
+    penalties.push(`${openRecalls} open recalls`);
+  } else if (openRecalls === 1) {
+    recallPenalty = 4;
+    penalties.push("1 open recall");
+  }
+
   // ── FINAL SCORE — max theoretical: 45+35+10+15+10+5+5+8 = 133 ─────────────
   const raw =
     priceComponent       +
@@ -390,7 +415,8 @@ function computeDealScore(input: DealScoreInput): DealScoreResult {
     conditionComponent   +
     velocityComponent    +
     bonusPoints          -
-    penaltyPoints;
+    penaltyPoints        -
+    recallPenalty;
 
   const score = Math.min(100, Math.max(0, Math.round((raw / 133) * 100)));
 
@@ -691,6 +717,24 @@ async function processIncomingLeads(
       }
     }
 
+    // ── Check recalls (NHTSA — free, no key required) ───────────────────────
+    let recallData: any = null;
+    try {
+      recallData = await checkRecalls(
+        vin || null, resolvedMake, resolvedModel, resolvedYear,
+      );
+      // Re-calc MMR impact using actual stamped MMR value
+      if (recallData && mmrAtTimeOfLead && recallData.openCount > 0) {
+        const { impact, impactPct } = calcRecallMmrImpact(
+          recallData.openCount, recallData.criticalCount, mmrAtTimeOfLead,
+        );
+        recallData.mmrImpact = impact;
+        recallData.impactPct = impactPct;
+      }
+    } catch (err) {
+      // Non-fatal — lead still saves without recall data
+    }
+
     leadsToInsert.push({
       scrapeId,
       title,
@@ -731,6 +775,15 @@ async function processIncomingLeads(
       regionalAvgDOM:       regionalData?.avgDaysOnMarket      || null,
       regionalDataFetchedAt: regionalData?.fetchedAt           || null,
       regionalConfidence:   regionalData?.confidence           || null,
+      recallCount:          recallData?.totalCount      || 0,
+      recallOpenCount:      recallData?.openCount       || 0,
+      recallCriticalCount:  recallData?.criticalCount   || 0,
+      recallCompletedCount: recallData?.completedCount  || 0,
+      recallSummary:        recallData?.recalls ? JSON.stringify(recallData.recalls.slice(0, 10)) : null,
+      recallCheckedAt:      recallData?.checkedAt       || null,
+      recallCheckSource:    recallData?.source          || null,
+      hasCriticalRecall:    recallData?.hasCritical ? 1 : 0,
+      recallMmrImpact:      recallData?.mmrImpact       || 0,
     });
   }
 
@@ -6282,6 +6335,10 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
             trim:               (lead as any).trim,
             description:        (lead as any).description,
             dealerName:         lead.dealerName,
+            recallOpenCount:    (lead as any).recallOpenCount    || 0,
+            recallCriticalCount: (lead as any).recallCriticalCount || 0,
+            hasCriticalRecall:  (lead as any).hasCriticalRecall === 1,
+            recallMmrImpact:    (lead as any).recallMmrImpact   || 0,
           });
 
           await db
@@ -6303,6 +6360,103 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
         rescored,
         skipped,
         message: `Rescored ${rescored} leads with new Deal Intelligence Score`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ── Recall Routes ────────────────────────────────────────────────────────────
+
+  app.post("/api/leads/:id/refresh-recalls", async (req: Request, res: Response) => {
+    const leadId = parseInt(req.params.id);
+    const [lead] = await db.select().from(leadsTable).where(eq(leadsTable.id, leadId)).limit(1);
+    if (!lead) return res.status(404).json({ error: "Not found" });
+
+    try {
+      const recallData = await checkRecalls(lead.vin || null, lead.make, lead.model, lead.year);
+      let mmrImpact = 0;
+      if (recallData && recallData.openCount > 0 && lead.mmrAtTimeOfLead) {
+        const calc = calcRecallMmrImpact(recallData.openCount, recallData.criticalCount, lead.mmrAtTimeOfLead);
+        mmrImpact = calc.impact;
+        recallData.mmrImpact = mmrImpact;
+      }
+      await db.update(leadsTable).set({
+        recallCount:          recallData?.totalCount      || 0,
+        recallOpenCount:      recallData?.openCount       || 0,
+        recallCriticalCount:  recallData?.criticalCount   || 0,
+        recallCompletedCount: recallData?.completedCount  || 0,
+        recallSummary:        recallData?.recalls ? JSON.stringify(recallData.recalls.slice(0, 10)) : null,
+        recallCheckedAt:      recallData?.checkedAt       || null,
+        recallCheckSource:    recallData?.source          || null,
+        hasCriticalRecall:    recallData?.hasCritical ? 1 : 0,
+        recallMmrImpact:      mmrImpact,
+      }).where(eq(leadsTable.id, leadId));
+
+      res.json({
+        success: true,
+        message: recallData?.openCount > 0
+          ? `${recallData.openCount} open recall(s) found — MMR reduced by $${mmrImpact}`
+          : "No open recalls found",
+        recallData,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/vehicle/recalls-by-ymmt", async (req: Request, res: Response) => {
+    const { make, model, year } = req.query;
+    if (!make || !model || !year) return res.status(400).json({ error: "make, model, year required" });
+    try {
+      const result = await checkRecalls(null, make as string, model as string, parseInt(year as string));
+      res.json(result || { totalCount: 0, openCount: 0, recalls: [] });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/admin/backfill-recalls", async (req: Request, res: Response) => {
+    try {
+      const unprocessed = await db.select().from(leadsTable)
+        .where(and(isNull(leadsTable.recallCheckedAt), isNotNull(leadsTable.make)))
+        .limit(300);
+
+      let checked = 0, withRecalls = 0, critical = 0, skipped = 0;
+
+      for (const lead of unprocessed) {
+        try {
+          const recallData = await checkRecalls(lead.vin || null, lead.make, lead.model, lead.year);
+          if (!recallData) { skipped++; continue; }
+
+          let mmrImpact = 0;
+          if (recallData.openCount > 0 && lead.mmrAtTimeOfLead) {
+            const calc = calcRecallMmrImpact(recallData.openCount, recallData.criticalCount, lead.mmrAtTimeOfLead);
+            mmrImpact = calc.impact;
+          }
+
+          await db.update(leadsTable).set({
+            recallCount:          recallData.totalCount,
+            recallOpenCount:      recallData.openCount,
+            recallCriticalCount:  recallData.criticalCount,
+            recallCompletedCount: recallData.completedCount,
+            recallSummary:        JSON.stringify(recallData.recalls.slice(0, 10)),
+            recallCheckedAt:      recallData.checkedAt,
+            recallCheckSource:    recallData.source,
+            hasCriticalRecall:    recallData.hasCritical ? 1 : 0,
+            recallMmrImpact:      mmrImpact,
+          }).where(eq(leadsTable.id, lead.id));
+
+          checked++;
+          if (recallData.openCount > 0)    withRecalls++;
+          if (recallData.criticalCount > 0) critical++;
+          await new Promise(r => setTimeout(r, 200));
+        } catch { skipped++; }
+      }
+
+      res.json({
+        success: true, checked, withRecalls, critical, skipped,
+        message: `Checked ${checked} leads. ${withRecalls} have open recalls. ${critical} have critical recalls. ${skipped} skipped.`,
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
