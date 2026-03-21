@@ -1,0 +1,984 @@
+I need to make targeted improvements to the Command Center page
+(client/src/pages/command-center.tsx — 1,803 lines).
+
+Read the full file carefully before making any changes.
+Do NOT rewrite the file — make surgical targeted edits only.
+Preserve all existing functionality including:
+  - WebSocket live feed
+  - CVNA/KMX retail checks
+  - Cars.com market scan
+  - VIN camera scanner
+  - Leaflet map
+  - Acquisition cost panel
+  - Florida tax calculations
+  - ADJ MMR override
+  - Landed cost calculations
+  - Arbitrage detection
+  - Analog era detection
+
+CONTEXT:
+- MMR engine: client/src/lib/mmr.ts
+  (has calcMmr with trim/drivetrain/engine boosts)
+- Flip estimator: client/src/lib/flip-estimator.ts
+- Velocity score: client/src/lib/velocity-score.ts
+- MMR hook: client/src/hooks/use-mmr.ts
+- Session vehicles table exists: sessionVehicles
+- Leads table has: mmrAtTimeOfLead, mmrRetailAtTime,
+  mmrConditionGrade, crossListingCount, relistCount,
+  priceDropCount, inventoryPressure, daysToTurnEstimate,
+  crossListingAlert, crossListingSources
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 1 — Wire MMR engine into IntelPanel
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+IntelPanel uses adjMmrManual, retailCeiling, estimateHigh,
+estimateLow as its valuation source. The calcMmr engine with
+trim/drivetrain/engine boosts is not feeding into Command
+Center. Two valuation systems run in parallel.
+
+STEP 1A — Import calcMmr and calcFlipEstimate at top of file:
+  import { calcMmr } from "@/lib/mmr";
+  import { calcFlipEstimate } from "@/lib/flip-estimator";
+
+STEP 1B — Inside IntelPanel component, add MMR calculation:
+
+Find the IntelPanel component definition (around line 605).
+After the component's existing state declarations add:
+
+  // Calculate MMR from engine — feeds into panel when no adjMmr
+  const engineMmr = useMemo(() => {
+    if (!lead.year || !lead.make || !lead.model || !lead.mileage) {
+      return null;
+    }
+    return calcMmr(
+      lead.make,
+      lead.model,
+      lead.year,
+      lead.mileage,
+      lead.price ?? null,
+      lead.mmrConditionGrade ?? null,
+      lead.title ?? null,
+      lead.description ?? null,
+      lead.dealerName ?? null,
+      null,
+      (lead as any).trim ?? null,
+    );
+  }, [
+    lead.year, lead.make, lead.model, lead.mileage,
+    lead.price, lead.mmrConditionGrade, lead.title,
+    lead.description, lead.dealerName,
+    (lead as any).trim,
+  ]);
+
+Make sure useMemo is imported from react at top of file.
+
+STEP 1C — In the "Dundee Landed Cost" section of IntelPanel,
+add an MMR Engine row below the existing landed cost display:
+
+Find the section that shows auction price and landed cost.
+After that section add:
+
+  {engineMmr && !lead.adjMmrManual && (
+    <div className="rounded border border-blue-500/20 
+      bg-blue-500/5 p-2.5 space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] text-muted-foreground 
+          uppercase tracking-wider font-semibold">
+          MMR Engine
+        </span>
+        <span className="text-[10px] text-blue-400">
+          Auto-calculated
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Wholesale
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-primary">
+            ${engineMmr.mmr.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Retail
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-emerald-400">
+            ${engineMmr.retail.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Max Bid
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-amber-400">
+            ${Math.round(
+              (engineMmr.mmr - 1200 - 1500) / 25
+            ) * 25).toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {/* Boost factors applied */}
+      {(engineMmr.trimBoost !== 1.0 ||
+        engineMmr.driveBoost !== 1.0 ||
+        engineMmr.engineBoost !== 1.0 ||
+        engineMmr.conditionGrade !== 3.0) && (
+        <div className="flex flex-wrap gap-1 pt-1 
+          border-t border-blue-500/10">
+          {engineMmr.trimBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 
+              rounded border ${
+              engineMmr.trimBoost > 1.0
+                ? "text-emerald-400 border-emerald-500/30"
+                : "text-red-400 border-red-500/30"
+            }`}>
+              Trim {engineMmr.trimBoost > 1.0 ? "+" : ""}
+              {Math.round((engineMmr.trimBoost - 1) * 100)}%
+            </span>
+          )}
+          {engineMmr.driveBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 
+              rounded border ${
+              engineMmr.driveBoost > 1.0
+                ? "text-emerald-400 border-emerald-500/30"
+                : "text-red-400 border-red-500/30"
+            }`}>
+              {engineMmr.driveBoost > 1.0 ? "4WD +" : "2WD "}
+              {Math.round((engineMmr.driveBoost - 1) * 100)}%
+            </span>
+          )}
+          {engineMmr.engineBoost !== 1.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 
+              rounded border ${
+              engineMmr.engineBoost > 1.0
+                ? "text-emerald-400 border-emerald-500/30"
+                : "text-amber-400 border-amber-500/30"
+            }`}>
+              Engine {engineMmr.engineBoost > 1.0 ? "+" : ""}
+              {Math.round((engineMmr.engineBoost - 1) * 100)}%
+            </span>
+          )}
+          {engineMmr.conditionGrade !== 3.0 && (
+            <span className={`text-[10px] px-1.5 py-0.5 
+              rounded border ${
+              engineMmr.conditionGrade >= 4.0
+                ? "text-emerald-400 border-emerald-500/30"
+                : "text-red-400 border-red-500/30"
+            }`}>
+              Cond {engineMmr.conditionGrade.toFixed(1)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Market drift if stamped MMR exists */}
+      {(lead as any).mmrAtTimeOfLead && (
+        <div className={`text-[10px] flex items-center 
+          justify-between border-t border-blue-500/10 pt-1.5 ${
+          engineMmr.mmr > (lead as any).mmrAtTimeOfLead
+            ? "text-emerald-400"
+            : engineMmr.mmr < (lead as any).mmrAtTimeOfLead
+            ? "text-amber-400"
+            : "text-muted-foreground"
+        }`}>
+          <span>Market drift since lead found:</span>
+          <span className="font-mono font-bold">
+            {engineMmr.mmr === (lead as any).mmrAtTimeOfLead
+              ? "No change"
+              : engineMmr.mmr > (lead as any).mmrAtTimeOfLead
+              ? `↑ $${(
+                  engineMmr.mmr - (lead as any).mmrAtTimeOfLead
+                ).toLocaleString()}`
+              : `↓ $${(
+                  (lead as any).mmrAtTimeOfLead - engineMmr.mmr
+                ).toLocaleString()}`
+            }
+          </span>
+        </div>
+      )}
+
+      <div className="text-[10px] text-muted-foreground italic">
+        Enter ADJ MMR above to override with your own number
+      </div>
+    </div>
+  )}
+
+STEP 1D — Wire engineMmr into the flip signal section.
+Find the "Flip Signal" section in IntelPanel.
+When adjMmrManual is NOT set, use engineMmr.retail as
+the retail ceiling for flip margin calculation instead
+of leaving it empty.
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 2 — Connect Vision AI condition to grade selector
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The Vision AI Report produces damage findings and a buy score
+but the condition grade selector (1.0-5.0) in ADJ MMR Override
+is set manually and disconnected from AI findings. They should
+be connected.
+
+STEP 2A — Find the Vision AI Report section in IntelPanel.
+It shows a buy score bar and damage summary text.
+
+After the buy score bar add a condition suggestion:
+
+  {lead.visionBuyScore !== null && lead.visionBuyScore !== undefined && (
+    <div className="flex items-center justify-between 
+      text-xs mt-2 pt-2 border-t border-border/50">
+      <span className="text-muted-foreground">
+        Suggested condition grade:
+      </span>
+      <div className="flex items-center gap-2">
+        <span className={`font-bold font-mono ${
+          lead.visionBuyScore >= 80 ? "text-emerald-400" :
+          lead.visionBuyScore >= 60 ? "text-blue-400" :
+          lead.visionBuyScore >= 40 ? "text-amber-400" :
+          "text-red-400"
+        }`}>
+          {lead.visionBuyScore >= 80 ? "4.0 – 4.8" :
+           lead.visionBuyScore >= 60 ? "3.0 – 4.0" :
+           lead.visionBuyScore >= 40 ? "2.2 – 3.0" :
+           "1.5 – 2.2"}
+        </span>
+        <button
+          onClick={() => {
+            // Auto-set the condition grade based on vision score
+            const suggestedGrade =
+              lead.visionBuyScore >= 80 ? 4.0 :
+              lead.visionBuyScore >= 60 ? 3.0 :
+              lead.visionBuyScore >= 40 ? 2.2 : 1.5;
+            onConditionGradeChange?.(suggestedGrade);
+          }}
+          className="text-[10px] text-primary hover:underline 
+            px-2 py-0.5 rounded border border-primary/30 
+            hover:bg-primary/10 transition-colors"
+        >
+          Apply
+        </button>
+      </div>
+    </div>
+  )}
+
+STEP 2B — Make sure IntelPanel accepts and calls an
+onConditionGradeChange callback prop.
+
+Check the IntelPanel props interface. If it doesn't have
+onConditionGradeChange add it:
+  onConditionGradeChange?: (grade: number) => void;
+
+In the ADJ MMR Override section where the condition grade
+selector exists, make sure it calls this callback when
+the grade changes so the parent CommandCenter can update
+the lead via updateLeadMutation.
+
+STEP 2C — In the CommandCenter component, pass the callback
+to IntelPanel:
+  onConditionGradeChange={(grade) => {
+    if (selectedLead) {
+      updateLeadMutation.mutate({
+        id: selectedLead.id,
+        mmrConditionGrade: grade,
+      });
+    }
+  }}
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 3 — Add MMR snapshot comparison to IntelPanel
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+IntelPanel shows current values but not the stamped MMR from
+when the lead was first found. Market drift is invisible.
+
+STEP 3A — Find the header section of IntelPanel where
+year/make/model and source badge are displayed.
+
+After the VIN display row add a snapshot comparison row:
+
+  {(lead as any).mmrAtTimeOfLead && engineMmr && (
+    <div className="flex items-center gap-3 text-xs 
+      flex-wrap mt-1">
+      <div className="flex items-center gap-1.5">
+        <span className="text-muted-foreground">
+          At lead time:
+        </span>
+        <span className="font-mono font-bold text-muted-foreground">
+          ${(lead as any).mmrAtTimeOfLead.toLocaleString()}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-muted-foreground">Now:</span>
+        <span className="font-mono font-bold text-primary">
+          ${engineMmr.mmr.toLocaleString()}
+        </span>
+      </div>
+      {engineMmr.mmr !== (lead as any).mmrAtTimeOfLead && (
+        <span className={`font-bold font-mono text-xs ${
+          engineMmr.mmr > (lead as any).mmrAtTimeOfLead
+            ? "text-emerald-400"
+            : "text-amber-400"
+        }`}>
+          {engineMmr.mmr > (lead as any).mmrAtTimeOfLead
+            ? `↑ $${(
+                engineMmr.mmr - (lead as any).mmrAtTimeOfLead
+              ).toLocaleString()} appreciation`
+            : `↓ $${(
+                (lead as any).mmrAtTimeOfLead - engineMmr.mmr
+              ).toLocaleString()} softening`
+          }
+        </span>
+      )}
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 4 — Add MMR and flip data to FeedCard
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+FeedCard shows deal score, motivation, source, price but not
+MMR wholesale, max bid, or flip verdict inline. You have to
+click into each lead to see the most important numbers.
+
+STEP 4A — Find the FeedCard component (around line 431).
+Import calcMmr at the top of the file if not already imported.
+
+STEP 4B — Inside FeedCard, add MMR calculation:
+
+Find the FeedCard component definition.
+After the existing variables (sentinel score etc) add:
+
+  const feedMmr = useMemo(() => {
+    if (!lead.year || !lead.make || !lead.model || !lead.mileage) {
+      return null;
+    }
+    return calcMmr(
+      lead.make,
+      lead.model,
+      lead.year,
+      lead.mileage,
+      lead.price ?? null,
+      lead.mmrConditionGrade ?? null,
+      lead.title ?? null,
+      null,
+      lead.dealerName ?? null,
+      null,
+      (lead as any).trim ?? null,
+    );
+  }, [
+    lead.year, lead.make, lead.model, lead.mileage,
+    lead.price, lead.mmrConditionGrade,
+    lead.title, lead.dealerName, (lead as any).trim,
+  ]);
+
+  const feedMaxBid = feedMmr
+    ? Math.round((feedMmr.mmr - 1200 - 1500) / 25) * 25
+    : null;
+
+STEP 4C — Add MMR row to FeedCard JSX.
+
+Find where the FeedCard displays price and deal score.
+After the price display add:
+
+  {feedMmr && (
+    <div className="flex items-center gap-2 flex-wrap mt-1">
+      <span className="text-[10px] text-muted-foreground">
+        MMR:
+      </span>
+      <span className="text-xs font-bold font-mono text-primary">
+        ${(
+          (lead as any).mmrAtTimeOfLead || feedMmr.mmr
+        ).toLocaleString()}
+      </span>
+      {feedMaxBid && (
+        <>
+          <span className="text-muted-foreground text-[10px]">
+            ·
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            Max:
+          </span>
+          <span className="text-xs font-bold font-mono 
+            text-amber-400">
+            ${feedMaxBid.toLocaleString()}
+          </span>
+        </>
+      )}
+      {feedMmr.verdictLabel && (
+        <>
+          <span className="text-muted-foreground text-[10px]">
+            ·
+          </span>
+          <span className={`text-[10px] font-bold uppercase ${
+            feedMmr.verdictColor
+          }`}>
+            {feedMmr.verdictLabel}
+          </span>
+        </>
+      )}
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 5 — Add batch promote and bulk operations
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+No way to bulk promote multiple leads at once or bulk update
+condition grades across multiple leads.
+
+STEP 5A — Find the sidebar feed section in CommandCenter
+(around line 1300+) where the lead list is rendered.
+
+Add a bulk action toolbar above the lead list:
+
+  {/* Bulk action toolbar */}
+  {selectedIds.size > 0 && (
+    <div className="px-3 py-2 bg-primary/10 border-b 
+      border-primary/20 flex items-center gap-2 flex-wrap">
+      <span className="text-xs font-medium text-primary">
+        {selectedIds.size} selected
+      </span>
+      <Button
+        size="sm"
+        className="h-7 text-xs"
+        onClick={handleBulkPromote}
+        disabled={bulkPromoting}
+      >
+        {bulkPromoting
+          ? <><Loader2 className="w-3 h-3 mr-1 animate-spin" />
+              Promoting...</>
+          : <>Promote All to Intel</>
+        }
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-7 text-xs"
+        onClick={() => setSelectedIds(new Set())}
+      >
+        Clear
+      </Button>
+    </div>
+  )}
+
+STEP 5B — Add selectedIds state to CommandCenter:
+  const [selectedIds, setSelectedIds] =
+    useState<Set<number>>(new Set());
+  const [bulkPromoting, setBulkPromoting] = useState(false);
+
+STEP 5C — Add checkbox to each FeedCard:
+
+FeedCard needs to accept selection props.
+Update FeedCard props interface to include:
+  selected?: boolean;
+  onSelect?: (id: number) => void;
+
+In FeedCard JSX add a checkbox in the top-left corner:
+  {onSelect && (
+    <div
+      className="absolute top-2 left-2 z-10"
+      onClick={e => { e.stopPropagation(); onSelect(lead.id); }}
+    >
+      <div className={`w-4 h-4 rounded border-2 flex items-center
+        justify-center transition-colors ${
+        selected
+          ? "bg-primary border-primary"
+          : "border-muted-foreground/40 hover:border-primary"
+      }`}>
+        {selected && (
+          <svg width="8" height="6" viewBox="0 0 8 6" fill="none">
+            <path d="M1 3L3 5L7 1" stroke="white" 
+              strokeWidth="1.5" strokeLinecap="round"/>
+          </svg>
+        )}
+      </div>
+    </div>
+  )}
+
+STEP 5D — Add handleBulkPromote function to CommandCenter:
+
+  const handleBulkPromote = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkPromoting(true);
+    let promoted = 0;
+    let failed = 0;
+
+    for (const id of Array.from(selectedIds)) {
+      try {
+        await apiRequest(
+          "POST",
+          `/api/leads/${id}/promote-to-command`
+        );
+        promoted++;
+      } catch {
+        failed++;
+      }
+    }
+
+    setBulkPromoting(false);
+    setSelectedIds(new Set());
+    queryClient.invalidateQueries({
+      queryKey: ["/api/dashboard/data"]
+    });
+    queryClient.invalidateQueries({
+      queryKey: ["/api/triage"]
+    });
+    toast({
+      title: `${promoted} leads promoted`,
+      description: failed > 0
+        ? `${failed} failed`
+        : "AI analysis running in background",
+    });
+  };
+
+STEP 5E — Add "Select All Hot" button above feed:
+
+  <Button
+    size="sm"
+    variant="ghost"
+    className="h-7 text-xs"
+    onClick={() => {
+      const hotIds = new Set(
+        leads
+          .filter((l: any) => l.isHot === 1)
+          .map((l: any) => l.id)
+      );
+      setSelectedIds(hotIds);
+    }}
+  >
+    Select All Hot ({leads.filter((l: any) => 
+      l.isHot === 1).length})
+  </Button>
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 6 — Add cross-platform intelligence to FeedCard
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+Cross-listing badges, relist count, price drop indicators
+exist in leads-panel.tsx but not in Command Center FeedCard.
+
+STEP 6A — Add cross-listing badge to FeedCard.
+
+Find where FeedCard renders its badge row.
+Add these badges:
+
+  {(lead as any).crossListingAlert === 1 && (
+    <span className="text-[10px] px-1.5 py-0.5 rounded border
+      bg-purple-500/20 text-purple-300 border-purple-500/30 
+      font-bold">
+      🔁 {(lead as any).crossListingCount} Platforms
+    </span>
+  )}
+
+  {(lead as any).relistCount > 0 && (
+    <span className="text-[10px] px-1.5 py-0.5 rounded border
+      bg-rose-500/20 text-rose-300 border-rose-500/30 font-bold">
+      ⚠ Relisted {(lead as any).relistCount}x
+    </span>
+  )}
+
+  {(lead as any).priceDropCount > 0 && (
+    <span className="text-[10px] px-1.5 py-0.5 rounded border
+      bg-violet-500/20 text-violet-300 border-violet-500/30 
+      font-bold">
+      📉 -{(lead as any).priceDropPct}%
+    </span>
+  )}
+
+  {(lead as any).inventoryPressure === "scarce" && (
+    <span className="text-[10px] px-1.5 py-0.5 rounded border
+      bg-emerald-500/20 text-emerald-300 border-emerald-500/30 
+      font-bold">
+      🟢 Low Supply
+    </span>
+  )}
+
+  {(lead as any).inventoryPressure === "saturated" && (
+    <span className="text-[10px] px-1.5 py-0.5 rounded border
+      bg-red-500/20 text-red-300 border-red-500/30 font-bold">
+      🔴 High Supply
+    </span>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 7 — Connect Auction Session to Command Center
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+Vehicles added to auction sessions from Quick Scan don't
+appear in Command Center. The two systems are disconnected.
+
+STEP 7A — Add a new sidebar tab to CommandCenter.
+
+Find the sidebar tab state (around line 1116):
+  const [sidebarTab, setSidebarTab] = useState(...)
+
+Add "sessions" as a new tab option.
+
+STEP 7B — Add Sessions tab button to the sidebar tab switcher.
+
+Find where the tab buttons are rendered.
+Add a Sessions tab:
+
+  <button
+    onClick={() => setSidebarTab("sessions")}
+    className={`text-xs px-3 py-1.5 rounded transition-colors ${
+      sidebarTab === "sessions"
+        ? "bg-primary text-primary-foreground"
+        : "text-muted-foreground hover:text-foreground"
+    }`}
+  >
+    Sessions
+  </button>
+
+STEP 7C — Add sessions tab content.
+
+When sidebarTab === "sessions" show recent auction sessions:
+
+  {sidebarTab === "sessions" && (
+    <SessionsFeedTab
+      onSelectVehicle={(vehicle) => {
+        // Convert session vehicle to lead format for IntelPanel
+        // Map session vehicle fields to lead fields
+        const leadLike = {
+          id:             vehicle.id,
+          title:          `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
+          make:           vehicle.make,
+          model:          vehicle.model,
+          year:           vehicle.year,
+          mileage:        vehicle.mileage,
+          price:          vehicle.askingPrice,
+          vin:            vehicle.vin,
+          mmrAtTimeOfLead: vehicle.mmrWholesale,
+          mmrRetailAtTime: vehicle.mmrRetail,
+          source:         "AUCTION_IMPORT",
+          dealScore:      vehicle.mmrVerdict === "snipe" ? 85 :
+                          vehicle.mmrVerdict === "good"  ? 70 :
+                          vehicle.mmrVerdict === "fair"  ? 50 : 30,
+        };
+        setSelectedLead(leadLike as any);
+      }}
+    />
+  )}
+
+STEP 7D — Create SessionsFeedTab component inline in the file:
+
+  function SessionsFeedTab({ 
+    onSelectVehicle 
+  }: { 
+    onSelectVehicle: (v: any) => void 
+  }) {
+    const { data: sessions = [] } = useQuery({
+      queryKey: ["/api/auction-sessions"],
+    });
+    
+    return (
+      <div className="space-y-2 p-2">
+        {(sessions as any[]).length === 0 ? (
+          <div className="text-center py-8 text-muted-foreground">
+            <p className="text-sm">No auction sessions yet</p>
+            <p className="text-xs mt-1">
+              Use Quick Scan at an auction to add vehicles
+            </p>
+          </div>
+        ) : (
+          (sessions as any[]).map((s: any) => (
+            <SessionFeedGroup
+              key={s.session?.id}
+              session={s.session}
+              onSelectVehicle={onSelectVehicle}
+            />
+          ))
+        )}
+      </div>
+    );
+  }
+
+  function SessionFeedGroup({
+    session,
+    onSelectVehicle,
+  }: {
+    session: any;
+    onSelectVehicle: (v: any) => void;
+  }) {
+    const [expanded, setExpanded] = useState(false);
+    
+    const { data, isLoading } = useQuery({
+      queryKey: ["/api/auction-sessions", session?.id],
+      enabled: expanded && !!session?.id,
+    });
+
+    return (
+      <div className="rounded border border-border overflow-hidden">
+        <button
+          onClick={() => setExpanded(!expanded)}
+          className="w-full flex items-center justify-between
+            px-3 py-2 hover:bg-muted/30 transition-colors"
+        >
+          <div className="text-left">
+            <p className="text-xs font-medium truncate">
+              {session?.name}
+            </p>
+            <p className="text-[10px] text-muted-foreground">
+              {new Date(session?.sessionDate)
+                .toLocaleDateString("en-US", {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                })}
+              {session?.vehicleCount > 0 && (
+                <span className="ml-1">
+                  · {session.vehicleCount} vehicles
+                </span>
+              )}
+            </p>
+          </div>
+          <ChevronDown className={`w-3.5 h-3.5 shrink-0 
+            transition-transform ${
+            expanded ? "rotate-180" : ""
+          }`} />
+        </button>
+
+        {expanded && (
+          <div className="border-t border-border/50">
+            {isLoading ? (
+              <div className="p-3 text-xs text-center 
+                text-muted-foreground">
+                Loading...
+              </div>
+            ) : (data as any)?.vehicles?.length === 0 ? (
+              <div className="p-3 text-xs text-center 
+                text-muted-foreground">
+                No vehicles in this session
+              </div>
+            ) : (
+              (data as any)?.vehicles?.map((v: any) => (
+                <button
+                  key={v.id}
+                  onClick={() => onSelectVehicle(v)}
+                  className="w-full text-left px-3 py-2 
+                    hover:bg-muted/30 border-t border-border/30 
+                    transition-colors first:border-t-0"
+                >
+                  <div className="flex items-center 
+                    justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">
+                        {v.year} {v.make} {v.model}
+                        {v.trim ? ` ${v.trim}` : ""}
+                      </p>
+                      <p className="text-[10px] 
+                        text-muted-foreground">
+                        {v.mileage?.toLocaleString()} mi
+                        {v.mmrWholesale && (
+                          <span className="ml-1 text-primary">
+                            · MMR ${v.mmrWholesale.toLocaleString()}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {v.mmrVerdictLabel && (
+                        <span className={`text-[10px] font-bold 
+                          uppercase ${
+                          v.mmrVerdict === "snipe"
+                            ? "text-emerald-400" :
+                          v.mmrVerdict === "good"
+                            ? "text-blue-400" :
+                          v.mmrVerdict === "fair"
+                            ? "text-amber-400" :
+                          "text-red-400"
+                        }`}>
+                          {v.mmrVerdictLabel}
+                        </span>
+                      )}
+                      {v.outcome && v.outcome !== "pending" && (
+                        <p className={`text-[10px] capitalize ${
+                          v.outcome === "bought"
+                            ? "text-emerald-400" :
+                          v.outcome === "outbid"
+                            ? "text-amber-400" :
+                          "text-muted-foreground"
+                        }`}>
+                          {v.outcome}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+Make sure ChevronDown is already imported from lucide-react.
+It should already be in the imports — verify and add if missing.
+
+STEP 7E — Wire WebSocket to refresh sessions tab.
+
+Find the WebSocket onmessage handler in CommandCenter
+(around line 1267).
+
+Add session event handling:
+  if (data.type === "session_vehicle_added") {
+    queryClient.invalidateQueries({
+      queryKey: ["/api/auction-sessions"]
+    });
+  }
+
+
+═══════════════════════════════════════════════════════════════
+IMPROVEMENT 8 — Fix agentStatus stuck on Analyzing
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+If the AI call times out or fails, agentStatus gets stuck
+on "Analyzing" permanently with no timeout fallback.
+
+STEP 8A — Find the server-side promote-to-command route.
+
+After the AI analysis call add a timeout and error handler:
+
+  // Wrap AI call in timeout
+  const AI_TIMEOUT_MS = 30000; // 30 seconds
+
+  const aiPromise = runMotivationAnalysis(lead);
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(
+      () => reject(new Error("AI analysis timeout")),
+      AI_TIMEOUT_MS
+    )
+  );
+
+  try {
+    const result = await Promise.race([
+      aiPromise,
+      timeoutPromise
+    ]);
+    // Update with successful result
+    await db.update(leads)
+      .set({
+        motivationScore: result.score,
+        aiReasoning:     result.reasoning,
+        agentStatus:     "Completed",
+      })
+      .where(eq(leads.id, leadId));
+  } catch (err) {
+    // Mark as failed so UI doesn't show stuck "Analyzing"
+    await db.update(leads)
+      .set({
+        agentStatus: "Failed",
+        aiReasoning: "Analysis unavailable — retry from Command Center",
+      })
+      .where(eq(leads.id, leadId));
+    console.error("AI analysis failed:", err);
+  }
+
+STEP 8B — Handle "Failed" status in AgentStatusBadge.
+
+Find the AgentStatusBadge component in leads-panel.tsx or
+command-center.tsx.
+
+Add Failed state:
+  if (status === "Failed") {
+    return (
+      <Badge
+        variant="outline"
+        className="text-xs bg-red-500/20 text-red-400 
+          border-red-500/30 cursor-pointer"
+        onClick={onRetry}
+        title="Click to retry analysis"
+      >
+        ⚠ Failed — Retry
+      </Badge>
+    );
+  }
+
+STEP 8C — Add retry button functionality.
+
+In IntelPanel find where agentStatus is displayed.
+Add a retry handler when status is "Failed":
+
+  {lead.agentStatus === "Failed" && (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-7 text-xs"
+      onClick={() => {
+        apiRequest(
+          "POST",
+          `/api/leads/${lead.id}/promote-to-command`
+        ).then(() => {
+          queryClient.invalidateQueries({
+            queryKey: ["/api/dashboard/data"]
+          });
+        });
+      }}
+    >
+      <RotateCcw className="w-3 h-3 mr-1.5" />
+      Retry AI Analysis
+    </Button>
+  )}
+
+Make sure RotateCcw is imported from lucide-react.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full command-center.tsx before making any changes
+- Make surgical edits only — do NOT rewrite the file
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+- Preserve ALL existing functionality:
+    WebSocket live feed and glow animations
+    CVNA/KMX retail checks
+    Cars.com market scan
+    VIN camera scanner
+    Leaflet map
+    Acquisition cost panel
+    Florida tax calculations
+    ADJ MMR override
+    Landed cost dealer/private toggle
+    Arbitrage detection
+    Analog era detection
+    Sentinel source filtering
+- Make sure calcMmr import does not conflict with any
+  existing valuation logic — engineMmr is ADDITIVE,
+  it does not replace adjMmrManual or existing fields
+- Make sure useMemo is imported from react
+- Make sure all new badge fields use (lead as any).fieldName
+  since TypeScript may not have the new schema fields typed
+- Make sure the Sessions tab query does not fire on mount —
+  only when the tab is active and sessions are expanded
+- Make sure bulk promote processes leads sequentially not
+  in parallel to avoid overwhelming the AI endpoint
+- The agentStatus timeout fix must be on the SERVER SIDE
+  in the promote-to-command route — not on the client
+- Do not add any new pages or routes
+- Do not change the sidebar navigation structure
+- Do not modify the Leaflet map component
+- Test mentally: opening a 2021 F-150 Lariat 4WD in
+  IntelPanel should now show the MMR Engine card with
+  trim boost (+5%), drive boost (+6%), giving a higher
+  wholesale than a base 2WD F-150 of the same year

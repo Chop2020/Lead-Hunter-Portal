@@ -26,6 +26,7 @@ import {
   ScanLine,
   Activity,
   ChevronRight,
+  ChevronDown,
   AlertTriangle,
   ExternalLink,
   Settings,
@@ -44,8 +45,11 @@ import {
   Edit3,
   Check,
   Phone,
+  RotateCcw,
+  Calendar,
 } from "lucide-react";
 import { Link } from "wouter";
+import { calcMmr } from "@/lib/mmr";
 
 interface VinScanResult {
   success: boolean;
@@ -428,13 +432,15 @@ function LeafletMap({ leads }: { leads: ArbitrageLead[] }) {
   return <div ref={mapRef} className="w-full h-full rounded-lg" data-testid="leaflet-map" />;
 }
 
-function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVin }: {
+function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVin, selected, onSelect }: {
   lead: ArbitrageLead;
   isSelected: boolean;
   onClick: () => void;
   isDealerRep: boolean;
   glowId: number | null;
   onQuickAddVin: (leadId: number, vin: string) => void;
+  selected?: boolean;
+  onSelect?: (id: number) => void;
 }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
@@ -443,6 +449,13 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
   const missingVin = !lead.vin;
   const [editingVin, setEditingVin] = useState(false);
   const [vinDraft, setVinDraft] = useState("");
+
+  const feedMmr = useMemo(() => {
+    if (!lead.year || !lead.make || !lead.model || !lead.mileage) return null;
+    return calcMmr(lead.make, lead.model, lead.year, lead.mileage, lead.price ?? null, lead.mmr_condition_grade ?? null, lead.title ?? null, null, null, null, (lead as any).trim ?? null);
+  }, [lead.year, lead.make, lead.model, lead.mileage, lead.price, lead.mmr_condition_grade, lead.title, (lead as any).trim]);
+
+  const feedMaxBid = feedMmr ? Math.round((feedMmr.mmr - 1200 - 1500) / 25) * 25 : null;
 
   const borderColor = isFlip
     ? "border-green-500/40"
@@ -454,12 +467,23 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
 
   return (
     <div
-      className={`border-l-[3px] cursor-pointer transition-all ${borderColor} ${
+      className={`relative border-l-[3px] cursor-pointer transition-all ${borderColor} ${
         isSelected ? "bg-primary/10 border-l-primary" : "bg-card/50 hover:bg-card/80"
       } ${isGlowing ? "animate-pulse ring-1 ring-green-400/50" : ""}`}
       onClick={() => { if (!editingVin) onClick(); }}
       data-testid={`feed-card-${lead.id}`}
     >
+      {onSelect && (
+        <div className="absolute top-2 left-2 z-10" onClick={(e) => { e.stopPropagation(); onSelect(lead.id); }}>
+          <div className={`w-4 h-4 rounded border-2 flex items-center justify-center transition-colors ${selected ? "bg-primary border-primary" : "border-muted-foreground/40 hover:border-primary"}`}>
+            {selected && (
+              <svg width="8" height="6" viewBox="0 0 8 6" fill="none">
+                <path d="M1 3L3 5L7 1" stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+            )}
+          </div>
+        </div>
+      )}
       {lead.imageUrl && (
         <img
           src={lead.imageUrl}
@@ -523,6 +547,58 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
             {lead.flip_margin >= 0 ? "+" : ""}{fmt(lead.flip_margin)}
           </span>
         </div>
+
+        {feedMmr && (
+          <div className="flex items-center gap-2 flex-wrap mt-1">
+            <span className="text-[10px] text-muted-foreground">MMR:</span>
+            <span className="text-xs font-bold font-mono text-primary">
+              ${((lead as any).mmrAtTimeOfLead || feedMmr.mmr).toLocaleString()}
+            </span>
+            {feedMaxBid && (
+              <>
+                <span className="text-muted-foreground text-[10px]">·</span>
+                <span className="text-[10px] text-muted-foreground">Max:</span>
+                <span className="text-xs font-bold font-mono text-amber-400">${feedMaxBid.toLocaleString()}</span>
+              </>
+            )}
+            {feedMmr.verdictLabel && (
+              <>
+                <span className="text-muted-foreground text-[10px]">·</span>
+                <span className={`text-[10px] font-bold uppercase ${feedMmr.verdictColor}`}>{feedMmr.verdictLabel}</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {((lead as any).crossListingAlert === 1 || (lead as any).relistCount > 0 || (lead as any).priceDropCount > 0 || (lead as any).inventoryPressure === "scarce" || (lead as any).inventoryPressure === "saturated") && (
+          <div className="flex flex-wrap gap-1 mt-1">
+            {(lead as any).crossListingAlert === 1 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded border bg-purple-500/20 text-purple-300 border-purple-500/30 font-bold">
+                🔁 {(lead as any).crossListingCount} Platforms
+              </span>
+            )}
+            {(lead as any).relistCount > 0 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded border bg-rose-500/20 text-rose-300 border-rose-500/30 font-bold">
+                ⚠ Relisted {(lead as any).relistCount}x
+              </span>
+            )}
+            {(lead as any).priceDropCount > 0 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded border bg-violet-500/20 text-violet-300 border-violet-500/30 font-bold">
+                📉 -{(lead as any).priceDropPct}%
+              </span>
+            )}
+            {(lead as any).inventoryPressure === "scarce" && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded border bg-emerald-500/20 text-emerald-300 border-emerald-500/30 font-bold">
+                🟢 Low Supply
+              </span>
+            )}
+            {(lead as any).inventoryPressure === "saturated" && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded border bg-red-500/20 text-red-300 border-red-500/30 font-bold">
+                🔴 High Supply
+              </span>
+            )}
+          </div>
+        )}
 
       {missingVin && (
         <div className="mt-2">
@@ -614,6 +690,7 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
   onGetMarketIntel: (lead: ArbitrageLead) => void;
   isCheckingMarketIntel: number | null;
   onUpdateLead: (leadId: number, updates: { adjMmrManual?: number; mmrConditionGrade?: number }) => void;
+  onConditionGradeChange?: (grade: number) => void;
 }) {
   const isFlip = lead.category === "instant_flip";
   const isSafe = lead.category === "safe_buy";
@@ -627,6 +704,23 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
     setLocalMmr(lead.adj_mmr_manual != null ? String(lead.adj_mmr_manual) : "");
     setLocalGrade(lead.mmr_condition_grade != null ? String(lead.mmr_condition_grade) : "3.0");
   }, [lead.id, lead.adj_mmr_manual, lead.mmr_condition_grade]);
+
+  const engineMmr = useMemo(() => {
+    if (!lead.year || !lead.make || !lead.model || !lead.mileage) return null;
+    return calcMmr(
+      lead.make,
+      lead.model,
+      lead.year,
+      lead.mileage,
+      lead.price ?? null,
+      lead.mmr_condition_grade ?? null,
+      lead.title ?? null,
+      null,
+      (lead as any).dealerName ?? null,
+      null,
+      (lead as any).trim ?? null,
+    );
+  }, [lead.year, lead.make, lead.model, lead.mileage, lead.price, lead.mmr_condition_grade, lead.title, (lead as any).trim]);
 
   const { data: transport } = useQuery<TransportQuote>({
     queryKey: ["/api/search/transport-quote", lead.source],
@@ -679,6 +773,25 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
               </Badge>
             )}
           </div>
+          {(lead as any).mmrAtTimeOfLead && engineMmr && (
+            <div className="flex items-center gap-3 text-xs flex-wrap mt-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">At lead time:</span>
+                <span className="font-mono font-bold text-muted-foreground">${(lead as any).mmrAtTimeOfLead.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">Now:</span>
+                <span className="font-mono font-bold text-primary">${engineMmr.mmr.toLocaleString()}</span>
+              </div>
+              {engineMmr.mmr !== (lead as any).mmrAtTimeOfLead && (
+                <span className={`font-bold font-mono text-xs ${engineMmr.mmr > (lead as any).mmrAtTimeOfLead ? "text-emerald-400" : "text-amber-400"}`}>
+                  {engineMmr.mmr > (lead as any).mmrAtTimeOfLead
+                    ? `↑ $${(engineMmr.mmr - (lead as any).mmrAtTimeOfLead).toLocaleString()} appreciation`
+                    : `↓ $${((lead as any).mmrAtTimeOfLead - engineMmr.mmr).toLocaleString()} softening`}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <Badge className={`text-sm px-3 py-1 ${
           isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
@@ -711,6 +824,27 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
             <span className="text-xs text-muted-foreground" data-testid="text-buy-score">{lead.buy_score}/100</span>
           </div>
         )}
+        {lead.buy_score !== null && (
+          <div className="flex items-center justify-between text-xs mt-2 pt-2 border-t border-border/50">
+            <span className="text-muted-foreground">Suggested condition grade:</span>
+            <div className="flex items-center gap-2">
+              <span className={`font-bold font-mono ${lead.buy_score >= 80 ? "text-emerald-400" : lead.buy_score >= 60 ? "text-blue-400" : lead.buy_score >= 40 ? "text-amber-400" : "text-red-400"}`}>
+                {lead.buy_score >= 80 ? "4.0 – 4.8" : lead.buy_score >= 60 ? "3.0 – 4.0" : lead.buy_score >= 40 ? "2.2 – 3.0" : "1.5 – 2.2"}
+              </span>
+              <button
+                onClick={() => {
+                  const suggestedGrade = lead.buy_score! >= 80 ? 4.0 : lead.buy_score! >= 60 ? 3.0 : lead.buy_score! >= 40 ? 2.2 : 1.5;
+                  setLocalGrade(String(suggestedGrade));
+                  onUpdateLead(lead.lead_id || lead.id, { mmrConditionGrade: suggestedGrade });
+                  onConditionGradeChange?.(suggestedGrade);
+                }}
+                className="text-[10px] text-primary hover:underline px-2 py-0.5 rounded border border-primary/30 hover:bg-primary/10 transition-colors"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="p-3 rounded-lg bg-muted/30 space-y-2">
@@ -738,6 +872,64 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           <div className="text-xs text-muted-foreground mt-1">
             <MapPin className="w-3 h-3 inline mr-1" />
             {transport.miles} mi from Dundee | ${transport.rate_per_mile}/mi | {fmt(transport.quote)} transport
+          </div>
+        )}
+
+        {engineMmr && !lead.adj_mmr_manual && (
+          <div className="rounded border border-blue-500/20 bg-blue-500/5 p-2.5 space-y-1.5 mt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">MMR Engine</span>
+              <span className="text-[10px] text-blue-400">Auto-calculated</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div>
+                <div className="text-[10px] text-muted-foreground">Wholesale</div>
+                <div className="text-sm font-bold font-mono text-primary">${engineMmr.mmr.toLocaleString()}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-muted-foreground">Retail</div>
+                <div className="text-sm font-bold font-mono text-emerald-400">${engineMmr.retail.toLocaleString()}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-muted-foreground">Max Bid</div>
+                <div className="text-sm font-bold font-mono text-amber-400">
+                  ${(Math.round((engineMmr.mmr - 1200 - 1500) / 25) * 25).toLocaleString()}
+                </div>
+              </div>
+            </div>
+            {(engineMmr.trimBoost !== 1.0 || engineMmr.driveBoost !== 1.0 || engineMmr.engineBoost !== 1.0 || engineMmr.conditionGrade !== 3.0) && (
+              <div className="flex flex-wrap gap-1 pt-1 border-t border-blue-500/10">
+                {engineMmr.trimBoost !== 1.0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded border ${engineMmr.trimBoost > 1.0 ? "text-emerald-400 border-emerald-500/30" : "text-red-400 border-red-500/30"}`}>
+                    Trim {engineMmr.trimBoost > 1.0 ? "+" : ""}{Math.round((engineMmr.trimBoost - 1) * 100)}%
+                  </span>
+                )}
+                {engineMmr.driveBoost !== 1.0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded border ${engineMmr.driveBoost > 1.0 ? "text-emerald-400 border-emerald-500/30" : "text-red-400 border-red-500/30"}`}>
+                    {engineMmr.driveBoost > 1.0 ? "4WD +" : "2WD "}{Math.round((engineMmr.driveBoost - 1) * 100)}%
+                  </span>
+                )}
+                {engineMmr.engineBoost !== 1.0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded border ${engineMmr.engineBoost > 1.0 ? "text-emerald-400 border-emerald-500/30" : "text-amber-400 border-amber-500/30"}`}>
+                    Engine {engineMmr.engineBoost > 1.0 ? "+" : ""}{Math.round((engineMmr.engineBoost - 1) * 100)}%
+                  </span>
+                )}
+                {engineMmr.conditionGrade !== 3.0 && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded border ${engineMmr.conditionGrade >= 4.0 ? "text-emerald-400 border-emerald-500/30" : "text-red-400 border-red-500/30"}`}>
+                    Cond {engineMmr.conditionGrade.toFixed(1)}
+                  </span>
+                )}
+              </div>
+            )}
+            {(lead as any).mmrAtTimeOfLead && (
+              <div className={`text-[10px] flex items-center justify-between border-t border-blue-500/10 pt-1.5 ${engineMmr.mmr > (lead as any).mmrAtTimeOfLead ? "text-emerald-400" : engineMmr.mmr < (lead as any).mmrAtTimeOfLead ? "text-amber-400" : "text-muted-foreground"}`}>
+                <span>Market drift since lead found:</span>
+                <span className="font-mono font-bold">
+                  {engineMmr.mmr === (lead as any).mmrAtTimeOfLead ? "No change" : engineMmr.mmr > (lead as any).mmrAtTimeOfLead ? `↑ $${(engineMmr.mmr - (lead as any).mmrAtTimeOfLead).toLocaleString()}` : `↓ $${((lead as any).mmrAtTimeOfLead - engineMmr.mmr).toLocaleString()}`}
+                </span>
+              </div>
+            )}
+            <div className="text-[10px] text-muted-foreground italic">Enter ADJ MMR above to override with your own number</div>
           </div>
         )}
       </div>
@@ -972,6 +1164,25 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
         onFeeChange={onFeeChange}
       />
 
+      {(lead as any).agentStatus === "Failed" && (
+        <div className="flex items-center gap-2 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          <div className="flex-1 text-xs text-red-400">AI analysis failed — click to retry</div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs border-red-500/40 text-red-400 hover:bg-red-500/10"
+            onClick={() => {
+              apiRequest("POST", `/api/leads/${lead.lead_id || lead.id}/promote-to-command`).then(() => {
+                queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+              });
+            }}
+          >
+            <RotateCcw className="w-3 h-3 mr-1.5" /> Retry AI
+          </Button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         {isFlip && lead.carmax_link && (
           <a href={lead.carmax_link} target="_blank" rel="noopener noreferrer" className="col-span-2" data-testid={`link-carmax-detail-${lead.id}`}>
@@ -1002,6 +1213,82 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           </Button>
         </Link>
       </div>
+    </div>
+  );
+}
+
+function SessionFeedGroup({ session, onSelectVehicle }: { session: any; onSelectVehicle: (v: any) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const { data, isLoading } = useQuery({
+    queryKey: ["/api/auction-sessions", session?.id],
+    enabled: expanded && !!session?.id,
+  });
+  return (
+    <div className="rounded border border-border overflow-hidden">
+      <button onClick={() => setExpanded(!expanded)} className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/30 transition-colors">
+        <div className="text-left">
+          <p className="text-xs font-medium truncate">{session?.name}</p>
+          <p className="text-[10px] text-muted-foreground">
+            {new Date(session?.sessionDate).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+            {session?.vehicleCount > 0 && <span className="ml-1">· {session.vehicleCount} vehicles</span>}
+          </p>
+        </div>
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
+      </button>
+      {expanded && (
+        <div className="border-t border-border/50">
+          {isLoading ? (
+            <div className="p-3 text-xs text-center text-muted-foreground">Loading...</div>
+          ) : (data as any)?.vehicles?.length === 0 ? (
+            <div className="p-3 text-xs text-center text-muted-foreground">No vehicles in this session</div>
+          ) : (
+            (data as any)?.vehicles?.map((v: any) => (
+              <button key={v.id} onClick={() => onSelectVehicle(v)} className="w-full text-left px-3 py-2 hover:bg-muted/30 border-t border-border/30 transition-colors first:border-t-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium truncate">{v.year} {v.make} {v.model}{v.trim ? ` ${v.trim}` : ""}</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      {v.mileage?.toLocaleString()} mi
+                      {v.mmrWholesale && <span className="ml-1 text-primary">· MMR ${v.mmrWholesale.toLocaleString()}</span>}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    {v.mmrVerdictLabel && (
+                      <span className={`text-[10px] font-bold uppercase ${v.mmrVerdict === "snipe" ? "text-emerald-400" : v.mmrVerdict === "good" ? "text-blue-400" : v.mmrVerdict === "fair" ? "text-amber-400" : "text-red-400"}`}>
+                        {v.mmrVerdictLabel}
+                      </span>
+                    )}
+                    {v.outcome && v.outcome !== "pending" && (
+                      <p className={`text-[10px] capitalize ${v.outcome === "bought" ? "text-emerald-400" : v.outcome === "outbid" ? "text-amber-400" : "text-muted-foreground"}`}>
+                        {v.outcome}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SessionsFeedTab({ onSelectVehicle }: { onSelectVehicle: (v: any) => void }) {
+  const { data: sessions = [] } = useQuery({ queryKey: ["/api/auction-sessions"] });
+  return (
+    <div className="space-y-2 p-2">
+      {(sessions as any[]).length === 0 ? (
+        <div className="text-center py-8 text-muted-foreground">
+          <Calendar className="w-8 h-8 mx-auto mb-2 opacity-30" />
+          <p className="text-sm">No auction sessions yet</p>
+          <p className="text-xs mt-1">Use Quick Scan at an auction to add vehicles</p>
+        </div>
+      ) : (
+        (sessions as any[]).map((s: any) => (
+          <SessionFeedGroup key={s.session?.id || s.id} session={s.session || s} onSelectVehicle={onSelectVehicle} />
+        ))
+      )}
     </div>
   );
 }
@@ -1111,9 +1398,11 @@ export default function CommandCenter() {
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [isDealerRep, setIsDealerRep] = useState(false);
   const [dealerFee, setDealerFee] = useState("300");
-  const [sidebarTab, setSidebarTab] = useState<"feed" | "search" | "vin" | "flcarbuys">("feed");
+  const [sidebarTab, setSidebarTab] = useState<"feed" | "search" | "vin" | "flcarbuys" | "sessions">("feed");
   const [glowId, setGlowId] = useState<number | null>(null);
   const [sentinelSources, setSentinelSources] = useState<string[]>(["craigslist", "facebook", "offerup"]);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkPromoting, setBulkPromoting] = useState(false);
 
   const { data: feedData } = useQuery<{ leads: ArbitrageLead[]; generated_at: string }>({
     queryKey: ["/api/arbitrage-report/data"],
@@ -1264,6 +1553,29 @@ export default function CommandCenter() {
     },
   });
 
+  const handleBulkPromote = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkPromoting(true);
+    let promoted = 0;
+    let failed = 0;
+    for (const id of Array.from(selectedIds)) {
+      try {
+        await apiRequest("POST", `/api/leads/${id}/promote-to-command`);
+        promoted++;
+      } catch {
+        failed++;
+      }
+    }
+    setBulkPromoting(false);
+    setSelectedIds(new Set());
+    queryClient.invalidateQueries({ queryKey: ["/api/dashboard/data"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/triage"] });
+    toast({
+      title: `${promoted} leads promoted`,
+      description: failed > 0 ? `${failed} failed` : "AI analysis running in background",
+    });
+  };
+
   useEffect(() => {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
@@ -1285,6 +1597,9 @@ export default function CommandCenter() {
             setGlowId(msg.data.leadId);
             setTimeout(() => setGlowId(null), 3000);
           }
+        }
+        if (msg.type === "session_vehicle_added") {
+          queryClient.invalidateQueries({ queryKey: ["/api/auction-sessions"] });
         }
       } catch {}
     };
@@ -1398,7 +1713,7 @@ export default function CommandCenter() {
         <aside className="w-80 xl:w-96 border-r border-border flex flex-col shrink-0 bg-card/30" data-testid="feed-sidebar">
           <div className="border-b border-border p-2 flex items-center justify-between shrink-0">
             <Tabs value={sidebarTab} onValueChange={(v) => setSidebarTab(v as any)} className="w-full">
-              <TabsList className="grid w-full grid-cols-4 h-8" data-testid="tabs-sidebar">
+              <TabsList className="grid w-full grid-cols-5 h-8" data-testid="tabs-sidebar">
                 <TabsTrigger value="feed" className="text-xs" data-testid="tab-feed">
                   <Activity className="w-3 h-3 mr-1" /> Feed
                 </TabsTrigger>
@@ -1411,12 +1726,26 @@ export default function CommandCenter() {
                 <TabsTrigger value="flcarbuys" className="text-xs text-orange-400" data-testid="tab-flcarbuys">
                   <Zap className="w-3 h-3 mr-1" /> FL
                 </TabsTrigger>
+                <TabsTrigger value="sessions" className="text-xs" data-testid="tab-sessions">
+                  <Calendar className="w-3 h-3 mr-1" /> Auctions
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
 
           {sidebarTab === "feed" && (
             <>
+              {selectedIds.size > 0 && (
+                <div className="px-3 py-2 bg-primary/10 border-b border-primary/20 flex items-center gap-2 flex-wrap shrink-0">
+                  <span className="text-xs font-medium text-primary">{selectedIds.size} selected</span>
+                  <Button size="sm" className="h-7 text-xs" onClick={handleBulkPromote} disabled={bulkPromoting}>
+                    {bulkPromoting ? <><Loader2 className="w-3 h-3 mr-1 animate-spin" />Promoting...</> : <>Promote All to Intel</>}
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelectedIds(new Set())}>
+                    Clear
+                  </Button>
+                </div>
+              )}
               <div className="px-3 py-2 border-b border-border flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-1.5">
                   <Badge variant="secondary" className="text-[10px]">{leads.length} total</Badge>
@@ -1426,6 +1755,12 @@ export default function CommandCenter() {
                   {analogCount > 0 && (
                     <Badge className="bg-amber-500/20 text-amber-400 text-[10px]">{analogCount} analog</Badge>
                   )}
+                  <Button size="sm" variant="ghost" className="h-6 text-[10px] px-2" onClick={() => {
+                    const hotIds = new Set(leads.filter((l: any) => l.isHot === 1 || l.isHot === true).map((l: any) => l.id));
+                    setSelectedIds(hotIds);
+                  }}>
+                    ⚡ Select Hot ({leads.filter((l: any) => l.isHot === 1 || l.isHot === true).length})
+                  </Button>
                 </div>
                 <div className="flex items-center gap-1">
                   {feedData?.generated_at && (
@@ -1476,6 +1811,12 @@ export default function CommandCenter() {
                         isDealerRep={isDealerRep}
                         glowId={glowId}
                         onQuickAddVin={(leadId, vin) => quickAddVinMutation.mutate({ leadId, vin })}
+                        selected={selectedIds.has(lead.id)}
+                        onSelect={(id) => setSelectedIds(prev => {
+                          const next = new Set(prev);
+                          next.has(id) ? next.delete(id) : next.add(id);
+                          return next;
+                        })}
                       />
                     ))}
                   </div>
@@ -1738,6 +2079,44 @@ export default function CommandCenter() {
           {sidebarTab === "flcarbuys" && (
             <FLCarbuysTab />
           )}
+
+          {sidebarTab === "sessions" && (
+            <ScrollArea className="flex-1">
+              <SessionsFeedTab
+                onSelectVehicle={(vehicle) => {
+                  const leadLike = {
+                    id: vehicle.id,
+                    lead_id: null,
+                    title: `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
+                    make: vehicle.make,
+                    model: vehicle.model,
+                    year: vehicle.year,
+                    year_int: parseInt(vehicle.year) || 0,
+                    mileage: vehicle.mileage,
+                    price: vehicle.askingPrice,
+                    auction_price: vehicle.askingPrice || 0,
+                    landed_cost: vehicle.askingPrice || 0,
+                    retail_offer: vehicle.mmrRetail || 0,
+                    flip_margin: (vehicle.mmrRetail || 0) - (vehicle.askingPrice || 0),
+                    category: vehicle.mmrVerdict === "snipe" ? "instant_flip" : vehicle.mmrVerdict === "good" ? "safe_buy" : "pass",
+                    buy_score: null,
+                    vin: vehicle.vin,
+                    carmax_link: "",
+                    created_at: vehicle.createdAt || new Date().toISOString(),
+                    retail_ceiling: vehicle.mmrRetail || null,
+                    adj_mmr_manual: null,
+                    mmr_condition_grade: null,
+                    system_adjusted_mmr: vehicle.mmrWholesale || null,
+                    liquidity_score: null,
+                    source: "AUCTION_IMPORT",
+                    mmrAtTimeOfLead: vehicle.mmrWholesale,
+                    mmrRetailAtTime: vehicle.mmrRetail,
+                  };
+                  setSelectedLead(leadLike as any);
+                }}
+              />
+            </ScrollArea>
+          )}
         </aside>
 
         <main className="flex-1 overflow-hidden" data-testid="intel-main">
@@ -1781,6 +2160,11 @@ export default function CommandCenter() {
                   onGetMarketIntel={(l) => marketIntelMutation.mutate(l)}
                   isCheckingMarketIntel={checkingMarketIntelId}
                   onUpdateLead={(leadId, updates) => updateLeadMutation.mutate({ leadId, updates })}
+                  onConditionGradeChange={(grade) => {
+                    if (selectedLead) {
+                      updateLeadMutation.mutate({ leadId: selectedLead.lead_id || selectedLead.id, updates: { mmrConditionGrade: grade } });
+                    }
+                  }}
                 />
               </div>
             </ScrollArea>

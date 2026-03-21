@@ -4759,12 +4759,17 @@ Return ONLY valid JSON.`;
       setImmediate(async () => {
         try {
           const { analyzeLeadsBatched } = await import("./ai-analysis");
-          const aiResults = await analyzeLeadsBatched([{
+          const AI_TIMEOUT_MS = 30000;
+          const aiPromise = analyzeLeadsBatched([{
             id: lead.id,
             title: lead.title,
             price: lead.price,
             description: null,
           }]);
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("AI analysis timeout")), AI_TIMEOUT_MS)
+          );
+          const aiResults = await Promise.race([aiPromise, timeoutPromise]) as any[];
           if (aiResults[0]) {
             const r = aiResults[0];
             await storage.updateLead(id, {
@@ -4776,6 +4781,10 @@ Return ONLY valid JSON.`;
           }
         } catch (e) {
           log(`Command promotion AI analysis failed for lead ${id}: ${(e as Error).message}`, "promote");
+          await storage.updateLead(id, {
+            agentStatus: "Failed",
+            aiReasoning: "Analysis unavailable — retry from Command Center",
+          });
         }
 
         if (lead.vin && lead.vin.length >= 11) {
