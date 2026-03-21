@@ -192,123 +192,224 @@ function parsePrice(val: any): number | null {
   return cleaned ? parseInt(cleaned) : null;
 }
 
-interface DealScoreBreakdown {
-  motivationComponent: number;
-  priceComponent: number;
-  ageComponent: number;
-  bonuses: string[];
-  penalties: string[];
-  total: number;
+interface DealScoreInput {
+  motivationScore?: number | null;
+  price?:          number | null;
+  make?:           string | null;
+  model?:          string | null;
+  year?:           number | null;
+  mileage?:        number | null;
+  title?:          string | null;
+  createdAt?:      string | Date | null;
+  mmrAtTimeOfLead?: number | null;
+  mmrRetailAtTime?: number | null;
+  crossListingCount?: number | null;
+  relistCount?:    number | null;
+  priceDropCount?: number | null;
+  inventoryPressure?: string | null;
+  daysToTurnEstimate?: number | null;
+  trim?:           string | null;
+  description?:    string | null;
+  dealerName?:     string | null;
 }
 
-function computeDealScore(lead: {
-  motivationScore?: number | null;
-  price?: number | null;
-  year?: number | null;
-  make?: string | null;
-  model?: string | null;
-  title?: string | null;
-  createdAt?: Date | null;
-  mileage?: number | null;
-  marketValue?: number | null;
-}): { score: number; breakdown: DealScoreBreakdown } {
-  const bonuses: string[] = [];
+interface DealScoreResult {
+  score:     number;
+  breakdown: {
+    priceComponent:        number;
+    motivationComponent:   number;
+    freshnessComponent:    number;
+    crossListingComponent: number;
+    inventoryComponent:    number;
+    conditionComponent:    number;
+    velocityComponent:     number;
+    bonuses:               string[];
+    penalties:             string[];
+    bonusPoints:           number;
+    penaltyPoints:         number;
+    mmrWholesale:          number | null;
+    mmrRetail:             number | null;
+    gapPct:                number | null;
+    estimateSource:        string;
+  };
+}
+
+function computeDealScore(input: DealScoreInput): DealScoreResult {
+  const {
+    motivationScore, price, make, model, year, mileage,
+    title = "", createdAt, mmrAtTimeOfLead, mmrRetailAtTime,
+    crossListingCount = 0, relistCount = 0,
+    priceDropCount = 0, inventoryPressure = "unknown",
+    daysToTurnEstimate, trim, description, dealerName,
+  } = input;
+
+  const bonuses:   string[] = [];
   const penalties: string[] = [];
+  const titleLower = (title || "").toLowerCase();
+  const descLower  = (description || "").toLowerCase();
+  const combined   = `${titleLower} ${descLower}`;
 
-  let motivationComponent = 0;
-  if (lead.motivationScore != null) {
-    motivationComponent = Math.round((lead.motivationScore / 100) * 40);
-  } else {
-    motivationComponent = 15;
+  // ── COMPONENT 1: PRICE VS MMR (45 pts max) ─────────────────────────────────
+  // Use stamped MMR if available, fall back to live calculation.
+  // NEVER use asking price as the comparison baseline.
+  let priceComponent = 15;
+  let mmrWholesale:  number | null = null;
+  let mmrRetail:     number | null = null;
+  let gapPct:        number | null = null;
+  let estimateSource = "none";
+
+  if (price && price > 0) {
+    if (mmrRetailAtTime && mmrRetailAtTime > 0) {
+      mmrWholesale   = mmrAtTimeOfLead || null;
+      mmrRetail      = mmrRetailAtTime;
+      estimateSource = "stamped_mmr";
+    } else if (make && model && year && mileage) {
+      const mmrResult = calcMmrServer(
+        make, model, year, mileage,
+        price, null, title || null, description || null,
+        dealerName || null, null, trim || null,
+      );
+      if (mmrResult) {
+        mmrWholesale   = mmrResult.mmr;
+        mmrRetail      = mmrResult.retail;
+        estimateSource = "live_mmr";
+      }
+    }
+
+    if (mmrRetail && mmrRetail > 0) {
+      gapPct = ((mmrRetail - price) / mmrRetail) * 100;
+      if      (gapPct >= 30)  priceComponent = 45;
+      else if (gapPct >= 25)  priceComponent = 40;
+      else if (gapPct >= 20)  priceComponent = 35;
+      else if (gapPct >= 15)  priceComponent = 28;
+      else if (gapPct >= 10)  priceComponent = 22;
+      else if (gapPct >= 5)   priceComponent = 18;
+      else if (gapPct >= 0)   priceComponent = 14;
+      else if (gapPct >= -5)  priceComponent = 10;
+      else if (gapPct >= -15) priceComponent = 6;
+      else                    priceComponent = 2;
+
+      if (mmrWholesale && price < mmrWholesale) {
+        priceComponent = Math.min(45, priceComponent + 8);
+        bonuses.push("Below wholesale MMR");
+      }
+    } else {
+      priceComponent = 15;
+      estimateSource = "no_data";
+    }
   }
 
-  // Use marketValue if available, otherwise derive from the same base price table
-  // as the client-side MMR engine — NEVER use askingPrice as its own benchmark
-  let estimatedRetail: number | null = lead.marketValue || null;
-
-  if (!estimatedRetail && lead.make && lead.model && lead.year && lead.mileage) {
-    const BASE: Record<string, number> = {
-      Toyota: 28000, Honda: 24000, Ford: 28000, Chevrolet: 28000,
-      GMC: 34000, Dodge: 26000, Ram: 36000, Jeep: 32000,
-      Chrysler: 22000, BMW: 46000, "Mercedes-Benz": 58000, Audi: 42000,
-      Volkswagen: 26000, Volvo: 42000, Subaru: 26000, Mazda: 26000,
-      Nissan: 22000, INFINITI: 38000, Hyundai: 24000, Kia: 26000,
-      Lexus: 44000, Acura: 34000, Cadillac: 48000, Buick: 28000,
-      Lincoln: 46000, Porsche: 74000, "Land Rover": 65000, Jaguar: 55000,
-      Genesis: 42000, Tesla: 50000, Rivian: 72000, Polestar: 52000,
-    };
-    const base = BASE[lead.make] || 24000;
-    const age = new Date().getFullYear() - lead.year;
-    let dep = age <= 0 ? 0.85 : age === 1 ? 0.76 : age === 2 ? 0.68
-      : age === 3 ? 0.62 : age <= 5 ? 0.62 - (age - 3) * 0.04
-      : age <= 8 ? 0.54 - (age - 5) * 0.03
-      : age <= 12 ? 0.45 - (age - 8) * 0.025
-      : Math.max(0.10, 0.35 - (age - 12) * 0.015);
-    const wholesale = base * dep;
-    const retailMargin = 1.15 + Math.min(age * 0.006, 0.08);
-    estimatedRetail = Math.round(wholesale * retailMargin / 50) * 50;
-    // Apply mileage adjustment (sedan rate as conservative default)
-    const avgMiles = age * 12000;
-    const mDiff = (lead.mileage - avgMiles) / 1000;
-    estimatedRetail -= mDiff * 18;
+  // ── COMPONENT 2: MOTIVATION (35 pts max) ───────────────────────────────────
+  let motivationComponent = 12;
+  if (motivationScore !== null && motivationScore !== undefined) {
+    if      (motivationScore >= 90) motivationComponent = 35;
+    else if (motivationScore >= 80) motivationComponent = 30;
+    else if (motivationScore >= 70) motivationComponent = 25;
+    else if (motivationScore >= 60) motivationComponent = 20;
+    else if (motivationScore >= 50) motivationComponent = 16;
+    else if (motivationScore >= 40) motivationComponent = 12;
+    else if (motivationScore >= 30) motivationComponent = 8;
+    else                            motivationComponent = 4;
   }
 
-  // Compute priceComponent using non-circular market estimate
-  let priceComponent = 15; // neutral default
-  if (lead.price && lead.price > 0 && estimatedRetail && estimatedRetail > 0) {
-    const gapPct = ((estimatedRetail - lead.price) / estimatedRetail) * 100;
-    if (gapPct >= 30)       { priceComponent = 35; bonuses.push("Priced 30%+ below market"); }
-    else if (gapPct >= 20)  { priceComponent = 30; bonuses.push("Priced 20%+ below market"); }
-    else if (gapPct >= 10)  { priceComponent = 25; bonuses.push("Below market value"); }
-    else if (gapPct >= 0)   { priceComponent = 18; }
-    else if (gapPct >= -10) { priceComponent = 12; }
-    else if (gapPct >= -20) { priceComponent = 7;  penalties.push("Above market value"); }
-    else                    { priceComponent = 3;  penalties.push("Significantly overpriced"); }
-  }
-  // Sub-$3k bonus only when AI also confirms high motivation (avoids inflating junk/salvage scores)
-  if (lead.price && lead.price < 3000 && lead.price > 500 && (lead.motivationScore ?? 0) > 60) {
-    priceComponent = Math.min(35, priceComponent + 3);
-    bonuses.push("Low asking price + motivated seller");
+  // ── COMPONENT 3: LISTING FRESHNESS (10 pts max) ────────────────────────────
+  let freshnessComponent = 5;
+  if (createdAt) {
+    const hoursAgo = (Date.now() - new Date(createdAt).getTime()) / 3_600_000;
+    if      (hoursAgo <= 6)   { freshnessComponent = 10; bonuses.push("Just listed"); }
+    else if (hoursAgo <= 24)  freshnessComponent = 9;
+    else if (hoursAgo <= 72)  freshnessComponent = 8;
+    else if (hoursAgo <= 168) freshnessComponent = 6;
+    else if (hoursAgo <= 336) freshnessComponent = 4;
+    else                      { freshnessComponent = 2; penalties.push("Stale listing"); }
   }
 
-  let ageComponent = 15;
-  if (lead.createdAt) {
-    const daysOld = Math.floor((Date.now() - new Date(lead.createdAt).getTime()) / (1000 * 60 * 60 * 24));
-    if (daysOld <= 1) { ageComponent = 25; bonuses.push("Fresh listing (< 24h)"); }
-    else if (daysOld <= 3) { ageComponent = 20; bonuses.push("Recent listing"); }
-    else if (daysOld <= 7) { ageComponent = 15; }
-    else if (daysOld <= 14) { ageComponent = 10; }
-    else { ageComponent = 5; penalties.push("Stale listing (14+ days)"); }
+  // ── COMPONENT 4: CROSS-PLATFORM SIGNALS (15 pts max) ───────────────────────
+  let crossListingComponent = 0;
+  const crossCount = crossListingCount || 0;
+  const relistCnt  = relistCount || 0;
+  const dropCount  = priceDropCount || 0;
+
+  if (crossCount >= 3)      { crossListingComponent += 8; bonuses.push(`Listed on ${crossCount} platforms`); }
+  else if (crossCount >= 2) { crossListingComponent += 5; bonuses.push("Multi-platform listing"); }
+
+  if (relistCnt >= 2)      { crossListingComponent += 5; bonuses.push(`Relisted ${relistCnt}x — motivated`); }
+  else if (relistCnt === 1)  crossListingComponent += 3;
+
+  if (dropCount >= 3)      { crossListingComponent += 5; bonuses.push(`${dropCount} price drops`); }
+  else if (dropCount >= 2) { crossListingComponent += 3; bonuses.push("Multiple price drops"); }
+  else if (dropCount === 1)  crossListingComponent += 2;
+
+  crossListingComponent = Math.min(15, crossListingComponent);
+
+  // ── COMPONENT 5: INVENTORY PRESSURE (10 pts max) ───────────────────────────
+  let inventoryComponent = 5;
+  if      (inventoryPressure === "scarce")    { inventoryComponent = 10; bonuses.push("Low local supply"); }
+  else if (inventoryPressure === "normal")      inventoryComponent = 5;
+  else if (inventoryPressure === "saturated") { inventoryComponent = 2;  penalties.push("High local inventory"); }
+
+  // ── COMPONENT 6: CONDITION SIGNALS (5 pts max) ─────────────────────────────
+  let conditionComponent = 3;
+  const roughSignals = ["salvage","flood","frame damage","structural","does not run","needs engine","parts only","rebuilt title","fire damage"];
+  const cleanSignals = ["one owner","garage kept","clean carfax","no accidents","dealer maintained","all records","like new","immaculate","showroom"];
+  const hasRough = roughSignals.some(s => combined.includes(s));
+  const hasClean = cleanSignals.some(s => combined.includes(s));
+  if      (hasRough) { conditionComponent = 0; penalties.push("Condition concern detected"); }
+  else if (hasClean) { conditionComponent = 5; bonuses.push("Clean condition signals"); }
+
+  // ── COMPONENT 7: VELOCITY / DTT (5 pts max) ────────────────────────────────
+  let velocityComponent = 3;
+  if (daysToTurnEstimate) {
+    if      (daysToTurnEstimate <= 14) { velocityComponent = 5; bonuses.push("Fast-moving model"); }
+    else if (daysToTurnEstimate <= 21)   velocityComponent = 4;
+    else if (daysToTurnEstimate <= 30)   velocityComponent = 3;
+    else if (daysToTurnEstimate <= 45)   velocityComponent = 2;
+    else                               { velocityComponent = 1; penalties.push("Slow-moving model"); }
   }
 
-  if (lead.title) {
-    const lower = lead.title.toLowerCase();
-    if (lower.includes("one owner") || lower.includes("1 owner")) bonuses.push("One owner");
-    if (lower.includes("clean title")) bonuses.push("Clean title");
-    if (lower.includes("low miles") || lower.includes("low mileage")) bonuses.push("Low mileage");
-    if (lower.includes("dealer") || lower.includes("dealership")) penalties.push("Dealer listing");
-  }
+  // ── TITLE BONUSES / PENALTIES ───────────────────────────────────────────────
+  const titleBonusKw  = ["one owner","1 owner","clean title","low miles","low mileage","no accidents","well maintained","garage kept","non smoker","highway miles"];
+  const titlePenaltyKw = ["dealer","dealership","as-is","as is","salvage","rebuilt","flood","needs work","check engine","project car","high mileage"];
+  titleBonusKw.forEach(kw  => { if (combined.includes(kw)) bonuses.push(kw);   });
+  titlePenaltyKw.forEach(kw => { if (combined.includes(kw)) penalties.push(kw); });
 
-  if (lead.mileage) {
-    if (lead.mileage < 50000) bonuses.push("Under 50k miles");
-    else if (lead.mileage > 150000) penalties.push("High mileage (150k+)");
-  }
+  const uniqueBonuses   = [...new Set(bonuses)];
+  const uniquePenalties = [...new Set(penalties)];
+  const bonusPoints     = Math.min(8, uniqueBonuses.length * 1.5);
+  const penaltyPoints   = Math.min(12, uniquePenalties.length * 2.5);
 
-  const bonusPoints = Math.min(10, bonuses.length * 2);
-  const penaltyPoints = Math.min(10, penalties.length * 3);
+  // ── FINAL SCORE — max theoretical: 45+35+10+15+10+5+5+8 = 133 ─────────────
+  const raw =
+    priceComponent       +
+    motivationComponent  +
+    freshnessComponent   +
+    crossListingComponent +
+    inventoryComponent   +
+    conditionComponent   +
+    velocityComponent    +
+    bonusPoints          -
+    penaltyPoints;
 
-  let total = motivationComponent + priceComponent + ageComponent + bonusPoints - penaltyPoints;
-  total = Math.max(0, Math.min(100, total));
+  const score = Math.min(100, Math.max(0, Math.round((raw / 133) * 100)));
 
   return {
-    score: total,
+    score,
     breakdown: {
-      motivationComponent,
       priceComponent,
-      ageComponent,
-      bonuses,
-      penalties,
-      total,
+      motivationComponent,
+      freshnessComponent,
+      crossListingComponent,
+      inventoryComponent,
+      conditionComponent,
+      velocityComponent,
+      bonuses:      uniqueBonuses,
+      penalties:    uniquePenalties,
+      bonusPoints:  Math.round(bonusPoints),
+      penaltyPoints: Math.round(penaltyPoints),
+      mmrWholesale,
+      mmrRetail,
+      gapPct: gapPct !== null ? Math.round(gapPct) : null,
+      estimateSource,
     },
   };
 }
@@ -413,17 +514,16 @@ async function runBackgroundAiAnalysis(
           // from persisting when AI finds no real urgency.
           const motivScore = updatedLead.motivationScore;
           const dScore = dealScoreResult.score;
-          if (motivScore !== null && motivScore < 45) {
-            // Low motivation — only keep HOT if deal score is genuinely strong
-            const keepHot = dScore >= 65;
-            if (!keepHot && updatedLead.isHot === 1) {
-              await storage.updateLead(lead.id, { isHot: 0 });
-            }
-          } else if (motivScore !== null && motivScore >= 85 && dScore >= 70) {
-            // High motivation + strong deal — ensure HOT is set
-            if (!updatedLead.isHot) {
-              await storage.updateLead(lead.id, { isHot: 1 });
-            }
+          let newIsHot = updatedLead.isHot;
+          if (motivScore !== null && motivScore < 45 && dScore < 60 && updatedLead.isHot === 1) {
+            newIsHot = 0;
+            console.log(`Lead ${lead.id}: HOT downgraded — motivation ${motivScore}, score ${dScore}`);
+          } else if (motivScore !== null && motivScore >= 85 && dScore >= 68 && !updatedLead.isHot) {
+            newIsHot = 1;
+            console.log(`Lead ${lead.id}: HOT upgraded — motivation ${motivScore}, score ${dScore}`);
+          }
+          if (newIsHot !== updatedLead.isHot) {
+            await storage.updateLead(lead.id, { isHot: newIsHot });
           }
         }
       } catch (e: any) {
@@ -6039,6 +6139,65 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
       res.json({ updated, total: leads.length });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/rescore-leads", async (req: Request, res: Response) => {
+    try {
+      const allLeads = await db
+        .select()
+        .from(leadsTable)
+        .where(and(isNotNull(leadsTable.price), isNotNull(leadsTable.make)))
+        .limit(1000);
+
+      let rescored = 0;
+      let skipped  = 0;
+
+      for (const lead of allLeads) {
+        try {
+          const result = computeDealScore({
+            motivationScore:    lead.motivationScore,
+            price:              lead.price,
+            make:               lead.make,
+            model:              lead.model,
+            year:               lead.year,
+            mileage:            lead.mileage,
+            title:              lead.title,
+            createdAt:          (lead as any).createdAt,
+            mmrAtTimeOfLead:    lead.mmrAtTimeOfLead,
+            mmrRetailAtTime:    lead.mmrRetailAtTime,
+            crossListingCount:  (lead as any).crossListingCount,
+            relistCount:        (lead as any).relistCount,
+            priceDropCount:     (lead as any).priceDropCount,
+            inventoryPressure:  (lead as any).inventoryPressure,
+            daysToTurnEstimate: (lead as any).daysToTurnEstimate,
+            trim:               (lead as any).trim,
+            description:        (lead as any).description,
+            dealerName:         lead.dealerName,
+          });
+
+          await db
+            .update(leadsTable)
+            .set({
+              dealScore:          result.score,
+              dealScoreBreakdown: JSON.stringify(result.breakdown),
+            })
+            .where(eq(leadsTable.id, lead.id));
+
+          rescored++;
+        } catch {
+          skipped++;
+        }
+      }
+
+      res.json({
+        success:  true,
+        rescored,
+        skipped,
+        message: `Rescored ${rescored} leads with new Deal Intelligence Score`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
   });
 

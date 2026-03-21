@@ -1,0 +1,1118 @@
+I need to fix and rebuild the Sentinel scoring system.
+The current system has five critical problems:
+1. Circular price estimation inflates all scores
+2. HOT flag never corrected after AI analysis
+3. Three conflicting verdict displays on every card
+4. No connection to MMR wholesale values
+5. Age/freshness weighted too heavily vs deal quality
+
+This prompt fixes all five and unifies everything into
+one Deal Intelligence Score.
+
+CONTEXT:
+- Server routes: server/routes.ts
+- Lead scoring: computeDealScore function in server/routes.ts
+  or server/lib/scoring.ts (check which file it lives in)
+- Lead cards: client/src/components/leads-panel.tsx
+- MMR engine: client/src/lib/mmr.ts (has calcMmr)
+- MMR server engine: server/lib/mmr-engine.ts
+- Leads table has: dealScore, motivationScore, isHot,
+  dealScoreBreakdown, agentStatus, mmrAtTimeOfLead,
+  mmrRetailAtTime, price, make, model, year, mileage,
+  title, source, createdAt, crossListingCount,
+  relistCount, priceDropCount, inventoryPressure,
+  daysToTurnEstimate
+
+DO NOT rewrite leads-panel.tsx from scratch.
+Make surgical targeted edits only.
+Preserve ALL existing functionality.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — FIX computeDealScore ON THE SERVER
+Replace circular price estimation with real MMR comparison
+═══════════════════════════════════════════════════════════════
+
+Find the computeDealScore function on the server.
+It lives in either server/routes.ts or server/lib/scoring.ts.
+Read it fully before editing.
+
+REPLACE the entire function with this corrected version:
+
+import { calcMmr } from "./lib/mmr-engine";
+
+interface DealScoreInput {
+  motivationScore?: number | null;
+  price?:          number | null;
+  make?:           string | null;
+  model?:          string | null;
+  year?:           number | null;
+  mileage?:        number | null;
+  title?:          string | null;
+  createdAt?:      string | Date | null;
+  mmrAtTimeOfLead?: number | null;
+  mmrRetailAtTime?: number | null;
+  crossListingCount?: number | null;
+  relistCount?:    number | null;
+  priceDropCount?: number | null;
+  inventoryPressure?: string | null;
+  daysToTurnEstimate?: number | null;
+  trim?:           string | null;
+  description?:    string | null;
+  dealerName?:     string | null;
+}
+
+interface DealScoreResult {
+  score:     number;
+  breakdown: {
+    priceComponent:       number;
+    motivationComponent:  number;
+    freshnessComponent:   number;
+    crossListingComponent: number;
+    inventoryComponent:   number;
+    conditionComponent:   number;
+    velocityComponent:    number;
+    bonuses:              string[];
+    penalties:            string[];
+    bonusPoints:          number;
+    penaltyPoints:        number;
+    mmrWholesale:         number | null;
+    mmrRetail:            number | null;
+    gapPct:               number | null;
+    estimateSource:       string;
+  };
+}
+
+export function computeDealScore(
+  input: DealScoreInput
+): DealScoreResult {
+  const {
+    motivationScore, price, make, model, year, mileage,
+    title = "", createdAt, mmrAtTimeOfLead, mmrRetailAtTime,
+    crossListingCount = 0, relistCount = 0,
+    priceDropCount = 0, inventoryPressure = "unknown",
+    daysToTurnEstimate, trim, description, dealerName,
+  } = input;
+
+  const bonuses:   string[] = [];
+  const penalties: string[] = [];
+  const titleLower = (title || "").toLowerCase();
+  const descLower  = (description || "").toLowerCase();
+  const combined   = `${titleLower} ${descLower}`;
+
+  // ── COMPONENT 1: PRICE VS MMR (45 pts max) ──────────────────
+  // Use stamped MMR if available, fall back to live calculation,
+  // NEVER use asking price as the comparison baseline
+  let priceComponent  = 15; // neutral default
+  let mmrWholesale:   number | null = null;
+  let mmrRetail:      number | null = null;
+  let gapPct:         number | null = null;
+  let estimateSource  = "none";
+
+  if (price && price > 0) {
+    // Priority 1: Use stamped MMR from time of lead
+    if (mmrRetailAtTime && mmrRetailAtTime > 0) {
+      mmrWholesale    = mmrAtTimeOfLead || null;
+      mmrRetail       = mmrRetailAtTime;
+      estimateSource  = "stamped_mmr";
+    }
+    // Priority 2: Calculate live MMR if we have vehicle data
+    else if (make && model && year && mileage) {
+      const mmrResult = calcMmr(
+        make, model, year, mileage,
+        price,
+        null,
+        title || null,
+        description || null,
+        dealerName || null,
+        null,
+        trim || null,
+      );
+      if (mmrResult) {
+        mmrWholesale    = mmrResult.mmr;
+        mmrRetail       = mmrResult.retail;
+        estimateSource  = "live_mmr";
+      }
+    }
+
+    // Calculate price component from real MMR retail
+    if (mmrRetail && mmrRetail > 0) {
+      gapPct = ((mmrRetail - price) / mmrRetail) * 100;
+
+      if      (gapPct >= 30) priceComponent = 45;
+      else if (gapPct >= 25) priceComponent = 40;
+      else if (gapPct >= 20) priceComponent = 35;
+      else if (gapPct >= 15) priceComponent = 28;
+      else if (gapPct >= 10) priceComponent = 22;
+      else if (gapPct >= 5)  priceComponent = 18;
+      else if (gapPct >= 0)  priceComponent = 14;
+      else if (gapPct >= -5) priceComponent = 10;
+      else if (gapPct >= -15) priceComponent = 6;
+      else                   priceComponent = 2;
+
+      // Wholesale snipe bonus — asking below wholesale
+      if (mmrWholesale && price < mmrWholesale) {
+        priceComponent = Math.min(45, priceComponent + 8);
+        bonuses.push("Below wholesale MMR");
+      }
+    } else {
+      // No MMR data available — use neutral score
+      // Do NOT use price × multiplier fallback
+      priceComponent  = 15;
+      estimateSource  = "no_data";
+    }
+  }
+
+  // ── COMPONENT 2: MOTIVATION (35 pts max) ────────────────────
+  let motivationComponent = 12; // neutral default
+
+  if (motivationScore !== null && motivationScore !== undefined) {
+    if      (motivationScore >= 90) motivationComponent = 35;
+    else if (motivationScore >= 80) motivationComponent = 30;
+    else if (motivationScore >= 70) motivationComponent = 25;
+    else if (motivationScore >= 60) motivationComponent = 20;
+    else if (motivationScore >= 50) motivationComponent = 16;
+    else if (motivationScore >= 40) motivationComponent = 12;
+    else if (motivationScore >= 30) motivationComponent = 8;
+    else                            motivationComponent = 4;
+  }
+
+  // ── COMPONENT 3: LISTING FRESHNESS (10 pts max) ─────────────
+  // Reduced from 25pts — freshness matters less than deal quality
+  let freshnessComponent = 5;
+
+  if (createdAt) {
+    const hoursAgo = (Date.now() - new Date(createdAt).getTime())
+      / 3_600_000;
+    if      (hoursAgo <= 6)   { freshnessComponent = 10; bonuses.push("Just listed"); }
+    else if (hoursAgo <= 24)  freshnessComponent = 9;
+    else if (hoursAgo <= 72)  freshnessComponent = 8;
+    else if (hoursAgo <= 168) freshnessComponent = 6;
+    else if (hoursAgo <= 336) freshnessComponent = 4;
+    else                      { freshnessComponent = 2; penalties.push("Stale listing"); }
+  }
+
+  // ── COMPONENT 4: CROSS-PLATFORM SIGNALS (15 pts max) ────────
+  let crossListingComponent = 0;
+
+  const crossCount = crossListingCount || 0;
+  const relistCnt  = relistCount || 0;
+  const dropCount  = priceDropCount || 0;
+
+  if (crossCount >= 3) {
+    crossListingComponent += 8;
+    bonuses.push(`Listed on ${crossCount} platforms`);
+  } else if (crossCount >= 2) {
+    crossListingComponent += 5;
+    bonuses.push("Multi-platform listing");
+  }
+
+  if (relistCnt >= 2) {
+    crossListingComponent += 5;
+    bonuses.push(`Relisted ${relistCnt}x — motivated`);
+  } else if (relistCnt === 1) {
+    crossListingComponent += 3;
+  }
+
+  if (dropCount >= 3) {
+    crossListingComponent += 5;
+    bonuses.push(`${dropCount} price drops`);
+  } else if (dropCount >= 2) {
+    crossListingComponent += 3;
+    bonuses.push("Multiple price drops");
+  } else if (dropCount === 1) {
+    crossListingComponent += 2;
+  }
+
+  crossListingComponent = Math.min(15, crossListingComponent);
+
+  // ── COMPONENT 5: INVENTORY PRESSURE (10 pts max) ────────────
+  let inventoryComponent = 5;
+
+  if      (inventoryPressure === "scarce")    {
+    inventoryComponent = 10;
+    bonuses.push("Low local supply");
+  }
+  else if (inventoryPressure === "normal")    inventoryComponent = 5;
+  else if (inventoryPressure === "saturated") {
+    inventoryComponent = 2;
+    penalties.push("High local inventory");
+  }
+
+  // ── COMPONENT 6: CONDITION SIGNALS (5 pts max) ──────────────
+  let conditionComponent = 3;
+
+  const roughSignals = [
+    "salvage","flood","frame damage","structural",
+    "does not run","needs engine","parts only",
+    "rebuilt title","fire damage",
+  ];
+  const cleanSignals = [
+    "one owner","garage kept","clean carfax",
+    "no accidents","dealer maintained","all records",
+    "like new","immaculate","showroom",
+  ];
+
+  const hasRough = roughSignals.some(s => combined.includes(s));
+  const hasClean = cleanSignals.some(s => combined.includes(s));
+
+  if      (hasRough) { conditionComponent = 0; penalties.push("Condition concern detected"); }
+  else if (hasClean) { conditionComponent = 5; bonuses.push("Clean condition signals"); }
+
+  // ── COMPONENT 7: VELOCITY / DTT (5 pts max) ─────────────────
+  let velocityComponent = 3;
+
+  if (daysToTurnEstimate) {
+    if      (daysToTurnEstimate <= 14) { velocityComponent = 5; bonuses.push("Fast-moving model"); }
+    else if (daysToTurnEstimate <= 21) velocityComponent = 4;
+    else if (daysToTurnEstimate <= 30) velocityComponent = 3;
+    else if (daysToTurnEstimate <= 45) velocityComponent = 2;
+    else                               { velocityComponent = 1; penalties.push("Slow-moving model"); }
+  }
+
+  // ── TITLE BONUSES / PENALTIES ────────────────────────────────
+  const titleBonusKeywords = [
+    "one owner","1 owner","clean title","low miles",
+    "low mileage","no accidents","well maintained",
+    "garage kept","non smoker","highway miles",
+  ];
+  const titlePenaltyKeywords = [
+    "dealer","dealership","as-is","as is",
+    "salvage","rebuilt","flood","needs work",
+    "check engine","project car","high mileage",
+  ];
+
+  titleBonusKeywords.forEach(kw => {
+    if (combined.includes(kw)) bonuses.push(kw);
+  });
+  titlePenaltyKeywords.forEach(kw => {
+    if (combined.includes(kw)) penalties.push(kw);
+  });
+
+  // Remove duplicates from bonus/penalty lists
+  const uniqueBonuses   = [...new Set(bonuses)];
+  const uniquePenalties = [...new Set(penalties)];
+
+  const bonusPoints   = Math.min(8, uniqueBonuses.length * 1.5);
+  const penaltyPoints = Math.min(12, uniquePenalties.length * 2.5);
+
+  // ── FINAL SCORE ──────────────────────────────────────────────
+  const raw =
+    priceComponent       +   // 0-45
+    motivationComponent  +   // 0-35
+    freshnessComponent   +   // 0-10
+    crossListingComponent +  // 0-15
+    inventoryComponent   +   // 0-10
+    conditionComponent   +   // 0-5
+    velocityComponent    +   // 0-5
+    bonusPoints          -   // 0-8
+    penaltyPoints;           // 0-12
+
+  // Max theoretical: 45+35+10+15+10+5+5+8 = 133
+  // Normalize to 0-100
+  const score = Math.min(100, Math.max(0, Math.round(
+    (raw / 133) * 100
+  )));
+
+  return {
+    score,
+    breakdown: {
+      priceComponent,
+      motivationComponent,
+      freshnessComponent,
+      crossListingComponent,
+      inventoryComponent,
+      conditionComponent,
+      velocityComponent,
+      bonuses:    uniqueBonuses,
+      penalties:  uniquePenalties,
+      bonusPoints:   Math.round(bonusPoints),
+      penaltyPoints: Math.round(penaltyPoints),
+      mmrWholesale,
+      mmrRetail,
+      gapPct:         gapPct !== null ? Math.round(gapPct) : null,
+      estimateSource,
+    },
+  };
+}
+
+Make sure calcMmr is imported from "./lib/mmr-engine" at the
+top of whichever file computeDealScore lives in.
+
+Update all callers of computeDealScore to pass the new fields:
+  crossListingCount, relistCount, priceDropCount,
+  inventoryPressure, daysToTurnEstimate, trim,
+  description, dealerName
+
+Store the breakdown as JSON in dealScoreBreakdown field:
+  await db.update(leads).set({
+    dealScore: result.score,
+    dealScoreBreakdown: JSON.stringify(result.breakdown),
+  }).where(eq(leads.id, leadId));
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — FIX HOT FLAG RECONCILIATION AFTER AI RUNS
+═══════════════════════════════════════════════════════════════
+
+Find the server-side code that runs after AI motivation
+analysis completes and saves motivationScore to the lead.
+
+After saving motivationScore add this reconciliation block:
+
+  // ── Reconcile HOT flag with AI motivation + deal score ──────
+  // Prevent keyword false positives from staying HOT
+  // after AI finds low motivation
+
+  const updatedLead = await db.select()
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+
+  const lead = updatedLead[0];
+  if (!lead) return;
+
+  const currentDealScore  = lead.dealScore  ?? 0;
+  const currentMotivation = motivationScore ?? 0;
+
+  let newIsHot = lead.isHot;
+
+  // Downgrade HOT if AI says low motivation AND deal is weak
+  if (
+    currentMotivation < 45 &&
+    currentDealScore  < 60 &&
+    lead.isHot        === 1
+  ) {
+    newIsHot = 0;
+    console.log(
+      `Lead ${leadId}: HOT downgraded — ` +
+      `motivation ${currentMotivation}, score ${currentDealScore}`
+    );
+  }
+
+  // Upgrade to HOT if AI says very high motivation AND deal is good
+  if (
+    currentMotivation >= 85 &&
+    currentDealScore  >= 68 &&
+    lead.isHot        === 0
+  ) {
+    newIsHot = 1;
+    console.log(
+      `Lead ${leadId}: HOT upgraded — ` +
+      `motivation ${currentMotivation}, score ${currentDealScore}`
+    );
+  }
+
+  // Apply HOT update if changed
+  if (newIsHot !== lead.isHot) {
+    await db.update(leads)
+      .set({ isHot: newIsHot })
+      .where(eq(leads.id, leadId));
+  }
+
+Also remove these words from the classifyHotLead keyword list
+wherever it is defined on the server:
+  "cheap", "deal", "bargain", "for sale"
+
+These words appear in too many dealer listings and create
+false positives. Keep all other keywords.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — UNIFY THE THREE VERDICT DISPLAYS ON LEAD CARDS
+Replace Sentinel + MMR verdict + Sniper meter with one
+unified Deal Intelligence Score display
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+Read the full file before making changes.
+Make surgical edits only.
+
+STEP 3A — Create a unified score display helper.
+
+Add this function near the top of the file after the
+existing helper functions:
+
+  function dealIntelLabel(score: number | null): {
+    label:      string;
+    shortLabel: string;
+    color:      string;
+    bgColor:    string;
+    borderColor: string;
+    emoji:      string;
+  } {
+    if (score === null || score === undefined) {
+      return {
+        label:       "Scoring…",
+        shortLabel:  "—",
+        color:       "text-muted-foreground",
+        bgColor:     "bg-zinc-700/20",
+        borderColor: "border-zinc-600/30",
+        emoji:       "⏳",
+      };
+    }
+    if (score >= 80) return {
+      label:       "Buy Now",
+      shortLabel:  "BUY",
+      color:       "text-emerald-300",
+      bgColor:     "bg-emerald-500/20",
+      borderColor: "border-emerald-500/40",
+      emoji:       "🎯",
+    };
+    if (score >= 68) return {
+      label:       "Strong Buy",
+      shortLabel:  "STRONG",
+      color:       "text-blue-300",
+      bgColor:     "bg-blue-500/20",
+      borderColor: "border-blue-500/40",
+      emoji:       "⚡",
+    };
+    if (score >= 55) return {
+      label:       "Consider",
+      shortLabel:  "CONSIDER",
+      color:       "text-amber-300",
+      bgColor:     "bg-amber-500/20",
+      borderColor: "border-amber-500/40",
+      emoji:       "👀",
+    };
+    if (score >= 40) return {
+      label:       "Watch",
+      shortLabel:  "WATCH",
+      color:       "text-orange-300",
+      bgColor:     "bg-orange-500/20",
+      borderColor: "border-orange-500/40",
+      emoji:       "⏸",
+    };
+    return {
+      label:       "Pass",
+      shortLabel:  "PASS",
+      color:       "text-red-400",
+      bgColor:     "bg-red-500/20",
+      borderColor: "border-red-500/40",
+      emoji:       "❌",
+    };
+  }
+
+STEP 3B — Replace the three separate verdict displays
+in LeadCard with one unified display.
+
+In the LeadCard component find the badges row where
+these currently appear:
+  1. Sentinel badge (ShieldAlert icon + dealScore label)
+  2. "High Intent" badge (from motivationScore > 85)
+  3. Sniper score badge (🎯 XX%)
+
+REPLACE all three with a single unified badge:
+
+  {/* Unified Deal Intelligence Score */}
+  {(() => {
+    const intel = dealIntelLabel(lead.dealScore ?? null);
+    return (
+      <div
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5
+          rounded border text-[11px] font-bold ${intel.bgColor}
+          ${intel.borderColor} ${intel.color}`}
+        title={`Deal Intelligence Score: ${lead.dealScore ?? "—"}/100`}
+      >
+        <span>{intel.emoji}</span>
+        <span>{lead.dealScore ?? "—"}</span>
+        <span className="opacity-70">·</span>
+        <span>{intel.shortLabel}</span>
+      </div>
+    );
+  })()}
+
+  {/* Keep High Intent badge separately — it's useful context */}
+  {lead.motivationScore != null && 
+   lead.motivationScore > 85 && (
+    <Badge
+      className="bg-emerald-600/80 text-white text-[10px] 
+        shrink-0 px-1.5 py-0"
+      data-testid={`badge-high-intent-${lead.id}`}
+    >
+      <Zap className="w-3 h-3 mr-0.5" />
+      High Intent
+    </Badge>
+  )}
+
+STEP 3C — Remove the standalone DealScoreBar from the
+lead card list view (the progress bar under each card).
+It's redundant now that the badge shows the score.
+
+Find this block in LeadCard:
+  {lead.dealScore != null ? (
+    <div className="pl-6">
+      <DealScoreBar score={lead.dealScore} 
+        breakdown={lead.dealScoreBreakdown} />
+    </div>
+  ) : lead.motivationScore != null ? (
+    ...
+  ) : null}
+
+Replace with a simpler single-line summary:
+  {lead.dealScore != null && lead.dealScoreBreakdown && (
+    <ScoreBreakdownLine 
+      score={lead.dealScore}
+      breakdown={lead.dealScoreBreakdown}
+    />
+  )}
+
+STEP 3D — Create ScoreBreakdownLine component:
+
+Add this component to leads-panel.tsx:
+
+  function ScoreBreakdownLine({
+    score,
+    breakdown: breakdownJson,
+  }: {
+    score: number;
+    breakdown: string | null;
+  }) {
+    let bd: any = null;
+    try {
+      if (breakdownJson) bd = JSON.parse(breakdownJson);
+    } catch {}
+
+    if (!bd) return null;
+
+    return (
+      <div className="pl-6 flex items-center gap-2 
+        flex-wrap text-[10px] text-muted-foreground">
+        {bd.gapPct !== null && bd.gapPct !== undefined && (
+          <span className={
+            bd.gapPct >= 15 ? "text-emerald-400" :
+            bd.gapPct >= 5  ? "text-blue-400" :
+            bd.gapPct >= 0  ? "text-amber-400" :
+            "text-red-400"
+          }>
+            {bd.gapPct >= 0
+              ? `↓${bd.gapPct}% below retail`
+              : `↑${Math.abs(bd.gapPct)}% above retail`
+            }
+          </span>
+        )}
+        {bd.bonuses?.slice(0, 2).map((b: string, i: number) => (
+          <span key={i} className="text-emerald-400/70">
+            +{b}
+          </span>
+        ))}
+        {bd.penalties?.slice(0, 1).map((p: string, i: number) => (
+          <span key={i} className="text-red-400/70">
+            -{p}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+STEP 3E — Remove calcSniperScore function entirely.
+It is now redundant — the unified score incorporates
+the same information.
+
+Find the calcSniperScore function and delete it.
+Find all calls to calcSniperScore and remove them.
+Find all sniper badge JSX (the 🎯 badge) and remove it.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — UPDATE DETAIL VIEW WITH FULL SCORE BREAKDOWN
+Replace the old DealScoreBar in detail view with a
+full expandable breakdown showing why the score is what it is
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+Find the detail view section (where detailLead is shown).
+Find the existing DealScoreBar in the detail view.
+
+REPLACE it with this full breakdown card:
+
+  {detailLead.dealScore != null && (
+    <DealIntelCard
+      lead={detailLead}
+      breakdown={detailLead.dealScoreBreakdown}
+    />
+  )}
+
+Add DealIntelCard component to leads-panel.tsx:
+
+  function DealIntelCard({
+    lead,
+    breakdown: breakdownJson,
+  }: {
+    lead: Lead;
+    breakdown?: string | null;
+  }) {
+    const [expanded, setExpanded] = useState(false);
+    const intel = dealIntelLabel(lead.dealScore ?? null);
+
+    let bd: any = null;
+    try {
+      if (breakdownJson) bd = JSON.parse(breakdownJson);
+    } catch {}
+
+    return (
+      <div className={`rounded-md border p-3 space-y-2 
+        ${intel.bgColor} ${intel.borderColor}`}>
+
+        {/* Header row */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-lg">{intel.emoji}</span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`text-lg font-bold font-mono 
+                  ${intel.color}`}>
+                  {lead.dealScore}
+                </span>
+                <span className={`text-sm font-bold uppercase 
+                  ${intel.color}`}>
+                  {intel.label}
+                </span>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                Deal Intelligence Score
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="text-xs text-muted-foreground 
+              hover:text-foreground flex items-center gap-1"
+          >
+            {expanded ? "Hide" : "Why?"}
+            <ChevronDown className={`w-3 h-3 transition-transform
+              ${expanded ? "rotate-180" : ""}`}
+            />
+          </button>
+        </div>
+
+        {/* Score bar */}
+        <div className="h-2 rounded-full bg-black/20 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all ${
+              (lead.dealScore ?? 0) >= 80 ? "bg-emerald-500" :
+              (lead.dealScore ?? 0) >= 68 ? "bg-blue-500" :
+              (lead.dealScore ?? 0) >= 55 ? "bg-amber-500" :
+              (lead.dealScore ?? 0) >= 40 ? "bg-orange-500" :
+              "bg-red-500"
+            }`}
+            style={{ width: `${lead.dealScore ?? 0}%` }}
+          />
+        </div>
+
+        {/* Price vs MMR row — always visible */}
+        {bd?.gapPct !== null && bd?.gapPct !== undefined && (
+          <div className="flex items-center justify-between 
+            text-xs">
+            <span className="text-muted-foreground">
+              Price vs retail:
+            </span>
+            <span className={`font-bold font-mono ${
+              bd.gapPct >= 20 ? "text-emerald-400" :
+              bd.gapPct >= 10 ? "text-blue-400" :
+              bd.gapPct >= 0  ? "text-amber-400" :
+              "text-red-400"
+            }`}>
+              {bd.gapPct >= 0
+                ? `↓ ${bd.gapPct}% below retail`
+                : `↑ ${Math.abs(bd.gapPct)}% above retail`
+              }
+              {bd.mmrRetail && (
+                <span className="text-muted-foreground 
+                  font-normal ml-1">
+                  (retail ~${bd.mmrRetail.toLocaleString()})
+                </span>
+              )}
+            </span>
+          </div>
+        )}
+
+        {/* Expanded breakdown */}
+        {expanded && bd && (
+          <div className="space-y-2 border-t border-white/10 
+            pt-2">
+            
+            {/* Component scores */}
+            <div className="space-y-1.5">
+              <p className="text-[10px] text-muted-foreground 
+                uppercase tracking-wider font-semibold">
+                Score Breakdown
+              </p>
+              {[
+                {
+                  label: "Price vs MMR",
+                  pts:   bd.priceComponent,
+                  max:   45,
+                  color: bd.priceComponent >= 30
+                    ? "bg-emerald-500" :
+                    bd.priceComponent >= 18
+                    ? "bg-blue-500" :
+                    bd.priceComponent >= 10
+                    ? "bg-amber-500" : "bg-red-500",
+                },
+                {
+                  label: "Seller Motivation",
+                  pts:   bd.motivationComponent,
+                  max:   35,
+                  color: bd.motivationComponent >= 25
+                    ? "bg-emerald-500" :
+                    bd.motivationComponent >= 16
+                    ? "bg-blue-500" :
+                    bd.motivationComponent >= 10
+                    ? "bg-amber-500" : "bg-red-500",
+                },
+                {
+                  label: "Cross-Platform",
+                  pts:   bd.crossListingComponent,
+                  max:   15,
+                  color: bd.crossListingComponent >= 8
+                    ? "bg-emerald-500" :
+                    bd.crossListingComponent >= 4
+                    ? "bg-blue-500" : "bg-muted",
+                },
+                {
+                  label: "Listing Freshness",
+                  pts:   bd.freshnessComponent,
+                  max:   10,
+                  color: bd.freshnessComponent >= 8
+                    ? "bg-emerald-500" :
+                    bd.freshnessComponent >= 5
+                    ? "bg-blue-500" : "bg-muted",
+                },
+                {
+                  label: "Inventory Pressure",
+                  pts:   bd.inventoryComponent,
+                  max:   10,
+                  color: bd.inventoryComponent >= 8
+                    ? "bg-emerald-500" :
+                    bd.inventoryComponent >= 5
+                    ? "bg-blue-500" : "bg-muted",
+                },
+                {
+                  label: "Condition Signals",
+                  pts:   bd.conditionComponent,
+                  max:   5,
+                  color: bd.conditionComponent >= 4
+                    ? "bg-emerald-500" :
+                    bd.conditionComponent >= 2
+                    ? "bg-amber-500" : "bg-red-500",
+                },
+                {
+                  label: "Flip Velocity",
+                  pts:   bd.velocityComponent,
+                  max:   5,
+                  color: bd.velocityComponent >= 4
+                    ? "bg-emerald-500" :
+                    bd.velocityComponent >= 2
+                    ? "bg-amber-500" : "bg-muted",
+                },
+              ].map(row => (
+                <div key={row.label} className="space-y-0.5">
+                  <div className="flex items-center 
+                    justify-between text-xs">
+                    <span className="text-muted-foreground">
+                      {row.label}
+                    </span>
+                    <span className="font-mono font-bold 
+                      tabular-nums">
+                      {row.pts}
+                      <span className="text-muted-foreground 
+                        font-normal">
+                        /{row.max}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-1 rounded-full 
+                    bg-black/20 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full 
+                        ${row.color}`}
+                      style={{ 
+                        width: `${(row.pts / row.max) * 100}%`
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Bonuses */}
+            {bd.bonuses?.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-[10px] text-muted-foreground 
+                  uppercase tracking-wider font-semibold">
+                  Positive Signals
+                </p>
+                {bd.bonuses.map((b: string, i: number) => (
+                  <div key={i} className="flex items-center 
+                    gap-1.5 text-xs text-emerald-400">
+                    <span>✓</span>
+                    <span>{b}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Penalties */}
+            {bd.penalties?.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-[10px] text-muted-foreground 
+                  uppercase tracking-wider font-semibold">
+                  Negative Signals
+                </p>
+                {bd.penalties.map((p: string, i: number) => (
+                  <div key={i} className="flex items-center 
+                    gap-1.5 text-xs text-red-400">
+                    <span>✗</span>
+                    <span>{p}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Estimate source */}
+            <div className="text-[10px] text-muted-foreground 
+              border-t border-white/10 pt-1.5">
+              MMR source: {
+                bd.estimateSource === "stamped_mmr"
+                  ? "Stamped at scrape time ✓" :
+                bd.estimateSource === "live_mmr"
+                  ? "Live calculation" :
+                "No MMR data available"
+              }
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+Make sure ChevronDown is imported from lucide-react.
+It should already be imported — verify.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — UPDATE SENTINEL BADGE IN COMMAND CENTER
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/command-center.tsx
+
+The FeedCard in Command Center also shows a Sentinel badge.
+Update it to use the same unified dealIntelLabel system.
+
+STEP 5A — Add dealIntelLabel function to command-center.tsx.
+Copy the exact same dealIntelLabel function from
+leads-panel.tsx and add it near the top of command-center.tsx
+after the imports.
+
+STEP 5B — Find the FeedCard component in command-center.tsx.
+Find where it renders the Sentinel badge 
+(ShieldAlert icon + sentinelScoreLabel).
+
+Replace the old sentinel badge with:
+
+  {(() => {
+    const intel = dealIntelLabel(lead.dealScore ?? null);
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-1.5 
+          py-0.5 rounded border text-[10px] font-bold 
+          ${intel.bgColor} ${intel.borderColor} ${intel.color}`}
+        title={`Deal Intelligence Score: ${
+          lead.dealScore ?? "—"
+        }/100`}
+      >
+        {intel.emoji} {lead.dealScore ?? "—"} {intel.shortLabel}
+      </span>
+    );
+  })()}
+
+STEP 5C — Remove sentinelScoreLabel function from 
+command-center.tsx if it exists there.
+It is now replaced by dealIntelLabel.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — RE-SCORE EXISTING LEADS IN BULK
+Add a bulk rescoring route so existing leads get the
+new accurate scores immediately
+═══════════════════════════════════════════════════════════════
+
+Add this admin route to server/routes.ts:
+
+  app.post("/api/admin/rescore-leads", async (req, res) => {
+    try {
+      // Get all leads that have enough data to score
+      const allLeads = await db
+        .select()
+        .from(leads)
+        .where(
+          and(
+            isNotNull(leads.price),
+            isNotNull(leads.make),
+          )
+        )
+        .limit(1000);
+
+      let rescored = 0;
+      let skipped  = 0;
+
+      for (const lead of allLeads) {
+        try {
+          const result = computeDealScore({
+            motivationScore:   lead.motivationScore,
+            price:             lead.price,
+            make:              lead.make,
+            model:             lead.model,
+            year:              lead.year,
+            mileage:           lead.mileage,
+            title:             lead.title,
+            createdAt:         (lead as any).createdAt,
+            mmrAtTimeOfLead:   lead.mmrAtTimeOfLead,
+            mmrRetailAtTime:   lead.mmrRetailAtTime,
+            crossListingCount: (lead as any).crossListingCount,
+            relistCount:       (lead as any).relistCount,
+            priceDropCount:    (lead as any).priceDropCount,
+            inventoryPressure: (lead as any).inventoryPressure,
+            daysToTurnEstimate:(lead as any).daysToTurnEstimate,
+            trim:              (lead as any).trim,
+            description:       (lead as any).description,
+            dealerName:        lead.dealerName,
+          });
+
+          await db.update(leads)
+            .set({
+              dealScore:          result.score,
+              dealScoreBreakdown: JSON.stringify(result.breakdown),
+            })
+            .where(eq(leads.id, lead.id));
+
+          rescored++;
+        } catch {
+          skipped++;
+        }
+      }
+
+      res.json({
+        success:  true,
+        rescored,
+        skipped,
+        message: `Rescored ${rescored} leads with new Deal Intelligence Score`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+Add a "Rescore All Leads" button to the 
+MMR Calibration page (client/src/pages/mmr-calibration.tsx)
+alongside the existing Backfill MMR button:
+
+  const [rescoring, setRescoring] = useState(false);
+  const [rescoreResult, setRescoreResult] = useState<string|null>(null);
+
+  const handleRescore = async () => {
+    setRescoring(true);
+    setRescoreResult(null);
+    try {
+      const res = await fetch("/api/admin/rescore-leads", {
+        method: "POST",
+      });
+      const data = await res.json();
+      setRescoreResult(data.message);
+      queryClient.invalidateQueries({ 
+        queryKey: ["/api/scrapes"] 
+      });
+    } catch {
+      setRescoreResult("Rescore failed — check console");
+    } finally {
+      setRescoring(false);
+    }
+  };
+
+  // In JSX alongside the backfill button:
+  <Button
+    variant="outline"
+    size="sm"
+    onClick={handleRescore}
+    disabled={rescoring}
+  >
+    {rescoring
+      ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+          Rescoring...</>
+      : <><RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+          Rescore All Leads (New Formula)</>
+    }
+  </Button>
+  {rescoreResult && (
+    <span className="text-xs text-emerald-400">{rescoreResult}</span>
+  )}
+
+Import RefreshCw from lucide-react in mmr-calibration.tsx.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read all files fully before making any changes
+- Make surgical edits only — do not rewrite full files
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+
+SCORING SYSTEM CHECKS:
+- computeDealScore must NEVER use askingPrice × multiplier
+  as the market value baseline under any circumstances
+- If MMR cannot be calculated (missing make/model/year/mileage)
+  priceComponent must default to 15 (neutral) not inflated
+- The normalized score formula (raw / 133 × 100) must always
+  produce a value between 0 and 100
+- dealScoreBreakdown must always be valid JSON string or null
+  never an undefined or partial object
+
+DISPLAY CHECKS:
+- calcSniperScore must be fully removed — no remaining calls
+- sentinelScoreLabel must be replaced by dealIntelLabel
+  everywhere it is used
+- The three separate badge displays (Sentinel + High Intent
+  + Sniper) must be collapsed into the unified badge
+  with High Intent kept separately
+- DealIntelCard "Why?" button must toggle correctly
+- ScoreBreakdownLine must handle null breakdown gracefully
+
+HOT FLAG CHECKS:
+- "cheap", "deal", "bargain", "for sale" must be removed
+  from classifyHotLead keyword list
+- HOT reconciliation must run AFTER AI completes
+  not before or during
+- HOT upgrade (motivation >= 85 AND score >= 68) must
+  also run after AI completes
+
+COMMAND CENTER CHECKS:
+- dealIntelLabel function in command-center.tsx must be
+  identical to the one in leads-panel.tsx
+- Old sentinelScoreLabel function removed from
+  command-center.tsx if present there
+
+BULK RESCORE CHECKS:
+- /api/admin/rescore-leads processes max 1,000 leads at once
+- Runs sequentially not in parallel
+- Never crashes if a single lead fails to rescore
+- Button on calibration page shows result message
+  after completion
+
+After all changes hit "Rescore All Leads" on the
+calibration page to apply the new formula to all
+existing leads immediately.
+
+The new score for a 2021 Tacoma TRD Pro 4WD listed at
+$28,000 with motivationScore 75, freshly posted, low
+local supply should score in the 72-82 range.
+
+The new score for a 2015 Chrysler 200 listed at $18,000
+(above retail) with motivationScore 30, 45 days old,
+high local inventory should score in the 20-35 range.
+
+These two test cases demonstrate the system is working
+correctly — the Tacoma is a real deal, the 200 is not.

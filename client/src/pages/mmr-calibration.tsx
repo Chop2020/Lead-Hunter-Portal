@@ -9,6 +9,7 @@ import { queryClient } from "@/lib/queryClient";
 import {
   BarChart2, TrendingUp, DollarSign, Award, Database,
   Loader2, CheckCircle, AlertTriangle, ArrowUpRight, ArrowDownRight,
+  RefreshCw,
 } from "lucide-react";
 
 interface RecentDeal {
@@ -81,6 +82,23 @@ export default function MmrCalibration() {
   const { data, isLoading } = useQuery<CalibrationData>({ queryKey: ["/api/mmr/calibration"] });
   const [backfilling, setBackfilling] = useState(false);
   const [backfillResult, setBackfillResult] = useState<string | null>(null);
+  const [rescoring, setRescoring] = useState(false);
+  const [rescoreResult, setRescoreResult] = useState<string | null>(null);
+
+  const handleRescore = async () => {
+    setRescoring(true);
+    setRescoreResult(null);
+    try {
+      const res = await fetch("/api/admin/rescore-leads", { method: "POST" });
+      const d = await res.json();
+      setRescoreResult(d.message);
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+    } catch {
+      setRescoreResult("Rescore failed — check console");
+    } finally {
+      setRescoring(false);
+    }
+  };
 
   const handleBackfill = async () => {
     setBackfilling(true);
@@ -111,6 +129,12 @@ export default function MmrCalibration() {
               : <><Database className="w-3.5 h-3.5 mr-1.5" />Backfill MMR on Existing Leads</>}
           </Button>
           {backfillResult && <span className="text-xs text-emerald-400">{backfillResult}</span>}
+          <Button variant="outline" size="sm" onClick={handleRescore} disabled={rescoring} data-testid="button-rescore-leads">
+            {rescoring
+              ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Rescoring...</>
+              : <><RefreshCw className="w-3.5 h-3.5 mr-1.5" />Rescore All Leads (New Formula)</>}
+          </Button>
+          {rescoreResult && <span className="text-xs text-emerald-400">{rescoreResult}</span>}
         </div>
       </div>
 

@@ -42,8 +42,8 @@ import {
   TrendingUp,
   TrendingDown,
   Target,
-  ShieldAlert,
   Crosshair,
+  ChevronDown,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -495,10 +495,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
             </div>
 
             {detailLead.dealScore != null && (
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Deal Score</span>
-                <DealScoreBar score={detailLead.dealScore} breakdown={detailLead.dealScoreBreakdown} />
-              </div>
+              <DealIntelCard lead={detailLead} breakdown={detailLead.dealScoreBreakdown} />
             )}
 
             {detailLead.motivationScore != null && (
@@ -1287,35 +1284,179 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   );
 }
 
-function sentinelScoreLabel(score: number | null): { label: string; cls: string } {
-  if (score == null) return { label: "—", cls: "bg-zinc-700/40 text-zinc-400 border-zinc-600/30" };
-  if (score >= 75) return { label: "HIGH VALUE", cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" };
-  if (score >= 60) return { label: "STRONG", cls: "bg-blue-500/20 text-blue-300 border-blue-500/30" };
-  if (score >= 45) return { label: "WATCH", cls: "bg-amber-500/20 text-amber-300 border-amber-500/30" };
-  return { label: "WEAK", cls: "bg-red-500/20 text-red-400 border-red-500/30" };
+function dealIntelLabel(score: number | null): {
+  label: string; shortLabel: string; color: string;
+  bgColor: string; borderColor: string; emoji: string;
+} {
+  if (score === null || score === undefined) return {
+    label: "Scoring…", shortLabel: "—", color: "text-muted-foreground",
+    bgColor: "bg-zinc-700/20", borderColor: "border-zinc-600/30", emoji: "⏳",
+  };
+  if (score >= 80) return {
+    label: "Buy Now", shortLabel: "BUY", color: "text-emerald-300",
+    bgColor: "bg-emerald-500/20", borderColor: "border-emerald-500/40", emoji: "🎯",
+  };
+  if (score >= 68) return {
+    label: "Strong Buy", shortLabel: "STRONG", color: "text-blue-300",
+    bgColor: "bg-blue-500/20", borderColor: "border-blue-500/40", emoji: "⚡",
+  };
+  if (score >= 55) return {
+    label: "Consider", shortLabel: "CONSIDER", color: "text-amber-300",
+    bgColor: "bg-amber-500/20", borderColor: "border-amber-500/40", emoji: "👀",
+  };
+  if (score >= 40) return {
+    label: "Watch", shortLabel: "WATCH", color: "text-orange-300",
+    bgColor: "bg-orange-500/20", borderColor: "border-orange-500/40", emoji: "⏸",
+  };
+  return {
+    label: "Pass", shortLabel: "PASS", color: "text-red-400",
+    bgColor: "bg-red-500/20", borderColor: "border-red-500/40", emoji: "❌",
+  };
 }
 
-// ── Sniper Meter — thresholds aligned with MMR verdict to prevent contradictions ──
-function calcSniperScore(lead: Lead, mmr?: MmrResult | null): { score: number; verdict: string; cls: string } | null {
-  const price = lead.price;
-  const retail =
-    (lead as any).mmrRetailAtTime ||
-    mmr?.retail ||
-    (lead as any).adjMmrManual ||
-    (lead as any).retailCeiling ||
-    (lead as any).marketValue ||
-    (lead as any).estimateHigh;
-  if (!price || !retail || retail <= 0) return null;
-  const score = Math.round((price / retail) * 100);
-  // Thresholds match MMR verdict breakpoints exactly:
-  // score < 75  → price/retail < 75%  → gap > 25% → MMR "SNIPE IT"
-  // score < 85  → price/retail < 85%  → gap > 15% → MMR "GOOD DEAL"
-  // score < 95  → price/retail < 95%  → gap >  5% → MMR "FAIR"
-  // score >= 95 → gap < 5%                         → MMR "RISK"
-  if (score < 75) return { score, verdict: "SNIPE IT",  cls: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" };
-  if (score < 85) return { score, verdict: "GOOD DEAL", cls: "bg-blue-500/20 text-blue-300 border-blue-500/40" };
-  if (score < 95) return { score, verdict: "FAIR",      cls: "bg-amber-500/20 text-amber-300 border-amber-500/40" };
-  return { score, verdict: "RISK", cls: "bg-red-500/20 text-red-400 border-red-500/40" };
+function ScoreBreakdownLine({ score, breakdown: breakdownJson }: { score: number; breakdown: string | null }) {
+  let bd: any = null;
+  try { if (breakdownJson) bd = JSON.parse(breakdownJson); } catch {}
+  if (!bd) return null;
+  return (
+    <div className="pl-6 flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
+      {bd.gapPct !== null && bd.gapPct !== undefined && (
+        <span className={
+          bd.gapPct >= 15 ? "text-emerald-400" :
+          bd.gapPct >= 5  ? "text-blue-400" :
+          bd.gapPct >= 0  ? "text-amber-400" : "text-red-400"
+        }>
+          {bd.gapPct >= 0 ? `↓${bd.gapPct}% below retail` : `↑${Math.abs(bd.gapPct)}% above retail`}
+        </span>
+      )}
+      {bd.bonuses?.slice(0, 2).map((b: string, i: number) => (
+        <span key={i} className="text-emerald-400/70">+{b}</span>
+      ))}
+      {bd.penalties?.slice(0, 1).map((p: string, i: number) => (
+        <span key={i} className="text-red-400/70">-{p}</span>
+      ))}
+    </div>
+  );
+}
+
+function DealIntelCard({ lead, breakdown: breakdownJson }: { lead: Lead; breakdown?: string | null }) {
+  const [expanded, setExpanded] = useState(false);
+  const intel = dealIntelLabel(lead.dealScore ?? null);
+  let bd: any = null;
+  try { if (breakdownJson) bd = JSON.parse(breakdownJson); } catch {}
+
+  return (
+    <div className={`rounded-md border p-3 space-y-2 ${intel.bgColor} ${intel.borderColor}`}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">{intel.emoji}</span>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className={`text-lg font-bold font-mono ${intel.color}`}>{lead.dealScore}</span>
+              <span className={`text-sm font-bold uppercase ${intel.color}`}>{intel.label}</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">Deal Intelligence Score</p>
+          </div>
+        </div>
+        <button
+          onClick={() => setExpanded(!expanded)}
+          className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
+        >
+          {expanded ? "Hide" : "Why?"}
+          <ChevronDown className={`w-3 h-3 transition-transform ${expanded ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+
+      <div className="h-2 rounded-full bg-black/20 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all ${
+            (lead.dealScore ?? 0) >= 80 ? "bg-emerald-500" :
+            (lead.dealScore ?? 0) >= 68 ? "bg-blue-500" :
+            (lead.dealScore ?? 0) >= 55 ? "bg-amber-500" :
+            (lead.dealScore ?? 0) >= 40 ? "bg-orange-500" : "bg-red-500"
+          }`}
+          style={{ width: `${lead.dealScore ?? 0}%` }}
+        />
+      </div>
+
+      {bd?.gapPct !== null && bd?.gapPct !== undefined && (
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Price vs retail:</span>
+          <span className={`font-bold font-mono ${
+            bd.gapPct >= 20 ? "text-emerald-400" :
+            bd.gapPct >= 10 ? "text-blue-400" :
+            bd.gapPct >= 0  ? "text-amber-400" : "text-red-400"
+          }`}>
+            {bd.gapPct >= 0 ? `↓ ${bd.gapPct}% below retail` : `↑ ${Math.abs(bd.gapPct)}% above retail`}
+            {bd.mmrRetail && (
+              <span className="text-muted-foreground font-normal ml-1">
+                (retail ~${bd.mmrRetail.toLocaleString()})
+              </span>
+            )}
+          </span>
+        </div>
+      )}
+
+      {expanded && bd && (
+        <div className="space-y-2 border-t border-white/10 pt-2">
+          <div className="space-y-1.5">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Score Breakdown</p>
+            {[
+              { label: "Price vs MMR",      pts: bd.priceComponent,        max: 45 },
+              { label: "Seller Motivation", pts: bd.motivationComponent,   max: 35 },
+              { label: "Cross-Platform",    pts: bd.crossListingComponent, max: 15 },
+              { label: "Listing Freshness", pts: bd.freshnessComponent,    max: 10 },
+              { label: "Inventory Pressure",pts: bd.inventoryComponent,    max: 10 },
+              { label: "Condition Signals", pts: bd.conditionComponent,    max: 5  },
+              { label: "Flip Velocity",     pts: bd.velocityComponent,     max: 5  },
+            ].map(row => (
+              <div key={row.label} className="space-y-0.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">{row.label}</span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {row.pts}<span className="text-muted-foreground font-normal">/{row.max}</span>
+                  </span>
+                </div>
+                <div className="h-1 rounded-full bg-black/20 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${
+                      (row.pts / row.max) >= 0.7 ? "bg-emerald-500" :
+                      (row.pts / row.max) >= 0.4 ? "bg-blue-500" :
+                      (row.pts / row.max) >= 0.2 ? "bg-amber-500" : "bg-red-500"
+                    }`}
+                    style={{ width: `${(row.pts / row.max) * 100}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          {bd.bonuses?.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Positive Signals</p>
+              {bd.bonuses.map((b: string, i: number) => (
+                <div key={i} className="flex items-center gap-1.5 text-xs text-emerald-400"><span>✓</span><span>{b}</span></div>
+              ))}
+            </div>
+          )}
+          {bd.penalties?.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Negative Signals</p>
+              {bd.penalties.map((p: string, i: number) => (
+                <div key={i} className="flex items-center gap-1.5 text-xs text-red-400"><span>✗</span><span>{p}</span></div>
+              ))}
+            </div>
+          )}
+          <div className="text-[10px] text-muted-foreground border-t border-white/10 pt-1.5">
+            MMR source: {
+              bd.estimateSource === "stamped_mmr" ? "Stamped at scrape time ✓" :
+              bd.estimateSource === "live_mmr"    ? "Live calculation" :
+              "No MMR data available"
+            }
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── HiBid auction urgency — prefers auction end time over scrape time ──────────
@@ -1349,8 +1490,6 @@ function LeadCard({
   onPromote: () => void; isPromoting: boolean; isPromoted: boolean;
 }) {
   const mmr = useMmr(lead);
-  const sentinel = sentinelScoreLabel(lead.dealScore ?? null);
-  const sniper = calcSniperScore(lead, mmr);
   const urgency = (lead.source === "hibid" || lead.source === "carsandbids")
     ? hibidUrgencyBadge(
         (lead as any).createdAt ?? null,
@@ -1381,21 +1520,27 @@ function LeadCard({
               <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             )}
             <span className="text-sm font-medium">{lead.title}</span>
+            {(() => {
+              const intel = dealIntelLabel(lead.dealScore ?? null);
+              return (
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-bold ${intel.bgColor} ${intel.borderColor} ${intel.color}`}
+                  title={`Deal Intelligence Score: ${lead.dealScore ?? "—"}/100`}
+                  data-testid={`badge-deal-intel-${lead.id}`}
+                >
+                  <span>{intel.emoji}</span>
+                  <span>{lead.dealScore ?? "—"}</span>
+                  <span className="opacity-70">·</span>
+                  <span>{intel.shortLabel}</span>
+                </div>
+              );
+            })()}
             {lead.motivationScore != null && lead.motivationScore > 85 && (
-              <Badge className="bg-emerald-600 text-white text-xs shrink-0" data-testid={`badge-high-intent-${lead.id}`}>
+              <Badge className="bg-emerald-600/80 text-white text-[10px] shrink-0 px-1.5 py-0" data-testid={`badge-high-intent-${lead.id}`}>
                 <Zap className="w-3 h-3 mr-0.5" />
                 High Intent
               </Badge>
             )}
-            <Badge
-              variant="outline"
-              className={`text-[10px] px-1.5 py-0 shrink-0 font-mono font-bold ${sentinel.cls}`}
-              data-testid={`badge-sentinel-score-${lead.id}`}
-              title={`Sentinel Score: ${lead.dealScore ?? "N/A"}`}
-            >
-              <ShieldAlert className="w-2.5 h-2.5 mr-0.5 inline" />
-              {lead.dealScore != null ? `${lead.dealScore} ${sentinel.label}` : "SCORING…"}
-            </Badge>
             {lead.source && lead.source !== "MANUAL_IMPORT" && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0" data-testid={`badge-source-${lead.id}`}>
                 {lead.source === "facebook" ? "FB Marketplace" : lead.source === "craigslist" ? "CL" : lead.source === "reddit" ? "Reddit" : lead.source === "offerup" ? "OfferUp" : lead.source === "hibid" ? "HiBid" : lead.source === "carsandbids" ? "C&B" : lead.source}
@@ -1404,16 +1549,6 @@ function LeadCard({
             {lead.source === "MANUAL_IMPORT" && (
               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0 bg-orange-500/20 text-orange-300 border-orange-500/30" data-testid={`badge-source-${lead.id}`}>
                 MANUAL IMPORT
-              </Badge>
-            )}
-            {sniper && (
-              <Badge
-                variant="outline"
-                className={`text-[10px] px-1.5 py-0 shrink-0 font-bold ${sniper.cls}`}
-                data-testid={`badge-sniper-score-${lead.id}`}
-                title={`Sniper Score: ${sniper.score}% of retail — ${sniper.verdict}`}
-              >
-                🎯 {sniper.score}%
               </Badge>
             )}
             {urgency && (
@@ -1464,10 +1599,8 @@ function LeadCard({
         </div>
       </div>
 
-      {lead.dealScore != null ? (
-        <div className="pl-6">
-          <DealScoreBar score={lead.dealScore} breakdown={lead.dealScoreBreakdown} />
-        </div>
+      {lead.dealScore != null && lead.dealScoreBreakdown ? (
+        <ScoreBreakdownLine score={lead.dealScore} breakdown={lead.dealScoreBreakdown} />
       ) : lead.motivationScore != null ? (
         <div className="pl-6">
           <MotivationBar score={lead.motivationScore} />

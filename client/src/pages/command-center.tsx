@@ -432,6 +432,36 @@ function LeafletMap({ leads }: { leads: ArbitrageLead[] }) {
   return <div ref={mapRef} className="w-full h-full rounded-lg" data-testid="leaflet-map" />;
 }
 
+function dealIntelLabel(score: number | null): {
+  label: string; shortLabel: string; color: string;
+  bgColor: string; borderColor: string; emoji: string;
+} {
+  if (score === null || score === undefined) return {
+    label: "Scoring…", shortLabel: "—", color: "text-muted-foreground",
+    bgColor: "bg-zinc-700/20", borderColor: "border-zinc-600/30", emoji: "⏳",
+  };
+  if (score >= 80) return {
+    label: "Buy Now", shortLabel: "BUY", color: "text-emerald-300",
+    bgColor: "bg-emerald-500/20", borderColor: "border-emerald-500/40", emoji: "🎯",
+  };
+  if (score >= 68) return {
+    label: "Strong Buy", shortLabel: "STRONG", color: "text-blue-300",
+    bgColor: "bg-blue-500/20", borderColor: "border-blue-500/40", emoji: "⚡",
+  };
+  if (score >= 55) return {
+    label: "Consider", shortLabel: "CONSIDER", color: "text-amber-300",
+    bgColor: "bg-amber-500/20", borderColor: "border-amber-500/40", emoji: "👀",
+  };
+  if (score >= 40) return {
+    label: "Watch", shortLabel: "WATCH", color: "text-orange-300",
+    bgColor: "bg-orange-500/20", borderColor: "border-orange-500/40", emoji: "⏸",
+  };
+  return {
+    label: "Pass", shortLabel: "PASS", color: "text-red-400",
+    bgColor: "bg-red-500/20", borderColor: "border-red-500/40", emoji: "❌",
+  };
+}
+
 function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVin, selected, onSelect }: {
   lead: ArbitrageLead;
   isSelected: boolean;
@@ -506,6 +536,18 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
             </p>
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
+            {(() => {
+              const intel = dealIntelLabel((lead as any).dealScore ?? null);
+              return (
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${intel.bgColor} ${intel.borderColor} ${intel.color}`}
+                  title={`Deal Intelligence Score: ${(lead as any).dealScore ?? "—"}/100`}
+                  data-testid={`badge-deal-intel-feed-${lead.id}`}
+                >
+                  {intel.emoji} {(lead as any).dealScore ?? "—"} {intel.shortLabel}
+                </span>
+              );
+            })()}
             <Badge className={`text-[10px] ${
               isFlip ? "bg-green-500 text-white" : isSafe ? "bg-yellow-500 text-black" : "bg-red-500/80 text-white"
             }`}>
