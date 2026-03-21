@@ -20,7 +20,9 @@ Navigation uses a collapsible sidebar organized into groups: HUNT, INTELLIGENCE,
 -   **Live Inspection Tool & Legal Engine**: Mobile-optimized for on-site inspections, with real-time offer adjustments, digital signature, and automatic Bill of Sale PDF generation.
 -   **Sentinel (Command Center)**: A split-pane interface providing real-time lead feeds, detailed lead intelligence, an interactive map, and monitoring.
 -   **Financial & Paperwork**: Includes ADJ MMR Override, Florida-specific Finance Engine, Dealer Profiles, and PDF generation for sales documents.
--   **Field Valuation Tool (`/quick-scan`)**: Mobile-first auction tool with VIN scanning, manual entry with offline MMR calculation, and a field log for comparison and reporting.
+-   **Field Valuation Tool (`/quick-scan`)**: Mobile-first auction tool with VIN scanning, manual entry with offline MMR calculation, field log, and live session integration — "Add to Session" button saves directly to DB when a session is active.
+-   **Auction Session Management (`/auction-sessions`, `/auction-sessions/:id`)**: Full auction session lifecycle — create/manage auction houses (name, location, type, color tag), create dated sessions linked to houses, log vehicles per session via Quick Scan, record outcomes (Bought/Passed/Outbid/No Sale) with actual sale prices, auto-calculate MMR variance, import bought vehicles as leads. Session history grouped by auction house with accuracy stats.
+-   **Session Selector Component**: Dropdown panel shown in Quick Scan header for creating or switching sessions without leaving the scanning flow.
 -   **Auction Day Report (`/field-report`)**: Post-auction analysis page summarizing logged vehicles, accuracy, and key insights.
 -   **Search & Discovery**: Features saved search profiles, mobile-optimized Quick Scan for VINs, and Retail Checker for competitor values.
 -   **Public Sell Wizard (`/sell`)**: A 3-step mobile wizard for private sellers, offering plate/VIN/YMM entry, mileage/condition/competitor offer, photo upload with AI damage scan, and an instant guaranteed cash offer display.

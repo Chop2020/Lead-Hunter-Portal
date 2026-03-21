@@ -9,8 +9,10 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Zap, Search, ClipboardList, RotateCcw,
   ChevronDown, Check, TrendingUp,
-  Gavel, BarChart2,
+  Gavel, BarChart2, Plus, Loader2, Calendar,
 } from "lucide-react";
+import { SessionSelector } from "@/components/session-selector";
+import { queryClient } from "@/lib/queryClient";
 
 export default function QuickScan() {
   const [, setLocation] = useLocation();
@@ -34,6 +36,10 @@ export default function QuickScan() {
 
   const [logDialogOpen, setLogDialogOpen] = useState(false);
   const [actualSaleInput, setActualSaleInput] = useState("");
+
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const [activeSessionName, setActiveSessionName] = useState("");
+  const [savingToSession, setSavingToSession] = useState(false);
 
   useEffect(() => {
     const today = new Date().toDateString();
@@ -163,6 +169,51 @@ export default function QuickScan() {
     toast({ title: "Logged", description: result.vehicle });
   };
 
+  const handleAddToSession = async () => {
+    if (!result || !activeSessionId) return;
+    setSavingToSession(true);
+    try {
+      const res = await fetch(`/api/auction-sessions/${activeSessionId}/vehicles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          year:            parseInt(year),
+          make,
+          model,
+          trim:            trim || null,
+          mileage:         parseInt(mileage),
+          vin:             vin || null,
+          askingPrice:     askingPrice ? parseInt(askingPrice) : null,
+          mmrWholesale:    result.mmr.mmr,
+          mmrRetail:       result.mmr.retail,
+          mmrLow:          result.mmr.low,
+          mmrHigh:         result.mmr.high,
+          maxBid:          result.maxBid,
+          mmrVerdict:      result.mmr.verdict,
+          mmrVerdictLabel: result.mmr.verdictLabel,
+          flipNetProfit:   result.flip?.netProfit ?? null,
+          flipVerdict:     result.flip?.verdictLabel ?? null,
+          conditionGrade:  result.mmr.conditionGrade,
+          trimBoost:       result.mmr.trimBoost,
+          driveBoost:      result.mmr.driveBoost,
+          engineBoost:     result.mmr.engineBoost,
+          isHot:           result.mmr.verdict === "snipe" ? 1 : 0,
+        }),
+      });
+      const data = await res.json();
+      if (data.id) {
+        toast({ title: "Added to session", description: `${year} ${make} ${model} → ${activeSessionName}` });
+        handleLogResult(null);
+        handleReset();
+        queryClient.invalidateQueries({ queryKey: ["/api/auction-sessions"] });
+      }
+    } catch (err: any) {
+      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingToSession(false);
+    }
+  };
+
   const tabs = [
     { id: "vin" as const, label: "VIN Scan", icon: Search },
     { id: "manual" as const, label: "Manual", icon: Zap },
@@ -185,6 +236,25 @@ export default function QuickScan() {
             Offline-capable
           </Badge>
         </div>
+
+        {/* Session selector */}
+        <div className="px-0 pb-2 max-w-lg mx-auto">
+          <SessionSelector
+            selectedSessionId={activeSessionId}
+            onSessionSelect={(id, name) => {
+              setActiveSessionId(id);
+              setActiveSessionName(name);
+            }}
+          />
+        </div>
+
+        {/* Active session banner */}
+        {activeSessionId && (
+          <div className="flex items-center gap-2 max-w-lg mx-auto mb-1 px-1">
+            <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+            <span className="text-xs text-primary font-medium truncate">Active: {activeSessionName}</span>
+          </div>
+        )}
 
         {/* Tab switcher */}
         <div className="flex max-w-lg mx-auto">
@@ -592,16 +662,32 @@ export default function QuickScan() {
 
                   {/* Action buttons */}
                   <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setLogDialogOpen(true)}
-                      className="text-xs h-11"
-                      data-testid="button-log-vehicle"
-                    >
-                      <ClipboardList className="w-3.5 h-3.5 mr-1.5" />
-                      Log This Vehicle
-                    </Button>
+                    {activeSessionId ? (
+                      <Button
+                        size="sm"
+                        onClick={handleAddToSession}
+                        disabled={savingToSession}
+                        className="text-xs h-11"
+                        data-testid="button-add-to-session"
+                      >
+                        {savingToSession ? (
+                          <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Saving...</>
+                        ) : (
+                          <><Plus className="w-3.5 h-3.5 mr-1.5" />Add to Session</>
+                        )}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setLogDialogOpen(true)}
+                        className="text-xs h-11"
+                        data-testid="button-log-vehicle"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 mr-1.5" />
+                        Log Vehicle
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"

@@ -12,8 +12,8 @@ import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 import { extractVinFromText } from "./lib/vin-extractor";
 import { calcMmr as calcMmrServer } from "./lib/mmr-engine";
 import { db } from "./storage";
-import { leads as leadsTable } from "@shared/schema";
-import { eq, isNull, isNotNull, and } from "drizzle-orm";
+import { leads as leadsTable, auctionHouses, auctionSessions, sessionVehicles } from "@shared/schema";
+import { eq, isNull, isNotNull, and, sql } from "drizzle-orm";
 
 const connectedClients = new Set<WebSocket>();
 
@@ -7945,6 +7945,243 @@ print(json.dumps(r, default=str))
     } catch (err: any) {
       res.status(500).json({ message: "Unable to calculate offer. Please try again." });
     }
+  });
+
+  // ── AUCTION HOUSES ────────────────────────────────────────────────────────
+  app.get("/api/auction-houses", async (_req, res) => {
+    const houses = await db.select().from(auctionHouses)
+      .where(eq(auctionHouses.isActive, 1))
+      .orderBy(sql`last_visited DESC NULLS LAST, name ASC`);
+    res.json(houses);
+  });
+
+  app.post("/api/auction-houses", async (req, res) => {
+    const { name, location, type, notes, color } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: "Name required" });
+    const [house] = await db.insert(auctionHouses).values({
+      name: name.trim(), location, type, notes, color: color || "#3b82f6",
+    }).returning();
+    res.json(house);
+  });
+
+  app.patch("/api/auction-houses/:id", async (req, res) => {
+    const [updated] = await db.update(auctionHouses).set(req.body)
+      .where(eq(auctionHouses.id, parseInt(req.params.id))).returning();
+    res.json(updated);
+  });
+
+  app.delete("/api/auction-houses/:id", async (req, res) => {
+    await db.update(auctionHouses).set({ isActive: 0 })
+      .where(eq(auctionHouses.id, parseInt(req.params.id)));
+    res.json({ success: true });
+  });
+
+  // ── AUCTION SESSIONS ──────────────────────────────────────────────────────
+  app.get("/api/auction-sessions", async (req, res) => {
+    const { limit } = req.query;
+    const sessions = await db.select({ session: auctionSessions, house: auctionHouses })
+      .from(auctionSessions)
+      .leftJoin(auctionHouses, eq(auctionSessions.auctionHouseId, auctionHouses.id))
+      .orderBy(sql`session_date DESC, auction_sessions.created_at DESC`)
+      .limit(parseInt(limit as string) || 50);
+    res.json(sessions);
+  });
+
+  app.get("/api/auction-sessions/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const [session] = await db.select().from(auctionSessions).where(eq(auctionSessions.id, id));
+    if (!session) return res.status(404).json({ error: "Session not found" });
+    const vehicles = await db.select().from(sessionVehicles)
+      .where(eq(sessionVehicles.sessionId, id))
+      .orderBy(sql`scanned_at ASC`);
+    const house = session.auctionHouseId
+      ? await db.select().from(auctionHouses).where(eq(auctionHouses.id, session.auctionHouseId)).limit(1)
+      : [];
+    res.json({ session, vehicles, house: house[0] || null });
+  });
+
+  app.post("/api/auction-sessions", async (req, res) => {
+    const { auctionHouseId, name, sessionDate, startTime, location, notes } = req.body;
+    if (!sessionDate) return res.status(400).json({ error: "Session date required" });
+    let sessionName = name;
+    if (!sessionName && auctionHouseId) {
+      const [house] = await db.select().from(auctionHouses)
+        .where(eq(auctionHouses.id, parseInt(auctionHouseId)));
+      if (house) {
+        const dateStr = new Date(sessionDate + "T12:00:00")
+          .toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        sessionName = `${house.name} · ${dateStr}`;
+      }
+    }
+    if (!sessionName) {
+      sessionName = new Date(sessionDate + "T12:00:00")
+        .toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    }
+    const [session] = await db.insert(auctionSessions).values({
+      auctionHouseId: auctionHouseId ? parseInt(auctionHouseId) : null,
+      name: sessionName, sessionDate, startTime, location, notes, status: "active",
+    }).returning();
+    if (auctionHouseId) {
+      await db.update(auctionHouses).set({
+        lastVisited: new Date().toISOString(),
+        visitCount: sql`visit_count + 1`,
+      }).where(eq(auctionHouses.id, parseInt(auctionHouseId)));
+    }
+    res.json(session);
+  });
+
+  app.patch("/api/auction-sessions/:id", async (req, res) => {
+    const [updated] = await db.update(auctionSessions).set(req.body)
+      .where(eq(auctionSessions.id, parseInt(req.params.id))).returning();
+    res.json(updated);
+  });
+
+  app.delete("/api/auction-sessions/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await db.delete(sessionVehicles).where(eq(sessionVehicles.sessionId, id));
+    await db.delete(auctionSessions).where(eq(auctionSessions.id, id));
+    res.json({ success: true });
+  });
+
+  // ── SESSION VEHICLES ──────────────────────────────────────────────────────
+  app.post("/api/auction-sessions/:id/vehicles", async (req, res) => {
+    const sessionId = parseInt(req.params.id);
+    const v = req.body;
+    const [vehicle] = await db.insert(sessionVehicles).values({
+      sessionId,
+      lotNumber:       v.lotNumber || null,
+      year:            v.year || null,
+      make:            v.make || null,
+      model:           v.model || null,
+      trim:            v.trim || null,
+      mileage:         v.mileage || null,
+      vin:             v.vin || null,
+      askingPrice:     v.askingPrice || null,
+      mmrWholesale:    v.mmrWholesale || null,
+      mmrRetail:       v.mmrRetail || null,
+      mmrLow:          v.mmrLow || null,
+      mmrHigh:         v.mmrHigh || null,
+      maxBid:          v.maxBid || null,
+      mmrVerdict:      v.mmrVerdict || null,
+      mmrVerdictLabel: v.mmrVerdictLabel || null,
+      flipNetProfit:   v.flipNetProfit || null,
+      flipVerdict:     v.flipVerdict || null,
+      conditionGrade:  v.conditionGrade ? Math.round(v.conditionGrade * 10) : null,
+      trimBoost:       v.trimBoost ? Math.round(v.trimBoost * 100) : null,
+      driveBoost:      v.driveBoost ? Math.round(v.driveBoost * 100) : null,
+      engineBoost:     v.engineBoost ? Math.round(v.engineBoost * 100) : null,
+      notes:           v.notes || null,
+      isHot:           v.isHot ? 1 : 0,
+      scannedAt:       new Date().toISOString(),
+    }).returning();
+    await db.update(auctionSessions).set({ vehicleCount: sql`vehicle_count + 1` })
+      .where(eq(auctionSessions.id, sessionId));
+    res.json(vehicle);
+  });
+
+  app.patch("/api/session-vehicles/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const { outcome, actualSalePrice, outcomeBidAmount, notes } = req.body;
+    let mmrVariance = null;
+    if (actualSalePrice) {
+      const [existing] = await db.select().from(sessionVehicles).where(eq(sessionVehicles.id, id));
+      if (existing?.mmrWholesale) {
+        mmrVariance = Math.round(((existing.mmrWholesale - actualSalePrice) / existing.mmrWholesale) * 100);
+      }
+    }
+    const updateFields: any = {};
+    if (outcome !== undefined) updateFields.outcome = outcome;
+    if (actualSalePrice !== undefined) updateFields.actualSalePrice = actualSalePrice;
+    if (outcomeBidAmount !== undefined) updateFields.outcomeBidAmount = outcomeBidAmount;
+    if (notes !== undefined) updateFields.notes = notes;
+    if (mmrVariance !== null) updateFields.mmrVariance = mmrVariance;
+    const [updated] = await db.update(sessionVehicles).set(updateFields)
+      .where(eq(sessionVehicles.id, id)).returning();
+    if (updated.sessionId) {
+      const allVehicles = await db.select().from(sessionVehicles)
+        .where(eq(sessionVehicles.sessionId, updated.sessionId));
+      const boughtCount  = allVehicles.filter(v => v.outcome === "bought").length;
+      const passedCount  = allVehicles.filter(v => v.outcome === "passed").length;
+      const outbidCount  = allVehicles.filter(v => v.outcome === "outbid").length;
+      const withVar      = allVehicles.filter(v => v.mmrVariance !== null);
+      const avgVar       = withVar.length
+        ? Math.round(withVar.reduce((s, v) => s + (v.mmrVariance || 0), 0) / withVar.length)
+        : null;
+      await db.update(auctionSessions)
+        .set({ boughtCount, passedCount, outbidCount, avgMmrVariance: avgVar })
+        .where(eq(auctionSessions.id, updated.sessionId));
+    }
+    res.json(updated);
+  });
+
+  app.delete("/api/session-vehicles/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const [vehicle] = await db.select().from(sessionVehicles).where(eq(sessionVehicles.id, id));
+    await db.delete(sessionVehicles).where(eq(sessionVehicles.id, id));
+    if (vehicle?.sessionId) {
+      await db.update(auctionSessions).set({ vehicleCount: sql`vehicle_count - 1` })
+        .where(eq(auctionSessions.id, vehicle.sessionId));
+    }
+    res.json({ success: true });
+  });
+
+  app.post("/api/session-vehicles/:id/import-as-lead", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const [vehicle] = await db.select().from(sessionVehicles).where(eq(sessionVehicles.id, id));
+    if (!vehicle) return res.status(404).json({ error: "Vehicle not found" });
+    const [lead] = await db.insert(leadsTable).values({
+      title: `${vehicle.year} ${vehicle.make} ${vehicle.model}${vehicle.trim ? ` ${vehicle.trim}` : ""}`,
+      make:            vehicle.make,
+      model:           vehicle.model,
+      year:            vehicle.year,
+      mileage:         vehicle.mileage,
+      price:           vehicle.actualSalePrice || vehicle.askingPrice,
+      vin:             vehicle.vin,
+      source:          "AUCTION_IMPORT",
+      mmrAtTimeOfLead: vehicle.mmrWholesale,
+      mmrRetailAtTime: vehicle.mmrRetail,
+      isHot:           vehicle.isHot ? true : false,
+      dealScore:       vehicle.mmrVerdict === "snipe" ? 85
+                       : vehicle.mmrVerdict === "good" ? 70
+                       : vehicle.mmrVerdict === "fair" ? 50 : 30,
+    } as any).returning();
+    await db.update(sessionVehicles).set({ leadId: lead.id }).where(eq(sessionVehicles.id, id));
+    res.json({ success: true, leadId: lead.id, lead });
+  });
+
+  app.get("/api/auction-sessions/:id/report", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const [session] = await db.select().from(auctionSessions).where(eq(auctionSessions.id, id));
+    if (!session) return res.status(404).json({ error: "Not found" });
+    const vehicles = await db.select().from(sessionVehicles).where(eq(sessionVehicles.sessionId, id));
+    const house = session.auctionHouseId
+      ? await db.select().from(auctionHouses).where(eq(auctionHouses.id, session.auctionHouseId)).limit(1)
+      : [];
+    const withSalePrice = vehicles.filter(v => v.actualSalePrice !== null);
+    const withVariance  = vehicles.filter(v => v.mmrVariance !== null);
+    const avgVariance   = withVariance.length
+      ? Math.round(withVariance.reduce((s, v) => s + (v.mmrVariance || 0), 0) / withVariance.length)
+      : null;
+    const accurateCount = withVariance.filter(v => Math.abs(v.mmrVariance || 0) <= 8).length;
+    const totalPotentialProfit = vehicles.filter(v => v.flipNetProfit && v.flipNetProfit > 0)
+      .reduce((s, v) => s + (v.flipNetProfit || 0), 0);
+    const grades: Record<string, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
+    withVariance.forEach(v => {
+      const variance = v.mmrVariance || 0;
+      if (Math.abs(variance) <= 5)           grades.A++;
+      else if (variance > 5 && variance <= 10) grades.B++;
+      else if (variance > 10)                grades.C++;
+      else if (variance < -5 && variance >= -15) grades.D++;
+      else                                   grades.F++;
+    });
+    res.json({
+      session, house: house[0] || null,
+      totalVehicles: vehicles.length, withSalePrice: withSalePrice.length,
+      avgVariance, accurateCount,
+      accuracyRate: withVariance.length ? Math.round((accurateCount / withVariance.length) * 100) : null,
+      grades, boughtVehicles: vehicles.filter(v => v.outcome === "bought"),
+      totalPotentialProfit, vehicles,
+    });
   });
 
   return httpServer;

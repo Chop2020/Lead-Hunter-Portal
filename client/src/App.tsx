@@ -23,6 +23,8 @@ import Watchlist from "@/pages/watchlist";
 import MmrCalibration from "@/pages/mmr-calibration";
 import AuctionImporter from "@/pages/auction-importer";
 import FieldReport from "@/pages/field-report";
+import AuctionSessionsPage from "@/pages/auction-sessions";
+import SessionDetail from "@/pages/session-detail";
 import { useEffect } from "react";
 import { useLocation } from "wouter";
 import Sidebar from "@/components/sidebar";
@@ -49,6 +51,8 @@ function Router() {
       <Route path="/calibration" component={MmrCalibration} />
       <Route path="/auction" component={AuctionImporter} />
       <Route path="/field-report" component={FieldReport} />
+      <Route path="/auction-sessions" component={AuctionSessionsPage} />
+      <Route path="/auction-sessions/:id" component={SessionDetail} />
       <Route component={NotFound} />
     </Switch>
   );
