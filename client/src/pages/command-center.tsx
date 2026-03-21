@@ -495,11 +495,9 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
       <div className="p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <Link href={`/leads/${lead.id}`} onClick={(e) => e.stopPropagation()}>
-              <p className="text-sm font-semibold truncate hover:text-primary transition-colors" data-testid={`text-title-${lead.id}`}>
-                {lead.title || `${lead.year} ${lead.make} ${lead.model}`}
-              </p>
-            </Link>
+            <p className="text-sm font-semibold truncate" data-testid={`text-title-${lead.id}`}>
+              {lead.title || `${lead.year} ${lead.make} ${lead.model}`}
+            </p>
             <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span className="uppercase font-medium">{lead.source}</span>
               {lead.location && <span className="opacity-70">· {lead.location}</span>}
