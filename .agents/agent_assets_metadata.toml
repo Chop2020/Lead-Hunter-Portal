@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "YrArOKop9YlUv4-TnZYdq"
+uri = "file://FEATURES.txt"
+type = "text"
+title = "Lead Hunter — Full Feature List"

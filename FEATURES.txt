@@ -1,0 +1,347 @@
+====================================================================
+  LEAD HUNTER — FULL FEATURE LIST
+  FLCarbuys Car Dealership Portal
+====================================================================
+
+--------------------------------------------------------------------
+LEAD ACQUISITION — LEAD HUNTER
+--------------------------------------------------------------------
+- Real-time scraping from Craigslist (multi-area)
+- Facebook Marketplace scraping
+- OfferUp scraping with configurable price range (min/max)
+- HiBid auction scraping with multi-keyword support
+- Cars & Bids auction scraping
+- Reddit scraping
+- Multi-source selection with live source counter
+- Configurable search radius (10 / 25 / 50 / 100 / 250 / 500 miles)
+- Target area input (city-based)
+- Live hunting status with animated radar display
+- Real-time scrape log with status messages
+- Stop hunt mid-scrape
+- Saved search profiles (save & reload source/area/radius configs)
+- Auto-select latest completed scrape on page load
+- Scrape history panel with delete per scrape
+
+--------------------------------------------------------------------
+LEAD ACQUISITION — CLASSIC HUNTER
+--------------------------------------------------------------------
+- Craigslist scraping
+- Facebook Marketplace scraping
+- Hemmings scraping
+- ClassicCars.com scraping
+- Copart auction scraping
+- Bring a Trailer (BaT) scraping
+- Cars & Bids scraping
+- HiBid auction scraping with multi-keyword support
+- Era filter (Pre-War / Post-War / Muscle / Modern Classic / All)
+- Same radius, area, saved search, and log features as Lead Hunter
+
+--------------------------------------------------------------------
+LEAD INTELLIGENCE & SCORING
+--------------------------------------------------------------------
+- HOT lead classification (auto-flagged high-score leads)
+- Sentinel Score (0-100 deal quality score)
+- Deal score breakdown: motivation + price + age + bonuses/penalties
+- AI seller motivation scoring (GPT-4o-mini)
+- Price drop detection with drop count and percentage
+- Duplicate lead detection
+- VIN auto-extraction from listing text
+- Manual lead import with AI analysis
+- NHTSA recall scan stamped at scrape time
+- Watchlist system with deal alert notifications
+
+--------------------------------------------------------------------
+RECALL & SAFETY SYSTEM
+--------------------------------------------------------------------
+- Full NHTSA recall integration stamped at scrape time
+- 9 recall fields per lead:
+    recallCount, recallOpenCount, recallCriticalCount,
+    recallCompletedCount, recallSummary, recallCheckedAt,
+    recallCheckSource, hasCriticalRecall, recallMmrImpact
+- MMR deduction: 8% per critical recall, 3% per standard recall (max 25%)
+- Deal score penalty: up to -15 pts for open recalls
+- RecallBadge component (leads panel, pipeline)
+- RecallCard component (command center, appraisal tool)
+- RecallInline component (various views)
+- On-demand recall refresh: POST /api/leads/:id/refresh-recalls
+- Live recall lookup by YMM: GET /api/vehicle/recalls-by-ymmt
+- Bulk backfill: POST /api/admin/backfill-recalls
+- Backfill button on MMR Calibration Dashboard
+
+--------------------------------------------------------------------
+MMR ENGINE
+--------------------------------------------------------------------
+- Server-side MMR stamped at scrape time (never re-derived):
+    mmrAtTimeOfLead, mmrRetailAtTime, mmrConditionGrade
+- Client-side multi-tier wholesale valuation model:
+    - Segment-specific depreciation curves (EV / Truck-SUV / Luxury / Standard)
+    - Condition grade extraction
+    - Region-aware market indexing
+    - Dynamic retail margins
+    - DOM staleness penalties
+    - EV battery degradation penalties
+- Live regional data from VinAudit (ZIP-specific), confidence >= 50 overrides static table
+- Static FL regional multiplier fallback table
+- Regional fields per lead:
+    zipCode, regionalMarketValue, regionalRetailValue, regionalTradeIn,
+    regionalDataSource, regionalCompsCount, regionalAvgDOM, regionalAvgPrice,
+    regionalMinPrice, regionalMarketDaysSupply, regionalDataFetchedAt, regionalConfidence
+- On-demand regional refresh: POST /api/leads/:id/refresh-regional
+- Bulk regional backfill: POST /api/admin/backfill-regional
+- ZIP extraction utility with full FL city-to-ZIP mapping
+
+--------------------------------------------------------------------
+VALUATION & APPRAISAL TOOL
+--------------------------------------------------------------------
+- VIN scan (camera-based OCR via AI)
+- VIN decode via NHTSA vPIC (make, model, trim, body, engine, transmission, etc.)
+- Manual YMM entry fallback
+- AI market value estimate (wholesale, private party, retail)
+- ADJ MMR Override with condition grade selector
+- MSRP auto-lookup (NHTSA VIN decode or SerpAPI Google fallback)
+- Depreciation modeling with curve chart:
+    - Backward extrapolation to MSRP
+    - Forward 5-year projection
+    - Mileage multiplier (100k: -15%, 150k+: -28%)
+    - Accident deduction (-15%)
+    - One-owner premium (+5%)
+    - Analog Era floor (Lux/Analog vehicles 12+ years old)
+- Depreciation table (Now through +5yr)
+- Data confidence meter (HIGH / MEDIUM / LOW)
+- Retail scatter plot overlay on depreciation chart
+- FL DMA velocity map (1.05x–1.4x market multiplier by city)
+- Velocity / Burn Rate Engine:
+    - Monthly and daily burn rate
+    - Velocity score (1-10 dial)
+    - Exit strategy recommendation
+    - Days-to-breakeven countdown
+    - Profit expiry date
+- Strategy Map (12-month chart):
+    - MMR decay line
+    - Retail ceiling line
+    - Landed cost line
+    - Saturation penalty (>15 listings = -10% on 30-day MMR)
+    - Death date (margin exhaustion date)
+    - GREEN / YELLOW / RED strategy flag
+- Carvana / CarMax instant offer fetching
+- Live Spread sticky header (Net Profit, Velocity Score, Breakeven Days, Max Bid)
+- Spread Calculator:
+    - Bid price input
+    - Transport cost input
+    - Recon buffer input
+    - FL tax/title auto-calculation (6% state + 1% county surtax + $75.75 title)
+    - Dealer rep mode (flat fee, no tax)
+    - Landed cost breakdown
+    - Max Bid output
+- Condition adjustment panel:
+    - Repair line items (paint, glass, tires, mechanical, interior, etc.)
+    - Vehicle history deductions (owners, accidents, title status, flood, frame, airbag)
+    - Reliability Scout integration (NHTSA common issue checklist with cost estimates)
+- Auction Bid Calculator:
+    - Source: HiBid (15%), Cars & Bids (5%), Wholesale
+    - Buyer premium calculation
+    - Total deductions
+    - Hammer price fee breakdown (out-of-pocket total)
+- Auction Comps Section:
+    - Pulls completed HiBid/C&B auction sales from auction_comps table
+    - Filters by make, model, year range
+    - Displays sold price, date, source per comp
+- Local Market Comparisons (Craigslist area search via Apify)
+- RecallCard in appraisal (live NHTSA lookup by YMM)
+- NHTSA vehicle history section
+- Market Intel (Cars.com Days on Market and Liquidity Score)
+- Regional Heatmap (FL saturation by city)
+- Save appraisal / view saved appraisals
+- Print / Save as PDF
+- Share via SMS (formatted summary)
+- Push to Pipeline button (creates lead from appraisal)
+- Lead prefill banner (carries over asking price, photos, listing URL from Lead Hunter)
+- Guardrail banner (Tier 3 / High-Mileage advisory with risk factor badge)
+- VIN warning dialog (prompts when no VIN entered)
+
+--------------------------------------------------------------------
+AUCTION COMPS SYSTEM
+--------------------------------------------------------------------
+- auction_comps database table:
+    id, make, model, year, trim, soldPrice, source, auctionDate,
+    title, mileage, condition, url, imageUrl, createdAt
+- Auto-populated during HiBid scrapes (completed/sold lots only)
+- Auto-populated during Cars & Bids scrapes
+- API endpoint: GET /api/auction-comps?make=&model=&yearMin=&yearMax=
+- AuctionCompsSection component in Appraisal Tool
+- Storage methods: createAuctionComps, getAuctionComps, getRecentAuctionComps
+
+--------------------------------------------------------------------
+KANBAN PIPELINE
+--------------------------------------------------------------------
+- Drag-and-drop Kanban board
+- Stages: New / Triage / Contacted / Offer Made / Under Contract / Closed / Dead
+- Lead cards with price, score badge, source tag, HOT badge
+- RecallBadge on pipeline cards
+- Bulk status update
+
+--------------------------------------------------------------------
+SENTINEL COMMAND CENTER
+--------------------------------------------------------------------
+- Split-pane interface (lead feed + detail panel)
+- Real-time lead feed with WebSocket updates
+- Detailed lead intelligence panel
+- Interactive Leaflet map with color-coded location pins
+- Monitoring and system status
+
+--------------------------------------------------------------------
+DEALER COMMAND DASHBOARD
+--------------------------------------------------------------------
+- Consolidates Lead Hunter and Classic Hunter leads
+- Evaluation Grid:
+    - Profit spread
+    - Risk Factor
+    - Margin Meter
+- Triage Deal Sheet:
+    - AI damage tags
+    - Net Offer Calculator
+- Arbitrage Engine (highlights high-value deals)
+
+--------------------------------------------------------------------
+LIVE INSPECTION TOOL & LEGAL ENGINE
+--------------------------------------------------------------------
+- Mobile-optimized on-site inspection interface
+- Real-time offer adjustment
+- Digital signature capture
+- Automatic Bill of Sale PDF generation
+
+--------------------------------------------------------------------
+FIELD VALUATION TOOL — QUICK SCAN (/quick-scan)
+--------------------------------------------------------------------
+- Mobile-first auction lane tool
+- VIN scanning (camera OCR)
+- Manual VIN / YMM entry
+- Offline MMR calculation
+- Field log of scanned vehicles
+- Live session integration ("Add to Session" button)
+- Session-aware header
+
+--------------------------------------------------------------------
+AUCTION SESSION MANAGEMENT (/auction-sessions)
+--------------------------------------------------------------------
+- Create and manage auction houses (name, location, type, color tag)
+- Create dated sessions linked to auction houses
+- Log vehicles per session via Quick Scan
+- Record outcomes: Bought / Passed / Outbid / No Sale
+- Actual sale price entry
+- Auto-calculate MMR variance
+- Import bought vehicles as leads
+- Session history grouped by auction house
+- Accuracy stats per house / session
+
+--------------------------------------------------------------------
+AUCTION DAY REPORT (/field-report)
+--------------------------------------------------------------------
+- Post-auction summary page
+- Logged vehicles with outcomes
+- Accuracy analysis
+- Key insights panel
+
+--------------------------------------------------------------------
+BUSINESS INTELLIGENCE ENGINE
+--------------------------------------------------------------------
+- Flip Profit Estimator
+- MMR Heat Map (deal quality visualization)
+- Historical Accuracy Tracking (lead outcomes vs MMR predictions)
+- MMR Calibration Dashboard (with recall backfill button)
+- Auction Intel (score auction run lists against MMR)
+
+--------------------------------------------------------------------
+MARKET INTELLIGENCE & ANALYTICS
+--------------------------------------------------------------------
+- Reliability Scout (NHTSA common issue data by YMM)
+- Market Intelligence (Cars.com Days on Market + Liquidity Score)
+- Regional Velocity Engine (market days supply + decay prediction)
+- FL DMA velocity multipliers by city tier
+
+--------------------------------------------------------------------
+COMMUNICATION — SMS
+--------------------------------------------------------------------
+- Twilio SMS integration
+- Compose and send SMS from lead detail view
+- Pounce SMS Closer (automated follow-up)
+- Fast-Cash Offer automation
+- SMS history per lead
+
+--------------------------------------------------------------------
+PUBLIC SELL WIZARD (/sell)
+--------------------------------------------------------------------
+- 3-step mobile wizard for private sellers
+- Step 1: Plate / VIN / Year-Make-Model entry
+- Step 2: Mileage, condition, competitor offer entry
+- Step 3: Photo upload with AI damage scan
+- Instant guaranteed cash offer display
+
+--------------------------------------------------------------------
+WHOLESALE EXIT ENGINE
+--------------------------------------------------------------------
+- D2D (Dealer-to-Dealer) wholesale offer system
+- SMS blast to configurable dealer network
+- Standalone Streamlit tool (port 8000)
+- Node.js integrated version in main app
+
+--------------------------------------------------------------------
+AI & AUTOMATION
+--------------------------------------------------------------------
+- Vision AI damage detection (GPT-4o-mini image analysis)
+- AI VIN Scanner (OCR via camera)
+- AI seller motivation scoring
+- AI deal analysis (notes, condition summary)
+- Fast-Cash Offer automation
+- Pounce SMS Closer
+
+--------------------------------------------------------------------
+MAPPING
+--------------------------------------------------------------------
+- Interactive Leaflet map
+- Color-coded pins by deal score / lead type
+- Geocoding via Zippopotam.us
+
+--------------------------------------------------------------------
+SEARCH & DISCOVERY
+--------------------------------------------------------------------
+- Saved search profiles (name, area, radius, sources)
+- Quick Scan (mobile VIN scanner)
+- Retail Checker (competitor value lookup)
+
+--------------------------------------------------------------------
+FINANCIAL & PAPERWORK
+--------------------------------------------------------------------
+- ADJ MMR Override
+- Florida-specific Finance Engine
+- Dealer Profile management
+- PDF generation for sales documents (Bill of Sale, appraisal reports)
+
+--------------------------------------------------------------------
+GOOGLE SHEETS EXPORT
+--------------------------------------------------------------------
+- Export leads to Google Sheets via Google Sheets API integration
+
+--------------------------------------------------------------------
+STANDALONE PYTHON TOOLS
+--------------------------------------------------------------------
+- Realtime Valuation Graph (Streamlit + Plotly, port 8080)
+- Regional Velocity Engine (Streamlit, port 8090)
+- D2D Wholesale Exit Engine (Streamlit, port 8000)
+
+--------------------------------------------------------------------
+CORE TECH STACK
+--------------------------------------------------------------------
+Frontend:  React, TypeScript, Vite, shadcn/ui, Tailwind CSS,
+           wouter (routing), TanStack React Query, Recharts, Leaflet
+Backend:   Express 5, Node.js, TypeScript, WebSockets (ws)
+Database:  PostgreSQL, Drizzle ORM
+AI:        OpenAI GPT-4o-mini
+Scraping:  Apify (HiBid, Cars.com, Facebook, OfferUp, etc.)
+SMS:       Twilio
+Data APIs: NHTSA vPIC, SerpAPI, MarketCheck, VinAudit, Zippopotam.us
+Python:    Streamlit, Plotly, Twilio SDK, apify-client
+
+====================================================================
+  Total features documented: 150+
+====================================================================
