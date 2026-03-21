@@ -11,6 +11,8 @@ import { analyzeLeadsBatched } from "./ai-analysis";
 import { analyzeClassicLeadsBatched } from "./classic-ai-analysis";
 import { extractVinFromText } from "./lib/vin-extractor";
 import { calcMmr as calcMmrServer } from "./lib/mmr-engine";
+import { getRegionalMarketData, getRegionalMarketDataFast, type RegionalMarketResult } from "./lib/regional-market";
+import { cityToZip, extractState } from "./lib/zip-extractor";
 import { db } from "./storage";
 import { leads as leadsTable, auctionHouses, auctionSessions, sessionVehicles } from "@shared/schema";
 import { eq, isNull, isNotNull, and, sql } from "drizzle-orm";
@@ -675,6 +677,20 @@ async function processIncomingLeads(
       }
     }
 
+    // ── Stamp regional market data (VinAudit ZIP-specific) ──────────────────
+    let regionalData: RegionalMarketResult | null = null;
+    if (resolvedMake && resolvedModel && resolvedYear && resolvedMileage) {
+      try {
+        const locationText = item.dealerName || item.dealer_name || item.location || null;
+        regionalData = await getRegionalMarketDataFast(
+          resolvedMake, resolvedModel, resolvedYear, resolvedMileage,
+          locationText, vin || null,
+        );
+      } catch (err) {
+        // Non-fatal — lead still saves without regional data
+      }
+    }
+
     leadsToInsert.push({
       scrapeId,
       title,
@@ -706,6 +722,15 @@ async function processIncomingLeads(
       mmrAtTimeOfLead,
       mmrRetailAtTime,
       mmrConditionGrade,
+      zipCode:              regionalData?.zipCode              || null,
+      regionalMarketValue:  regionalData?.marketValue          || null,
+      regionalRetailValue:  regionalData?.retailValue          || null,
+      regionalTradeIn:      regionalData?.tradeInValue         || null,
+      regionalDataSource:   regionalData?.dataSource           || null,
+      regionalCompsCount:   regionalData?.compsCount           || null,
+      regionalAvgDOM:       regionalData?.avgDaysOnMarket      || null,
+      regionalDataFetchedAt: regionalData?.fetchedAt           || null,
+      regionalConfidence:   regionalData?.confidence           || null,
     });
   }
 
@@ -4109,6 +4134,89 @@ Return ONLY valid JSON.`;
         } catch { skipped++; }
       }
       res.json({ success: true, stamped, skipped, message: `Stamped ${stamped} leads, skipped ${skipped}` });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/admin/backfill-regional", async (_req: Request, res: Response) => {
+    try {
+      const unprocessed = await db.select().from(leadsTable).where(
+        and(
+          isNull(leadsTable.regionalMarketValue),
+          isNotNull(leadsTable.make),
+          isNotNull(leadsTable.model),
+          isNotNull(leadsTable.year),
+          isNotNull(leadsTable.mileage),
+        )
+      ).limit(200);
+
+      let stamped = 0, skipped = 0, noZip = 0;
+      for (const lead of unprocessed) {
+        try {
+          const locationText = lead.dealerName || null;
+          const regional = await getRegionalMarketDataFast(
+            lead.make!, lead.model!, lead.year!, lead.mileage!,
+            locationText, lead.vin || null,
+          );
+          if (!regional.zipCode) { noZip++; continue; }
+          await db.update(leadsTable).set({
+            zipCode:               regional.zipCode,
+            regionalMarketValue:   regional.marketValue,
+            regionalRetailValue:   regional.retailValue,
+            regionalTradeIn:       regional.tradeInValue,
+            regionalDataSource:    regional.dataSource,
+            regionalConfidence:    regional.confidence,
+            regionalDataFetchedAt: regional.fetchedAt,
+          }).where(eq(leadsTable.id, lead.id));
+          await new Promise(r => setTimeout(r, 150));
+          stamped++;
+        } catch { skipped++; }
+      }
+      res.json({
+        success: true, stamped, skipped, noZip,
+        message: `Regional data stamped on ${stamped} leads. ${noZip} had no ZIP code. ${skipped} failed.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ===== REGIONAL REFRESH =====
+
+  app.post("/api/leads/:id/refresh-regional", async (req: Request, res: Response) => {
+    const leadId = parseInt(req.params.id as string);
+    if (isNaN(leadId)) return res.status(400).json({ error: "Invalid lead ID" });
+    const [lead] = await db.select().from(leadsTable).where(eq(leadsTable.id, leadId)).limit(1);
+    if (!lead) return res.status(404).json({ error: "Lead not found" });
+    if (!lead.make || !lead.model || !lead.year || !lead.mileage) {
+      return res.status(400).json({ error: "Lead missing make/model/year/mileage" });
+    }
+    try {
+      const regional = await getRegionalMarketData(
+        lead.make, lead.model, lead.year, lead.mileage,
+        lead.dealerName || null, lead.vin || null,
+      );
+      await db.update(leadsTable).set({
+        zipCode:                  regional.zipCode,
+        regionalMarketValue:      regional.marketValue,
+        regionalRetailValue:      regional.retailValue,
+        regionalTradeIn:          regional.tradeInValue,
+        regionalDataSource:       regional.dataSource,
+        regionalCompsCount:       regional.compsCount,
+        regionalAvgDOM:           regional.avgDaysOnMarket,
+        regionalAvgPrice:         regional.avgListingPrice,
+        regionalMinPrice:         regional.minListingPrice,
+        regionalMarketDaysSupply: regional.marketDaysSupply,
+        regionalDataFetchedAt:    regional.fetchedAt,
+        regionalConfidence:       regional.confidence,
+      }).where(eq(leadsTable.id, leadId));
+      res.json({
+        success: true, regional,
+        message: regional.marketValue
+          ? `Regional data updated — ZIP: ${regional.zipCode}, Value: $${regional.marketValue.toLocaleString()}, Source: ${regional.dataSource}`
+          : "No regional data available for this location",
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

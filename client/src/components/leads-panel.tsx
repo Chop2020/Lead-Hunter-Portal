@@ -44,6 +44,7 @@ import {
   Target,
   Crosshair,
   ChevronDown,
+  RotateCcw,
 } from "lucide-react";
 
 interface LeadsPanelProps {
@@ -320,6 +321,26 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const comps = useComps(detailLead);
   const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
   const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
+  const [refreshingRegional, setRefreshingRegional] = useState(false);
+
+  const handleRefreshRegional = async () => {
+    if (!detailLead?.id) return;
+    setRefreshingRegional(true);
+    try {
+      const res = await fetch(`/api/leads/${detailLead.id}/refresh-regional`, { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        toast({ title: "Regional data updated", description: data.message });
+        queryClient.invalidateQueries({ queryKey: ["/api/scrapes", scrapeId, "leads"] });
+      } else {
+        toast({ title: "Refresh failed", description: data.error || "Unknown error", variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Refresh failed", description: err.message, variant: "destructive" });
+    } finally {
+      setRefreshingRegional(false);
+    }
+  };
 
   const recordOutcomeMutation = useMutation({
     mutationFn: async () => {
@@ -603,6 +624,25 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   </div>
                 )}
 
+                {detailMmr?.usedLiveRegional && (
+                  <div className="flex items-center gap-2 text-[10px] text-emerald-400 border-t border-primary/10 pt-1.5">
+                    <MapPin className="w-3 h-3" />
+                    <span>
+                      MMR anchored to live regional data
+                      {detailMmr.regionalZip && ` · ZIP ${detailMmr.regionalZip}`}
+                      {detailMmr.regionalConfidence > 0 && ` · ${detailMmr.regionalConfidence}% confidence`}
+                    </span>
+                  </div>
+                )}
+                {detailMmr && !detailMmr.usedLiveRegional && (
+                  <div className="text-[10px] text-muted-foreground border-t border-primary/10 pt-1.5 flex items-center gap-1">
+                    <span>Using static regional model</span>
+                    {(detailLead as any).zipCode && (
+                      <span className="text-primary">— click Refresh below for live ZIP data</span>
+                    )}
+                  </div>
+                )}
+
                 {detailLead.price && detailMmr.gap !== 0 && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
@@ -652,6 +692,137 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                 )}
               </div>
             )}
+
+            {/* Regional Market Data Card */}
+            <div className={`rounded border p-2.5 space-y-2 ${
+              (detailLead as any).regionalConfidence >= 60
+                ? "border-emerald-500/20 bg-emerald-500/5"
+                : (detailLead as any).regionalConfidence >= 30
+                ? "border-blue-500/20 bg-blue-500/5"
+                : "border-border bg-muted/10"
+            }`} data-testid="card-regional-market">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-3.5 h-3.5 text-primary" />
+                  <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Regional Market
+                    {(detailLead as any).zipCode && (
+                      <span className="ml-1 normal-case font-normal text-primary"> · ZIP {(detailLead as any).zipCode}</span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {(detailLead as any).regionalConfidence > 0 && (
+                    <span className={`text-[10px] font-medium ${
+                      (detailLead as any).regionalConfidence >= 60 ? "text-emerald-400"
+                      : (detailLead as any).regionalConfidence >= 30 ? "text-blue-400"
+                      : "text-muted-foreground"
+                    }`}>{(detailLead as any).regionalConfidence}% confidence</span>
+                  )}
+                  <button
+                    onClick={handleRefreshRegional}
+                    disabled={refreshingRegional}
+                    className="text-[10px] text-primary hover:underline flex items-center gap-0.5"
+                    data-testid="button-refresh-regional"
+                  >
+                    {refreshingRegional ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                    {refreshingRegional ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+              </div>
+
+              {(detailLead as any).regionalMarketValue ? (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Regional Wholesale</div>
+                    <div className="text-sm font-bold font-mono text-primary">${(detailLead as any).regionalMarketValue.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">{(detailLead as any).zipCode || "FL market"}</div>
+                  </div>
+                  {(detailLead as any).regionalRetailValue && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Regional Retail</div>
+                      <div className="text-sm font-bold font-mono text-emerald-400">${(detailLead as any).regionalRetailValue.toLocaleString()}</div>
+                    </div>
+                  )}
+                  {(detailLead as any).regionalTradeIn && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Trade-In</div>
+                      <div className="text-sm font-bold font-mono text-amber-400">${(detailLead as any).regionalTradeIn.toLocaleString()}</div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground text-center py-1">
+                  {(detailLead as any).zipCode
+                    ? "No regional data — click Refresh to fetch live ZIP data"
+                    : "No ZIP code found for this listing"}
+                </div>
+              )}
+
+              {(detailLead as any).regionalCompsCount > 0 && (
+                <div className="grid grid-cols-3 gap-2 text-center border-t border-white/10 pt-2">
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Active Listings</div>
+                    <div className={`text-sm font-bold font-mono ${
+                      (detailLead as any).regionalCompsCount <= 5 ? "text-emerald-400"
+                      : (detailLead as any).regionalCompsCount <= 15 ? "text-amber-400"
+                      : "text-red-400"
+                    }`}>{(detailLead as any).regionalCompsCount}</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {(detailLead as any).regionalCompsCount <= 5 ? "Low supply" : (detailLead as any).regionalCompsCount <= 15 ? "Normal" : "High supply"}
+                    </div>
+                  </div>
+                  {(detailLead as any).regionalAvgDOM && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Avg Days Listed</div>
+                      <div className={`text-sm font-bold font-mono ${
+                        (detailLead as any).regionalAvgDOM <= 20 ? "text-emerald-400"
+                        : (detailLead as any).regionalAvgDOM <= 40 ? "text-amber-400"
+                        : "text-red-400"
+                      }`}>{(detailLead as any).regionalAvgDOM}d</div>
+                      <div className="text-[10px] text-muted-foreground">real DOM</div>
+                    </div>
+                  )}
+                  {(detailLead as any).regionalAvgPrice && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Avg Ask Price</div>
+                      <div className="text-sm font-bold font-mono text-foreground">${(detailLead as any).regionalAvgPrice.toLocaleString()}</div>
+                      <div className="text-[10px] text-muted-foreground">active listings</div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(detailLead as any).regionalMarketDaysSupply && (
+                <div className={`flex items-center justify-between text-xs border-t border-white/10 pt-1.5 ${
+                  (detailLead as any).regionalMarketDaysSupply <= 30 ? "text-emerald-400"
+                  : (detailLead as any).regionalMarketDaysSupply <= 60 ? "text-amber-400"
+                  : "text-red-400"
+                }`}>
+                  <span>Market Days Supply:</span>
+                  <span className="font-bold font-mono">
+                    {(detailLead as any).regionalMarketDaysSupply} days
+                    <span className="font-normal text-muted-foreground ml-1">
+                      {(detailLead as any).regionalMarketDaysSupply <= 30 ? "· scarce — flip fast"
+                       : (detailLead as any).regionalMarketDaysSupply <= 60 ? "· normal market"
+                       : "· oversupplied — negotiate hard"}
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground border-t border-white/10 pt-1">
+                <span>Source: {
+                  (detailLead as any).regionalDataSource === "vinaudit_zip" ? "VinAudit (ZIP-adjusted)"
+                  : (detailLead as any).regionalDataSource?.includes("autodev") ? "Auto.dev live listings"
+                  : (detailLead as any).regionalDataSource?.includes("derived") ? "Derived from listings"
+                  : "Static table estimate"
+                }</span>
+                {(detailLead as any).regionalDataFetchedAt && (
+                  <span>Updated {new Date((detailLead as any).regionalDataFetchedAt).toLocaleDateString()}</span>
+                )}
+              </div>
+            </div>
 
             {comps && comps.count >= 2 && (
               <div className="space-y-2">

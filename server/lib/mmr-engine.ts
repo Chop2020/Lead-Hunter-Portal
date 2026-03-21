@@ -346,6 +346,11 @@ export interface MmrResult {
   trimBoost: number;
   driveBoost: number;
   engineBoost: number;
+  regionalSource: string;
+  regionalZip: string | null;
+  regionalConfidence: number;
+  regionalMarketValue: number | null;
+  usedLiveRegional: boolean;
 }
 
 export function extractConditionGrade(title: string, description: string): number {
@@ -455,6 +460,11 @@ export function calcMmr(
   location?: string | null,
   daysOnMarket?: number | null,
   trim?: string | null,
+  liveRegionalValue?: number | null,
+  liveRegionalRetail?: number | null,
+  liveRegionalSource?: string | null,
+  liveRegionalZip?: string | null,
+  liveRegionalConfidence?: number | null,
 ): MmrResult | null {
   try {
     if (!make || !model || !year || !mileage) return null;
@@ -522,8 +532,49 @@ export function calcMmr(
     const seasonKey = vType === "conv" ? "conv" : vType;
     val *= SEASONAL[mon]?.[seasonKey] ?? 1.0;
 
-    const regionalMultiplier = location ? getRegionalMultiplier(location, vType) : 1.0;
-    if (location) val *= regionalMultiplier;
+    // Regional market adjustment — Priority 1: Live data, Priority 2: Static table
+    let regionalSource      = "static_table";
+    let regionalZip: string | null = null;
+    let regionalConfidence  = 0;
+    let regionalMarketValue: number | null = null;
+    let usedLiveRegional    = false;
+    let regionalMult        = location ? getRegionalMultiplier(location, vType) : 1.0;
+
+    if (
+      liveRegionalValue &&
+      liveRegionalValue > 0 &&
+      liveRegionalConfidence &&
+      liveRegionalConfidence >= 50
+    ) {
+      const conditionAdjusted = liveRegionalValue * conditionMultiplier;
+      const mileageAdjusted   = conditionAdjusted - (mDiff / 1000) * mRate;
+      const staticVal         = val;
+      const liveDiff          = Math.abs(mileageAdjusted - staticVal) / Math.max(staticVal, 1);
+
+      if (liveDiff <= 0.40) {
+        val                 = Math.max(mileageAdjusted, 1500);
+        regionalSource      = liveRegionalSource || "live_vinaudit";
+        regionalZip         = liveRegionalZip    || null;
+        regionalConfidence  = liveRegionalConfidence;
+        regionalMarketValue = liveRegionalValue;
+        usedLiveRegional    = true;
+        regionalMult        = 1.0;
+      } else {
+        console.warn(
+          `Regional data outlier: live=$${liveRegionalValue} vs static=$${Math.round(staticVal)} ` +
+          `(${Math.round(liveDiff * 100)}% diff) — using static`,
+        );
+        val               *= regionalMult;
+        regionalSource     = "static_table_fallback";
+        regionalConfidence = 30;
+      }
+    } else {
+      val              *= regionalMult;
+      regionalSource    = "static_table";
+      regionalConfidence = 20;
+    }
+
+    const regionalMultiplier = regionalMult;
 
     if (vType === "ev" && age > 3) {
       const premiumEv = new Set(["Tesla","Lucid","Rivian","Polestar"]);
@@ -577,6 +628,11 @@ export function calcMmr(
       trimBoost,
       driveBoost,
       engineBoost,
+      regionalSource,
+      regionalZip,
+      regionalConfidence,
+      regionalMarketValue,
+      usedLiveRegional,
     };
   } catch {
     return null;

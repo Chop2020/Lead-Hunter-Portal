@@ -31,8 +31,6 @@ export function useMmr(lead: Lead): MmrResult | null {
         .filter(Boolean)
         .join(" ") || null,
       // Priority: raw listing text → scraped description → AI summary
-      // Raw listing text contains seller's own words with condition signals
-      // AI summaries are motivation analysis — not condition signals
       (lead as any).rawDescription
         ?? (lead as any).listingDescription
         ?? (lead as any).description
@@ -44,10 +42,18 @@ export function useMmr(lead: Lead): MmrResult | null {
         ?? null,
       daysOnMarket,
       (lead as any).trim ?? null,
+      // Live regional data — from DB, stamped at scrape time
+      (lead as any).regionalMarketValue  ?? null,
+      (lead as any).regionalRetailValue  ?? null,
+      (lead as any).regionalDataSource   ?? null,
+      (lead as any).zipCode              ?? null,
+      (lead as any).regionalConfidence   ?? null,
     );
   }, [
     lead.year, lead.make, lead.model, lead.mileage, lead.price,
     lead.mmrConditionGrade, lead.title, lead.aiReasoning, lead.dealerName,
     lead.createdAt, (lead as any).trim,
+    (lead as any).regionalMarketValue, (lead as any).regionalConfidence,
+    (lead as any).zipCode,
   ]);
 }

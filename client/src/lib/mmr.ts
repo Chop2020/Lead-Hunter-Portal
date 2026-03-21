@@ -346,6 +346,11 @@ export interface MmrResult {
   trimBoost: number;
   driveBoost: number;
   engineBoost: number;
+  regionalSource: string;
+  regionalZip: string | null;
+  regionalConfidence: number;
+  regionalMarketValue: number | null;
+  usedLiveRegional: boolean;
 }
 
 // TIER 1B — Condition grade extraction from listing text
@@ -465,6 +470,11 @@ export function calcMmr(
   location?: string | null,
   daysOnMarket?: number | null,
   trim?: string | null,
+  liveRegionalValue?: number | null,
+  liveRegionalRetail?: number | null,
+  liveRegionalSource?: string | null,
+  liveRegionalZip?: string | null,
+  liveRegionalConfidence?: number | null,
 ): MmrResult | null {
   if (!make || !model || !year || !mileage) return null;
 
@@ -539,11 +549,45 @@ export function calcMmr(
   const seasonKey = vType === "conv" ? "conv" : vType;
   val *= SEASONAL[mon]?.[seasonKey] ?? 1.0;
 
-  // TIER 1C — Regional market index
-  const regionalMultiplier = location ? getRegionalMultiplier(location, vType) : 1.0;
-  if (location) {
-    val *= regionalMultiplier;
+  // TIER 1C — Regional market index (live data takes priority over static table)
+  let regionalSource      = "static_table";
+  let regionalZip: string | null = null;
+  let regionalConfidence  = 0;
+  let regionalMarketValue: number | null = null;
+  let usedLiveRegional    = false;
+  let regionalMult        = location ? getRegionalMultiplier(location, vType) : 1.0;
+
+  if (
+    liveRegionalValue &&
+    liveRegionalValue > 0 &&
+    liveRegionalConfidence &&
+    liveRegionalConfidence >= 50
+  ) {
+    const conditionAdjusted = liveRegionalValue * conditionMultiplier;
+    const mileageAdjusted   = conditionAdjusted - (mDiff / 1000) * mRate;
+    const staticVal         = val;
+    const liveDiff          = Math.abs(mileageAdjusted - staticVal) / Math.max(staticVal, 1);
+
+    if (liveDiff <= 0.40) {
+      val                 = Math.max(mileageAdjusted, 1500);
+      regionalSource      = liveRegionalSource || "live_vinaudit";
+      regionalZip         = liveRegionalZip    || null;
+      regionalConfidence  = liveRegionalConfidence;
+      regionalMarketValue = liveRegionalValue;
+      usedLiveRegional    = true;
+      regionalMult        = 1.0;
+    } else {
+      val               *= regionalMult;
+      regionalSource     = "static_table_fallback";
+      regionalConfidence = 30;
+    }
+  } else {
+    if (location) val *= regionalMult;
+    regionalSource     = "static_table";
+    regionalConfidence = 20;
   }
+
+  const regionalMultiplier = regionalMult;
 
   // EV battery degradation penalty — make/model aware
   if (vType === "ev" && age > 3) {
@@ -602,5 +646,10 @@ export function calcMmr(
     trimBoost,
     driveBoost,
     engineBoost,
+    regionalSource,
+    regionalZip,
+    regionalConfidence,
+    regionalMarketValue,
+    usedLiveRegional,
   };
 }

@@ -1,0 +1,1374 @@
+I need to replace the static regional multiplier table in the MMR 
+engine with real live regional market data from VinAudit and 
+Auto.dev. The static multipliers (FL trucks = 1.05x etc) are 
+educated guesses. This prompt replaces them with real transaction 
+data anchored to actual ZIP codes.
+
+CONTEXT:
+- MMR engine: client/src/lib/mmr.ts + server/lib/mmr-engine.ts
+- VinAudit already integrated for history — key in VINAUDIT_API_KEY
+- Auto.dev already integrated — key in AUTODEV_API_KEY
+- server/lib/autodev.ts exists with getLocalInventory()
+- Leads table has: vin, make, model, year, mileage, price,
+  dealerName, location, mmrAtTimeOfLead, mmrRetailAtTime
+- New fields needed: zipCode, regionalMarketValue, 
+  regionalRetailValue, regionalDataSource, regionalCompsCount,
+  regionalAvgDOM, regionalMarketDaysSupply
+
+GOAL:
+When a lead has a VIN or ZIP code, call VinAudit with the ZIP
+to get a market-specific valuation instead of using the static
+FL/SE/SW regional multiplier table. Store the result. Use it
+in all MMR calculations and display it in the UI.
+
+The static multiplier table stays as a fallback when no live
+data is available. It is never removed — only superseded.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — ADD SCHEMA FIELDS
+═══════════════════════════════════════════════════════════════
+
+FILE: shared/schema.ts
+
+Add these fields to the leads table:
+
+  zipCode:              text("zip_code"),
+  regionalMarketValue:  integer("regional_market_value"),
+  regionalRetailValue:  integer("regional_retail_value"),
+  regionalTradeIn:      integer("regional_trade_in"),
+  regionalDataSource:   text("regional_data_source"),
+  // "vinaudit_zip" | "autodev_listings" | "static_table"
+  regionalCompsCount:   integer("regional_comps_count"),
+  regionalAvgDOM:       integer("regional_avg_dom"),
+  regionalAvgPrice:     integer("regional_avg_price"),
+  regionalMinPrice:     integer("regional_min_price"),
+  regionalMarketDaysSupply: integer("regional_market_days_supply"),
+  regionalDataFetchedAt: text("regional_data_fetched_at"),
+  regionalConfidence:   integer("regional_confidence"),
+  // 0-100 — how confident is the regional estimate
+
+Run: npx drizzle-kit push
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ZIP CODE EXTRACTION UTILITY
+═══════════════════════════════════════════════════════════════
+
+Create server/lib/zip-extractor.ts:
+
+// Extract ZIP code from various location string formats
+// Handles: "Tampa, FL 33601", "33601", "Tampa FL", 
+//          "Lakeland, Florida", "33601-4521"
+
+export function extractZipFromText(text: string): string | null {
+  if (!text) return null;
+  
+  // Direct 5-digit ZIP match
+  const zipMatch = text.match(/\b(\d{5})(?:-\d{4})?\b/);
+  if (zipMatch) return zipMatch[1];
+  
+  return null;
+}
+
+// Florida city → ZIP code mapping for common cities
+// Used when no ZIP is in the text but city is known
+const FL_CITY_ZIPS: Record<string, string> = {
+  // Tampa DMA
+  "tampa":          "33601",
+  "st pete":        "33701",
+  "st. pete":       "33701",
+  "saint pete":     "33701",
+  "clearwater":     "33755",
+  "brandon":        "33510",
+  "lakeland":       "33801",
+  "plant city":     "33563",
+  "sarasota":       "34230",
+  "bradenton":      "34201",
+  "venice":         "34284",
+  "sun city":       "33573",
+  "new port richey":"34652",
+  "spring hill":    "34609",
+  "brooksville":    "34601",
+  "inverness":      "34450",
+  "zephyrhills":    "33540",
+  "riverview":      "33578",
+  "valrico":        "33594",
+  "wesley chapel":  "33543",
+  "lutz":           "33548",
+  "land o lakes":   "34638",
+  "odessa":         "33556",
+  "trinity":        "34655",
+  "dade city":      "33523",
+  "bartow":         "33830",
+  "auburndale":     "33823",
+  "winter haven":   "33880",
+  "haines city":    "33844",
+  "dundee":         "33838",
+  "sebring":        "33870",
+  "avon park":      "33825",
+  "wauchula":       "33873",
+
+  // Orlando DMA
+  "orlando":        "32801",
+  "kissimmee":      "34741",
+  "sanford":        "32771",
+  "deltona":        "32725",
+  "daytona":        "32114",
+  "daytona beach":  "32114",
+  "port orange":    "32127",
+  "new smyrna":     "32168",
+  "deland":         "32720",
+  "altamonte":      "32701",
+  "casselberry":    "32707",
+  "longwood":       "32750",
+  "apopka":         "32703",
+  "ocoee":          "34761",
+  "winter garden":  "34787",
+  "clermont":       "34711",
+  "leesburg":       "34748",
+  "the villages":   "32159",
+  "ocala":          "34470",
+  "gainesville":    "32601",
+  "palm bay":       "32905",
+  "melbourne":      "32901",
+  "titusville":     "32780",
+  "cocoa":          "32922",
+  "viera":          "32940",
+  "cape canaveral": "32920",
+
+  // Miami DMA
+  "miami":          "33101",
+  "hialeah":        "33010",
+  "fort lauderdale":"33301",
+  "ft lauderdale":  "33301",
+  "boca raton":     "33427",
+  "west palm":      "33401",
+  "palm beach":     "33480",
+  "wellington":     "33414",
+  "boynton beach":  "33425",
+  "delray beach":   "33444",
+  "pompano":        "33060",
+  "deerfield":      "33441",
+  "coral springs":  "33065",
+  "margate":        "33063",
+  "pembroke pines": "33024",
+  "miramar":        "33023",
+  "homestead":      "33030",
+  "kendall":        "33156",
+  "doral":          "33122",
+
+  // Jacksonville DMA
+  "jacksonville":   "32099",
+  "orange park":    "32073",
+  "fleming island": "32003",
+  "fleming":        "32003",
+  "st augustine":   "32084",
+  "saint augustine":"32084",
+  "palatka":        "32177",
+  "fernandina":     "32034",
+  "yulee":          "32097",
+
+  // SW Florida
+  "fort myers":     "33901",
+  "ft myers":       "33901",
+  "cape coral":     "33990",
+  "naples":         "34101",
+  "bonita springs": "34135",
+  "estero":         "33928",
+  "lehigh acres":   "33936",
+  "port charlotte": "33948",
+  "punta gorda":    "33950",
+
+  // NW Florida / Panhandle
+  "pensacola":      "32501",
+  "tallahassee":    "32301",
+  "panama city":    "32401",
+  "destin":         "32541",
+  "fort walton":    "32547",
+
+  // Treasure Coast
+  "port st lucie":  "34952",
+  "fort pierce":    "34950",
+  "ft pierce":      "34950",
+  "stuart":         "34994",
+  "vero beach":     "32960",
+
+  // Other FL
+  "gainesville":    "32601",
+  "ocala":          "34470",
+  "lake city":      "32024",
+  "palatka":        "32177",
+};
+
+export function cityToZip(locationText: string): string | null {
+  if (!locationText) return null;
+  const lower = locationText.toLowerCase();
+  
+  // Try direct ZIP extraction first
+  const zip = extractZipFromText(locationText);
+  if (zip) return zip;
+  
+  // Try city lookup
+  for (const [city, zipCode] of Object.entries(FL_CITY_ZIPS)) {
+    if (lower.includes(city)) return zipCode;
+  }
+  
+  // Default Florida ZIP if FL is mentioned but no city matched
+  if (lower.includes("fl") || lower.includes("florida")) {
+    return "33601"; // Tampa as FL default
+  }
+  
+  return null;
+}
+
+// Determine state from location text
+export function extractState(text: string): string {
+  if (!text) return "FL";
+  const lower = text.toLowerCase();
+  
+  const STATE_PATTERNS: Record<string, string> = {
+    "florida": "FL", "fl,": "FL", ", fl": "FL",
+    "georgia": "GA", ", ga": "GA",
+    "alabama": "AL", ", al": "AL",
+    "south carolina": "SC", ", sc": "SC",
+    "north carolina": "NC", ", nc": "NC",
+    "tennessee": "TN", ", tn": "TN",
+    "texas": "TX", ", tx": "TX",
+    "california": "CA", ", ca": "CA",
+    "new york": "NY", ", ny": "NY",
+  };
+  
+  for (const [pattern, state] of Object.entries(STATE_PATTERNS)) {
+    if (lower.includes(pattern)) return state;
+  }
+  
+  return "FL"; // Default to FL for this app
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — REGIONAL DATA FETCHER
+Central service that gets regional market data from all sources
+═══════════════════════════════════════════════════════════════
+
+Create server/lib/regional-market.ts:
+
+import { cityToZip, extractState, extractZipFromText } from "./zip-extractor";
+import { getLocalInventory } from "./autodev";
+
+export interface RegionalMarketResult {
+  zipCode:          string | null;
+  state:            string;
+  marketValue:      number | null;  // VinAudit ZIP-adjusted wholesale
+  retailValue:      number | null;  // VinAudit ZIP-adjusted retail
+  tradeInValue:     number | null;  // VinAudit trade-in
+  avgListingPrice:  number | null;  // Auto.dev live listings avg
+  minListingPrice:  number | null;  // Auto.dev lowest active listing
+  compsCount:       number;         // How many comps found
+  avgDaysOnMarket:  number | null;  // Real DOM from Auto.dev
+  marketDaysSupply: number | null;  // Days of inventory remaining
+  dataSource:       string;         // Which sources contributed
+  confidence:       number;         // 0-100
+  regionalMultiplier: number;       // Derived multiplier vs national
+  fetchedAt:        string;
+}
+
+// VinAudit market value with ZIP code
+async function getVinAuditRegional(
+  vin: string | null,
+  make: string,
+  model: string,
+  year: number,
+  mileage: number,
+  zipCode: string,
+): Promise<{
+  marketValue: number | null;
+  retailValue: number | null;
+  tradeInValue: number | null;
+} | null> {
+  const key = process.env.VINAUDIT_API_KEY;
+  if (!key) return null;
+
+  try {
+    // VinAudit market value endpoint
+    // Supports both VIN and YMMT lookups
+    const params = new URLSearchParams({
+      key,
+      format: "json",
+      include: "market_value",
+      zip: zipCode,
+      mileage: String(mileage),
+    });
+
+    if (vin && vin.length === 17) {
+      params.set("id", vin);
+    } else {
+      // YMMT fallback
+      params.set("year",  String(year));
+      params.set("make",  make);
+      params.set("model", model);
+    }
+
+    const res = await fetch(
+      `https://api.vinaudit.com/query.php?${params}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    if (!data.success && !data.prices) return null;
+
+    const prices = data.prices || data.market_value || {};
+
+    return {
+      marketValue:  prices.below   || prices.wholesale || 
+                    prices.average || null,
+      retailValue:  prices.above   || prices.retail    || 
+                    prices.high    || null,
+      tradeInValue: prices.below   || prices.trade_in  || null,
+    };
+  } catch (err) {
+    console.error("VinAudit regional error:", err);
+    return null;
+  }
+}
+
+// Main regional data function
+export async function getRegionalMarketData(
+  make:      string,
+  model:     string,
+  year:      number,
+  mileage:   number,
+  location:  string | null,
+  vin?:      string | null,
+): Promise<RegionalMarketResult> {
+  const empty: RegionalMarketResult = {
+    zipCode:           null,
+    state:             "FL",
+    marketValue:       null,
+    retailValue:       null,
+    tradeInValue:      null,
+    avgListingPrice:   null,
+    minListingPrice:   null,
+    compsCount:        0,
+    avgDaysOnMarket:   null,
+    marketDaysSupply:  null,
+    dataSource:        "none",
+    confidence:        0,
+    regionalMultiplier: 1.0,
+    fetchedAt:         new Date().toISOString(),
+  };
+
+  if (!make || !model || !year || !mileage) return empty;
+
+  // Extract ZIP and state from location
+  const zipCode = location
+    ? (extractZipFromText(location) || cityToZip(location))
+    : null;
+  const state = location ? extractState(location) : "FL";
+
+  const sources: string[] = [];
+  let marketValue:       number | null = null;
+  let retailValue:       number | null = null;
+  let tradeInValue:      number | null = null;
+  let avgListingPrice:   number | null = null;
+  let minListingPrice:   number | null = null;
+  let compsCount:        number = 0;
+  let avgDaysOnMarket:   number | null = null;
+  let marketDaysSupply:  number | null = null;
+
+  // ── SOURCE 1: VinAudit with ZIP ─────────────────────────────
+  if (zipCode) {
+    const vaData = await getVinAuditRegional(
+      vin || null, make, model, year, mileage, zipCode
+    );
+
+    if (vaData?.marketValue) {
+      marketValue  = vaData.marketValue;
+      retailValue  = vaData.retailValue;
+      tradeInValue = vaData.tradeInValue;
+      sources.push("vinaudit_zip");
+    }
+  }
+
+  // ── SOURCE 2: Auto.dev live listings ────────────────────────
+  try {
+    const inventory = await getLocalInventory(
+      make,
+      model,
+      year - 1,
+      year + 1,
+      state,
+      150,
+    );
+
+    if (inventory.count > 0) {
+      avgListingPrice  = inventory.avgPrice;
+      minListingPrice  = inventory.minPrice;
+      compsCount       = inventory.count;
+      avgDaysOnMarket  = inventory.avgDaysOnMarket;
+
+      // Calculate Market Days Supply
+      // Industry standard: if avg DOM is 30 days and there are 
+      // 60 active listings, MDS = 60 (two months of supply)
+      if (avgDaysOnMarket && inventory.count) {
+        marketDaysSupply = Math.round(
+          (inventory.count / 30) * avgDaysOnMarket
+        );
+      }
+
+      sources.push("autodev_listings");
+    }
+  } catch (err) {
+    console.error("Auto.dev regional error:", err);
+  }
+
+  // ── DERIVE REGIONAL MULTIPLIER ───────────────────────────────
+  // Compare live regional data to what our static model says
+  // This becomes the calibration signal for the MMR engine
+  let regionalMultiplier = 1.0;
+  let confidence         = 0;
+
+  if (marketValue && marketValue > 0) {
+    // We have a VinAudit regional value — use it directly
+    // The multiplier is implied — no need to apply it separately
+    // when we have an actual value
+    confidence += 60;
+    sources.push("high_confidence");
+  } else if (avgListingPrice && compsCount >= 5) {
+    // Use listing average as a retail proxy
+    // Retail listings are typically 12-18% above wholesale
+    // So wholesale ≈ retail / 1.15
+    const impliedWholesale = Math.round(avgListingPrice / 1.15);
+    marketValue = impliedWholesale;
+    confidence  += 40;
+    sources.push("derived_from_listings");
+  }
+
+  // Listing count boosts confidence
+  if (compsCount >= 20)      confidence = Math.min(100, confidence + 20);
+  else if (compsCount >= 10) confidence = Math.min(100, confidence + 12);
+  else if (compsCount >= 5)  confidence = Math.min(100, confidence + 6);
+  else if (compsCount >= 2)  confidence = Math.min(100, confidence + 3);
+
+  return {
+    zipCode,
+    state,
+    marketValue,
+    retailValue,
+    tradeInValue,
+    avgListingPrice,
+    minListingPrice,
+    compsCount,
+    avgDaysOnMarket,
+    marketDaysSupply,
+    dataSource:         sources.join("+") || "none",
+    confidence,
+    regionalMultiplier,
+    fetchedAt:          new Date().toISOString(),
+  };
+}
+
+// Lightweight version for use during scraping
+// Only calls VinAudit — no Auto.dev to keep scraping fast
+export async function getRegionalMarketDataFast(
+  make:     string,
+  model:    string,
+  year:     number,
+  mileage:  number,
+  location: string | null,
+  vin?:     string | null,
+): Promise<RegionalMarketResult> {
+  const zipCode = location
+    ? (extractZipFromText(location) || cityToZip(location))
+    : null;
+  const state = location ? extractState(location) : "FL";
+
+  if (!zipCode) {
+    return {
+      zipCode: null, state, marketValue: null,
+      retailValue: null, tradeInValue: null,
+      avgListingPrice: null, minListingPrice: null,
+      compsCount: 0, avgDaysOnMarket: null,
+      marketDaysSupply: null, dataSource: "no_zip",
+      confidence: 0, regionalMultiplier: 1.0,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  const vaData = await getVinAuditRegional(
+    vin || null, make, model, year, mileage, zipCode
+  );
+
+  return {
+    zipCode,
+    state,
+    marketValue:       vaData?.marketValue  || null,
+    retailValue:       vaData?.retailValue  || null,
+    tradeInValue:      vaData?.tradeInValue || null,
+    avgListingPrice:   null,
+    minListingPrice:   null,
+    compsCount:        0,
+    avgDaysOnMarket:   null,
+    marketDaysSupply:  null,
+    dataSource:        vaData?.marketValue 
+                       ? "vinaudit_zip" 
+                       : "no_data",
+    confidence:        vaData?.marketValue ? 65 : 0,
+    regionalMultiplier: 1.0,
+    fetchedAt:         new Date().toISOString(),
+  };
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — WIRE REGIONAL DATA INTO SCRAPING PIPELINE
+Stamp regional data on every lead at scrape time
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts (or wherever leads are saved after scraping)
+
+Import at top:
+  import { getRegionalMarketDataFast } from "./lib/regional-market";
+  import { cityToZip, extractState } from "./lib/zip-extractor";
+
+In the lead save/upsert block, AFTER the MMR stamping block
+(from the previous calibration prompt), add:
+
+  // ── Stamp regional market data ───────────────────────────────
+  // Use fast version (VinAudit only) to keep scraping speed up
+  // Full version (+ Auto.dev) runs on-demand from lead detail
+  
+  let regionalData: any = null;
+  
+  if (
+    leadData.make &&
+    leadData.model &&
+    leadData.year &&
+    leadData.mileage &&
+    (leadData.dealerName || leadData.location)
+  ) {
+    try {
+      const locationText = leadData.dealerName 
+        || leadData.location 
+        || "";
+      
+      regionalData = await getRegionalMarketDataFast(
+        leadData.make,
+        leadData.model,
+        leadData.year,
+        leadData.mileage,
+        locationText,
+        leadData.vin || null,
+      );
+
+      console.log(
+        `Regional data for ${leadData.make} ${leadData.model}: ` +
+        `ZIP=${regionalData.zipCode}, ` +
+        `Value=$${regionalData.marketValue}, ` +
+        `Source=${regionalData.dataSource}`
+      );
+    } catch (err) {
+      console.error("Regional data stamp error:", err);
+    }
+  }
+
+For INSERT operations add these fields to values:
+  zipCode:              regionalData?.zipCode || null,
+  regionalMarketValue:  regionalData?.marketValue || null,
+  regionalRetailValue:  regionalData?.retailValue || null,
+  regionalTradeIn:      regionalData?.tradeInValue || null,
+  regionalDataSource:   regionalData?.dataSource || "none",
+  regionalCompsCount:   regionalData?.compsCount || null,
+  regionalAvgDOM:       regionalData?.avgDaysOnMarket || null,
+  regionalDataFetchedAt: regionalData?.fetchedAt || null,
+  regionalConfidence:   regionalData?.confidence || null,
+
+For UPSERT/UPDATE only update regional fields if they are 
+currently null or older than 24 hours:
+  ...(shouldUpdateRegional(existingLead) 
+    ? {
+        zipCode:              regionalData?.zipCode,
+        regionalMarketValue:  regionalData?.marketValue,
+        regionalRetailValue:  regionalData?.retailValue,
+        regionalTradeIn:      regionalData?.tradeInValue,
+        regionalDataSource:   regionalData?.dataSource,
+        regionalCompsCount:   regionalData?.compsCount,
+        regionalAvgDOM:       regionalData?.avgDaysOnMarket,
+        regionalDataFetchedAt: regionalData?.fetchedAt,
+        regionalConfidence:   regionalData?.confidence,
+      }
+    : {}),
+
+Add helper function:
+  function shouldUpdateRegional(lead: any): boolean {
+    if (!lead.regionalDataFetchedAt) return true;
+    const age = Date.now() - 
+      new Date(lead.regionalDataFetchedAt).getTime();
+    return age > 24 * 60 * 60 * 1000; // 24 hours
+  }
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — UPDATE calcMmr TO USE LIVE REGIONAL DATA
+Replace static multiplier with real data when available
+═══════════════════════════════════════════════════════════════
+
+FILES: 
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts
+(Make identical changes to both files)
+
+STEP 5A — Update MmrResult interface.
+
+Add these fields to the MmrResult interface:
+
+  regionalSource:     string;
+  // "live_vinaudit" | "live_listings" | "static_table" | "none"
+  regionalZip:        string | null;
+  regionalConfidence: number;
+  // 0-100
+  regionalMarketValue: number | null;
+  // The raw VinAudit/Auto.dev value before any adjustment
+  usedLiveRegional:   boolean;
+  // true when live data overrode static multiplier
+
+STEP 5B — Update calcMmr signature.
+
+Add these optional parameters at the end:
+
+  export function calcMmr(
+    make:              string,
+    model:             string,
+    year:              number,
+    mileage:           number,
+    askingPrice?:      number | null,
+    conditionGrade?:   number | null,
+    listingTitle?:     string | null,
+    listingDescription?: string | null,
+    location?:         string | null,
+    daysOnMarket?:     number | null,
+    trim?:             string | null,
+    // NEW — live regional data from the database
+    liveRegionalValue?:    number | null,
+    liveRegionalRetail?:   number | null,
+    liveRegionalSource?:   string | null,
+    liveRegionalZip?:      string | null,
+    liveRegionalConfidence?: number | null,
+  ): MmrResult | null {
+
+STEP 5C — Replace the regional multiplier section in calcMmr.
+
+Find this section in calcMmr:
+  // Regional market adjustment
+  const regionalMultiplier = getRegionalMultiplier(
+    location ?? "", vType
+  );
+  val *= regionalMultiplier;
+
+Replace with:
+
+  // ── Regional market adjustment ─────────────────────────────
+  // Priority 1: Live VinAudit ZIP-specific value
+  // Priority 2: Live Auto.dev derived value
+  // Priority 3: Static table multiplier (fallback)
+  
+  let regionalSource      = "static_table";
+  let regionalZip:          string | null = null;
+  let regionalConfidence    = 0;
+  let regionalMarketValue:  number | null = null;
+  let usedLiveRegional      = false;
+
+  if (
+    liveRegionalValue &&
+    liveRegionalValue > 0 &&
+    liveRegionalConfidence &&
+    liveRegionalConfidence >= 50
+  ) {
+    // Use live regional value directly as the wholesale MMR
+    // This replaces the entire calc up to this point
+    // The live value IS the regional wholesale — no multiplier needed
+    
+    // Apply condition adjustment on top of regional value
+    const conditionAdjusted = liveRegionalValue * conditionMultiplier;
+    
+    // Apply mileage deviation on top
+    const mileageAdjusted = conditionAdjusted - 
+      (mDiff / 1000) * mRate;
+    
+    // Apply DOM penalty on top
+    let domAdjusted = mileageAdjusted;
+    if (daysOnMarket && daysOnMarket > 14) {
+      let domPenalty = 1.0;
+      if      (daysOnMarket > 90) domPenalty = 0.94;
+      else if (daysOnMarket > 60) domPenalty = 0.96;
+      else if (daysOnMarket > 30) domPenalty = 0.98;
+      else if (daysOnMarket > 14) domPenalty = 0.99;
+      domAdjusted *= domPenalty;
+    }
+    
+    // Only use if result is reasonable
+    // (within 40% of our static calc to catch bad API data)
+    const staticVal = val;
+    const liveDiff  = Math.abs(domAdjusted - staticVal) / staticVal;
+    
+    if (liveDiff <= 0.40) {
+      // Live data looks reasonable — use it
+      val                = Math.max(domAdjusted, 1500);
+      regionalSource     = liveRegionalSource 
+                           || "live_vinaudit";
+      regionalZip        = liveRegionalZip || null;
+      regionalConfidence = liveRegionalConfidence;
+      regionalMarketValue = liveRegionalValue;
+      usedLiveRegional   = true;
+    } else {
+      // Live data is suspiciously different — log and fallback
+      console.warn(
+        `Regional data outlier: live=$${liveRegionalValue} ` +
+        `vs static=$${Math.round(staticVal)} ` +
+        `(${Math.round(liveDiff * 100)}% diff) — using static`
+      );
+      // Fall through to static multiplier
+      const regionalMultiplier = getRegionalMultiplier(
+        location ?? "", vType
+      );
+      val               *= regionalMultiplier;
+      regionalSource     = "static_table_fallback";
+      regionalConfidence = 30;
+    }
+  } else {
+    // No live data available — use static table
+    const regionalMultiplier = getRegionalMultiplier(
+      location ?? "", vType
+    );
+    val               *= regionalMultiplier;
+    regionalSource     = "static_table";
+    regionalConfidence = 20;
+  }
+
+STEP 5D — Add new fields to the return statement:
+
+  return {
+    mmr, low, high, retail, gap, gapPct,
+    verdict, verdictLabel, verdictColor,
+    conditionGrade: grade,
+    regionalMultiplier: usedLiveRegional ? 1.0 : regionalMult,
+    daysOnMarketPenalty,
+    trimBoost, driveBoost, engineBoost,
+    // NEW regional fields
+    regionalSource,
+    regionalZip,
+    regionalConfidence,
+    regionalMarketValue,
+    usedLiveRegional,
+  };
+
+STEP 5E — Update use-mmr.ts to pass live regional data.
+
+FILE: client/src/hooks/use-mmr.ts
+
+Update useMmr to pass regional data from the lead record:
+
+  return calcMmr(
+    lead.make,
+    lead.model,
+    lead.year,
+    lead.mileage,
+    lead.price ?? null,
+    (lead as any).mmrConditionGrade ?? null,
+    [lead.title, (lead as any).trim].filter(Boolean).join(" ") || null,
+    (lead as any).rawDescription
+      ?? (lead as any).description
+      ?? lead.aiReasoning
+      ?? null,
+    (lead as any).location ?? lead.dealerName ?? null,
+    daysOnMarket,
+    (lead as any).trim ?? null,
+    // NEW — pass live regional data
+    (lead as any).regionalMarketValue   ?? null,
+    (lead as any).regionalRetailValue   ?? null,
+    (lead as any).regionalDataSource    ?? null,
+    (lead as any).zipCode               ?? null,
+    (lead as any).regionalConfidence    ?? null,
+  );
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — ON-DEMAND REGIONAL DATA REFRESH API ROUTE
+Full regional data fetch (VinAudit + Auto.dev) on demand
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts
+
+Add this route:
+
+  app.post("/api/leads/:id/refresh-regional", async (req, res) => {
+    const leadId = parseInt(req.params.id);
+    
+    const [lead] = await db.select()
+      .from(leads)
+      .where(eq(leads.id, leadId))
+      .limit(1);
+    
+    if (!lead) {
+      return res.status(404).json({ error: "Lead not found" });
+    }
+    
+    if (!lead.make || !lead.model || !lead.year || !lead.mileage) {
+      return res.status(400).json({ 
+        error: "Lead missing make/model/year/mileage" 
+      });
+    }
+
+    try {
+      // Full fetch — both VinAudit and Auto.dev
+      const regionalData = await getRegionalMarketData(
+        lead.make,
+        lead.model,
+        lead.year,
+        lead.mileage,
+        lead.dealerName || (lead as any).location || null,
+        lead.vin || null,
+      );
+
+      await db.update(leads)
+        .set({
+          zipCode:               regionalData.zipCode,
+          regionalMarketValue:   regionalData.marketValue,
+          regionalRetailValue:   regionalData.retailValue,
+          regionalTradeIn:       regionalData.tradeInValue,
+          regionalDataSource:    regionalData.dataSource,
+          regionalCompsCount:    regionalData.compsCount,
+          regionalAvgDOM:        regionalData.avgDaysOnMarket,
+          regionalAvgPrice:      regionalData.avgListingPrice,
+          regionalMinPrice:      regionalData.minListingPrice,
+          regionalMarketDaysSupply: regionalData.marketDaysSupply,
+          regionalDataFetchedAt: regionalData.fetchedAt,
+          regionalConfidence:    regionalData.confidence,
+        })
+        .where(eq(leads.id, leadId));
+
+      res.json({
+        success:      true,
+        regionalData,
+        message: regionalData.marketValue
+          ? `Regional data updated — ZIP: ${
+              regionalData.zipCode
+            }, Value: $${
+              regionalData.marketValue.toLocaleString()
+            }, Source: ${regionalData.dataSource}`
+          : "No regional data available for this location",
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+Import getRegionalMarketData at top:
+  import { 
+    getRegionalMarketData,
+    getRegionalMarketDataFast 
+  } from "./lib/regional-market";
+
+
+═══════════════════════════════════════════════════════════════
+STEP 7 — SHOW REGIONAL DATA IN LEAD DETAIL VIEW
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+STEP 7A — Add regional data refresh to detail view.
+
+Add state for refresh:
+  const [refreshingRegional, setRefreshingRegional] = 
+    useState(false);
+
+  const handleRefreshRegional = async () => {
+    if (!detailLead?.id) return;
+    setRefreshingRegional(true);
+    try {
+      const res = await fetch(
+        `/api/leads/${detailLead.id}/refresh-regional`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (data.success) {
+        toast({
+          title: "Regional data updated",
+          description: data.message,
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["/api/scrapes", scrapeId, "leads"]
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: "Refresh failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setRefreshingRegional(false);
+    }
+  };
+
+STEP 7B — Add regional data card to detail view.
+
+In the detail view JSX, find the MMR valuation card.
+After the adjustment factors row at the bottom of the MMR card
+add a regional data section:
+
+  {/* Regional Market Data */}
+  <div className={`rounded border p-2.5 space-y-2 mt-2 ${
+    (detailLead as any).regionalConfidence >= 60
+      ? "border-emerald-500/20 bg-emerald-500/5"
+      : (detailLead as any).regionalConfidence >= 30
+      ? "border-blue-500/20 bg-blue-500/5"
+      : "border-border bg-muted/10"
+  }`}>
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <MapPin className="w-3.5 h-3.5 text-primary" />
+        <span className="text-xs font-medium 
+          text-muted-foreground uppercase tracking-wider">
+          Regional Market
+          {(detailLead as any).zipCode && (
+            <span className="ml-1 normal-case font-normal 
+              text-primary">
+              · ZIP {(detailLead as any).zipCode}
+            </span>
+          )}
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        {(detailLead as any).regionalConfidence > 0 && (
+          <span className={`text-[10px] font-medium ${
+            (detailLead as any).regionalConfidence >= 60
+              ? "text-emerald-400"
+              : (detailLead as any).regionalConfidence >= 30
+              ? "text-blue-400"
+              : "text-muted-foreground"
+          }`}>
+            {(detailLead as any).regionalConfidence}% confidence
+          </span>
+        )}
+        <button
+          onClick={handleRefreshRegional}
+          disabled={refreshingRegional}
+          className="text-[10px] text-primary hover:underline 
+            flex items-center gap-0.5"
+        >
+          {refreshingRegional 
+            ? <Loader2 className="w-3 h-3 animate-spin" />
+            : <RotateCcw className="w-3 h-3" />
+          }
+          {refreshingRegional ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
+    </div>
+
+    {(detailLead as any).regionalMarketValue ? (
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Regional Wholesale
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-primary">
+            ${(detailLead as any).regionalMarketValue
+              .toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            {(detailLead as any).zipCode || "FL market"}
+          </div>
+        </div>
+        {(detailLead as any).regionalRetailValue && (
+          <div>
+            <div className="text-[10px] text-muted-foreground">
+              Regional Retail
+            </div>
+            <div className="text-sm font-bold font-mono 
+              text-emerald-400">
+              ${(detailLead as any).regionalRetailValue
+                .toLocaleString()}
+            </div>
+          </div>
+        )}
+        {(detailLead as any).regionalTradeIn && (
+          <div>
+            <div className="text-[10px] text-muted-foreground">
+              Trade-In
+            </div>
+            <div className="text-sm font-bold font-mono 
+              text-amber-400">
+              ${(detailLead as any).regionalTradeIn
+                .toLocaleString()}
+            </div>
+          </div>
+        )}
+      </div>
+    ) : (
+      <div className="text-xs text-muted-foreground text-center 
+        py-1">
+        {(detailLead as any).zipCode
+          ? "No regional data available — click Refresh"
+          : "No ZIP code found for this listing"
+        }
+      </div>
+    )}
+
+    {/* Live inventory stats */}
+    {(detailLead as any).regionalCompsCount > 0 && (
+      <div className="grid grid-cols-3 gap-2 text-center 
+        border-t border-white/10 pt-2">
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Active Listings
+          </div>
+          <div className={`text-sm font-bold font-mono ${
+            (detailLead as any).regionalCompsCount <= 5
+              ? "text-emerald-400"
+              : (detailLead as any).regionalCompsCount <= 15
+              ? "text-amber-400"
+              : "text-red-400"
+          }`}>
+            {(detailLead as any).regionalCompsCount}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            {(detailLead as any).regionalCompsCount <= 5
+              ? "Low supply" :
+             (detailLead as any).regionalCompsCount <= 15
+              ? "Normal" : "High supply"}
+          </div>
+        </div>
+        {(detailLead as any).regionalAvgDOM && (
+          <div>
+            <div className="text-[10px] text-muted-foreground">
+              Avg Days Listed
+            </div>
+            <div className={`text-sm font-bold font-mono ${
+              (detailLead as any).regionalAvgDOM <= 20
+                ? "text-emerald-400"
+                : (detailLead as any).regionalAvgDOM <= 40
+                ? "text-amber-400"
+                : "text-red-400"
+            }`}>
+              {(detailLead as any).regionalAvgDOM}d
+            </div>
+            <div className="text-[10px] text-muted-foreground">
+              real DOM
+            </div>
+          </div>
+        )}
+        {(detailLead as any).regionalAvgPrice && (
+          <div>
+            <div className="text-[10px] text-muted-foreground">
+              Avg Ask Price
+            </div>
+            <div className="text-sm font-bold font-mono 
+              text-foreground">
+              ${(detailLead as any).regionalAvgPrice
+                .toLocaleString()}
+            </div>
+            <div className="text-[10px] text-muted-foreground">
+              active listings
+            </div>
+          </div>
+        )}
+      </div>
+    )}
+
+    {/* Market Days Supply warning */}
+    {(detailLead as any).regionalMarketDaysSupply && (
+      <div className={`flex items-center justify-between 
+        text-xs border-t border-white/10 pt-1.5 ${
+        (detailLead as any).regionalMarketDaysSupply <= 30
+          ? "text-emerald-400"
+          : (detailLead as any).regionalMarketDaysSupply <= 60
+          ? "text-amber-400"
+          : "text-red-400"
+      }`}>
+        <span>Market Days Supply:</span>
+        <span className="font-bold font-mono">
+          {(detailLead as any).regionalMarketDaysSupply} days
+          <span className="font-normal text-muted-foreground ml-1">
+            {(detailLead as any).regionalMarketDaysSupply <= 30
+              ? "· scarce — flip fast"
+              : (detailLead as any).regionalMarketDaysSupply <= 60
+              ? "· normal market"
+              : "· oversupplied — negotiate hard"
+            }
+          </span>
+        </span>
+      </div>
+    )}
+
+    {/* Data source footer */}
+    <div className="flex items-center justify-between 
+      text-[10px] text-muted-foreground border-t 
+      border-white/10 pt-1">
+      <span>
+        Source: {
+          (detailLead as any).regionalDataSource === "vinaudit_zip"
+            ? "VinAudit (ZIP-adjusted)" :
+          (detailLead as any).regionalDataSource?.includes("autodev")
+            ? "Auto.dev live listings" :
+          (detailLead as any).regionalDataSource?.includes("derived")
+            ? "Derived from listings" :
+          "Static table estimate"
+        }
+      </span>
+      {(detailLead as any).regionalDataFetchedAt && (
+        <span>
+          Updated {new Date(
+            (detailLead as any).regionalDataFetchedAt
+          ).toLocaleDateString()}
+        </span>
+      )}
+    </div>
+  </div>
+
+Make sure MapPin, RotateCcw, Loader2 are imported from 
+lucide-react. They should already be there — verify.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 8 — BULK BACKFILL REGIONAL DATA
+Stamp regional data on all existing leads
+═══════════════════════════════════════════════════════════════
+
+Add this admin route to server/routes.ts:
+
+  app.post("/api/admin/backfill-regional", async (req, res) => {
+    try {
+      // Get leads missing regional data with enough info to fetch
+      const unprocessed = await db.select()
+        .from(leads)
+        .where(
+          and(
+            isNull(leads.regionalMarketValue),
+            isNotNull(leads.make),
+            isNotNull(leads.model),
+            isNotNull(leads.year),
+            isNotNull(leads.mileage),
+          )
+        )
+        .limit(200); // Process in batches of 200
+
+      let stamped = 0;
+      let skipped = 0;
+      let noZip   = 0;
+
+      for (const lead of unprocessed) {
+        try {
+          const locationText = lead.dealerName 
+            || (lead as any).location 
+            || "";
+          
+          // Fast version — VinAudit only, no Auto.dev
+          const regional = await getRegionalMarketDataFast(
+            lead.make!,
+            lead.model!,
+            lead.year!,
+            lead.mileage!,
+            locationText,
+            lead.vin || null,
+          );
+
+          if (!regional.zipCode) {
+            noZip++;
+            continue;
+          }
+
+          await db.update(leads)
+            .set({
+              zipCode:               regional.zipCode,
+              regionalMarketValue:   regional.marketValue,
+              regionalRetailValue:   regional.retailValue,
+              regionalTradeIn:       regional.tradeInValue,
+              regionalDataSource:    regional.dataSource,
+              regionalConfidence:    regional.confidence,
+              regionalDataFetchedAt: regional.fetchedAt,
+            })
+            .where(eq(leads.id, lead.id));
+
+          // Small delay to avoid rate limiting
+          await new Promise(r => setTimeout(r, 150));
+          stamped++;
+        } catch {
+          skipped++;
+        }
+      }
+
+      res.json({
+        success: true,
+        stamped,
+        skipped,
+        noZip,
+        message: `Regional data stamped on ${stamped} leads. ` +
+                 `${noZip} had no ZIP code. ${skipped} failed.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+Add "Backfill Regional Data" button to mmr-calibration.tsx
+alongside the existing backfill buttons:
+
+  const [backfillingRegional, setBackfillingRegional] = 
+    useState(false);
+  const [regionalResult, setRegionalResult] = 
+    useState<string | null>(null);
+
+  const handleBackfillRegional = async () => {
+    setBackfillingRegional(true);
+    setRegionalResult(null);
+    try {
+      const res = await fetch("/api/admin/backfill-regional", {
+        method: "POST",
+      });
+      const data = await res.json();
+      setRegionalResult(data.message);
+    } catch {
+      setRegionalResult("Backfill failed");
+    } finally {
+      setBackfillingRegional(false);
+    }
+  };
+
+  // In JSX:
+  <Button
+    variant="outline"
+    size="sm"
+    onClick={handleBackfillRegional}
+    disabled={backfillingRegional}
+  >
+    {backfillingRegional
+      ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+          Backfilling Regional...</>
+      : <><MapPin className="w-3.5 h-3.5 mr-1.5" />
+          Backfill Regional Data</>
+    }
+  </Button>
+  {regionalResult && (
+    <span className="text-xs text-emerald-400">{regionalResult}</span>
+  )}
+
+Import MapPin from lucide-react in mmr-calibration.tsx.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 9 — ADD REGIONAL SOURCE INDICATOR TO MMR CARD
+Show users when live regional data is being used
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+In the detail view MMR valuation card, find the 
+"Adjustments applied" section at the bottom.
+
+Add a regional source indicator after it:
+
+  {detailMmr?.usedLiveRegional && (
+    <div className="flex items-center gap-2 text-[10px] 
+      text-emerald-400 border-t border-primary/10 pt-1.5">
+      <MapPin className="w-3 h-3" />
+      <span>
+        MMR anchored to live regional data
+        {detailMmr.regionalZip && ` · ZIP ${detailMmr.regionalZip}`}
+        {detailMmr.regionalConfidence && 
+          ` · ${detailMmr.regionalConfidence}% confidence`}
+      </span>
+    </div>
+  )}
+  {!detailMmr?.usedLiveRegional && (
+    <div className="flex items-center gap-2 text-[10px] 
+      text-muted-foreground/60 border-t border-primary/10 pt-1.5">
+      <span>MMR using static regional table · </span>
+      <button
+        onClick={handleRefreshRegional}
+        className="text-primary hover:underline"
+      >
+        Get live regional data
+      </button>
+    </div>
+  )}
+
+Also add the same indicator to the LeadCard inline MMR row:
+
+In the MMR row find the verdict display and add after it:
+
+  {mmr?.usedLiveRegional && (
+    <span className="text-[10px] text-emerald-400/60 
+      flex items-center gap-0.5">
+      <MapPin className="w-2.5 h-2.5" />
+      {mmr.regionalZip}
+    </span>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Run npx drizzle-kit push for new schema fields
+- Make sure the app compiles with no TypeScript errors
+- Make sure the dev server starts successfully
+
+REGIONAL DATA SAFETY CHECKS:
+- getRegionalMarketDataFast must NEVER crash the scraping 
+  pipeline — wrap everything in try/catch, always return 
+  a valid object even on total failure
+- The 40% outlier check in calcMmr must prevent bad API 
+  data from producing nonsense valuations — if VinAudit 
+  returns $45k for a car our engine values at $15k, 
+  fall back to static table silently
+- The 150ms delay in backfill prevents VinAudit rate limits
+- Regional data older than 24 hours gets refreshed on 
+  next scrape — do not refresh more frequently than that
+- getRegionalMarketDataFast only calls VinAudit (fast)
+  getRegionalMarketData calls VinAudit + Auto.dev (slower)
+  Use fast during scraping, full during on-demand refresh
+
+FALLBACK HIERARCHY (must be preserved):
+  1. VinAudit ZIP value (confidence >= 50) → use directly
+  2. Auto.dev derived wholesale (comps >= 5) → use directly
+  3. Static table multiplier → always available as fallback
+  Never produce a null MMR — static table always fires
+
+ZIP CODE CHECKS:
+- extractZipFromText must handle 5-digit, 9-digit, 
+  and ZIP embedded in city/state strings
+- cityToZip must handle partial city name matches
+  ("st pete" matches "st. pete" and "saint pete")
+- Default ZIP for unknown FL locations: 33601 (Tampa)
+- Default state for unknown locations: FL
+
+UI CHECKS:
+- Regional card in detail view must show even when 
+  regional data is null (show "click Refresh" state)
+- Confidence color coding:
+    >= 60: emerald (live data, high confidence)
+    >= 30: blue (derived or partial data)
+    < 30:  muted (static table or no data)
+- Market Days Supply color coding:
+    <= 30 days: emerald (scarce — favorable for buying)
+    <= 60 days: amber (normal market)
+    > 60 days: red (oversupplied — negotiate hard)
+- The "Get live regional data" link in MMR card only 
+  shows when usedLiveRegional is false
+
+AFTER ALL CHANGES:
+1. Go to /calibration page
+2. Click "Backfill Regional Data" — stamps ZIP codes and 
+   VinAudit values on all existing leads that have 
+   recognizable Florida locations
+3. Open any lead detail — you should see the Regional 
+   Market card with a ZIP code and real values
+4. Compare Regional Wholesale vs your MMR Wholesale — 
+   they should be within 15% for most Florida vehicles
+5. If they diverge significantly on a specific make/model 
+   that is a calibration signal — the static table 
+   BASE_PRICES for that make needs adjustment

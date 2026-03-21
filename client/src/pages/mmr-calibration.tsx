@@ -9,7 +9,7 @@ import { queryClient } from "@/lib/queryClient";
 import {
   BarChart2, TrendingUp, DollarSign, Award, Database,
   Loader2, CheckCircle, AlertTriangle, ArrowUpRight, ArrowDownRight,
-  RefreshCw,
+  RefreshCw, MapPin,
 } from "lucide-react";
 
 interface RecentDeal {
@@ -100,6 +100,23 @@ export default function MmrCalibration() {
     }
   };
 
+  const [backfillingRegional, setBackfillingRegional] = useState(false);
+  const [regionalResult, setRegionalResult] = useState<string | null>(null);
+
+  const handleBackfillRegional = async () => {
+    setBackfillingRegional(true);
+    setRegionalResult(null);
+    try {
+      const res = await fetch("/api/admin/backfill-regional", { method: "POST" });
+      const d = await res.json();
+      setRegionalResult(d.message);
+    } catch {
+      setRegionalResult("Backfill failed");
+    } finally {
+      setBackfillingRegional(false);
+    }
+  };
+
   const handleBackfill = async () => {
     setBackfilling(true);
     setBackfillResult(null);
@@ -135,6 +152,12 @@ export default function MmrCalibration() {
               : <><RefreshCw className="w-3.5 h-3.5 mr-1.5" />Rescore All Leads (New Formula)</>}
           </Button>
           {rescoreResult && <span className="text-xs text-emerald-400">{rescoreResult}</span>}
+          <Button variant="outline" size="sm" onClick={handleBackfillRegional} disabled={backfillingRegional} data-testid="button-backfill-regional">
+            {backfillingRegional
+              ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Backfilling Regional...</>
+              : <><MapPin className="w-3.5 h-3.5 mr-1.5" />Backfill Regional Data</>}
+          </Button>
+          {regionalResult && <span className="text-xs text-emerald-400">{regionalResult}</span>}
         </div>
       </div>
 

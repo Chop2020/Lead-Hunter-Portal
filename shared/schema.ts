@@ -111,6 +111,19 @@ export const leads = pgTable("leads", {
   mmrAccuracyPct: integer("mmr_accuracy_pct"),
   outcomeRecordedAt: text("outcome_recorded_at"),
   auctionEndsAt: text("auction_ends_at"),
+  // Regional market data — stamped at scrape time, refreshable on-demand
+  zipCode: text("zip_code"),
+  regionalMarketValue: integer("regional_market_value"),
+  regionalRetailValue: integer("regional_retail_value"),
+  regionalTradeIn: integer("regional_trade_in"),
+  regionalDataSource: text("regional_data_source"),
+  regionalCompsCount: integer("regional_comps_count"),
+  regionalAvgDOM: integer("regional_avg_dom"),
+  regionalAvgPrice: integer("regional_avg_price"),
+  regionalMinPrice: integer("regional_min_price"),
+  regionalMarketDaysSupply: integer("regional_market_days_supply"),
+  regionalDataFetchedAt: text("regional_data_fetched_at"),
+  regionalConfidence: integer("regional_confidence"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
