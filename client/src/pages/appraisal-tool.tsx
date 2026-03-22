@@ -15,40 +15,94 @@ import { Link, useLocation } from "wouter";
 import { RecallCard } from "@/components/recall-display";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter, BarChart, Bar, Cell } from "recharts";
 
-const TRANSPORT_BUFFER = 1200;
-const PSI_FEE = 150;
+const TRANSPORT_BUFFER = 600;
+const PSI_FEE = 0;
+const LOT_INSURANCE_DAILY_RATE = 15;
+
+const TRANSPORT_DEFAULTS: Record<string, number> = {
+  "hibid":        600,
+  "hibid_local":  250,
+  "cars_and_bids": 800,
+  "manheim":      350,
+  "adesa":        350,
+  "wholesale":    150,
+  "private":      0,
+  "default":      600,
+};
+
+const PSI_BY_SOURCE: Record<string, number> = {
+  "manheim":      150,
+  "adesa":        150,
+  "hibid":        0,
+  "cars_and_bids": 0,
+  "wholesale":    0,
+  "private":      0,
+  "default":      0,
+};
 
 function calculateAuctionFees(price: number, source: string) {
   let buyerPremium = 0;
   let premiumLabel = "";
+  let premiumRate = 0;
   if (source === "hibid") {
     buyerPremium = price * 0.15;
     premiumLabel = "15%";
+    premiumRate = 0.15;
   } else if (source === "cars_and_bids") {
     buyerPremium = Math.max(250, Math.min(price * 0.05, 7500));
     premiumLabel = "5% (min $250, max $7,500)";
+    premiumRate = 0.05;
   } else if (source === "wholesale") {
     if (price < 5000) buyerPremium = 500;
     else if (price < 15000) buyerPremium = 750;
     else buyerPremium = 950;
     premiumLabel = "Tiered flat fee";
+    premiumRate = 0;
   }
-  return { buyerPremium, premiumLabel };
+  return { buyerPremium, premiumLabel, premiumRate };
 }
 
 function r2(n: number) { return Math.round(n * 100) / 100; }
 
-function calculateMaxBid(marketValue: number, source: string, targetProfit: number = 2000) {
-  const { buyerPremium, premiumLabel } = calculateAuctionFees(marketValue, source);
-  const totalCosts = buyerPremium + TRANSPORT_BUFFER + PSI_FEE + targetProfit;
-  const maxBid = Math.max(0, marketValue - totalCosts);
-  return { maxBid: r2(maxBid), buyerPremium: r2(buyerPremium), premiumLabel, transportBuffer: TRANSPORT_BUFFER, psiFee: PSI_FEE, targetProfit, totalDeductions: r2(totalCosts) };
+function calculateMaxBid(
+  marketValue: number,
+  source: string,
+  targetProfit: number = 2000,
+  transportCost: number = 600,
+  reconCost: number = 0,
+  psiFee: number = 0,
+) {
+  const fees = calculateAuctionFees(marketValue, source);
+  const premiumRate = fees.premiumRate;
+  const totalFixedCosts = transportCost + reconCost + psiFee + targetProfit;
+  const maxBid = Math.max(0, (marketValue - totalFixedCosts) / (1 + premiumRate));
+  const buyerPremium = maxBid * premiumRate;
+  const totalDeductions = buyerPremium + totalFixedCosts;
+  return {
+    maxBid: r2(maxBid),
+    buyerPremium: r2(buyerPremium),
+    premiumLabel: fees.premiumLabel,
+    premiumRate,
+    transportBuffer: transportCost,
+    psiFee,
+    targetProfit,
+    totalDeductions: r2(totalDeductions),
+  };
 }
 
-function getFeeBreakdown(hammerPrice: number, source: string) {
-  const { buyerPremium, premiumLabel } = calculateAuctionFees(hammerPrice, source);
-  const totalFees = buyerPremium + TRANSPORT_BUFFER + PSI_FEE;
-  return { hammerPrice, buyerPremium: r2(buyerPremium), premiumLabel, transportBuffer: TRANSPORT_BUFFER, psiFee: PSI_FEE, totalFees: r2(totalFees), totalOutOfPocket: r2(hammerPrice + totalFees) };
+function getFeeBreakdown(hammerPrice: number, source: string, transportCost: number = 600, psiFee: number = 0) {
+  const { buyerPremium, premiumLabel, premiumRate } = calculateAuctionFees(hammerPrice, source);
+  const totalFees = buyerPremium + transportCost + psiFee;
+  return {
+    hammerPrice,
+    buyerPremium: r2(buyerPremium),
+    premiumLabel,
+    premiumRate,
+    transportBuffer: transportCost,
+    psiFee,
+    totalFees: r2(totalFees),
+    totalOutOfPocket: r2(hammerPrice + totalFees),
+  };
 }
 
 interface NhtsaRecall {
@@ -653,6 +707,8 @@ export default function AppraisalTool() {
   const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
   const [bidTargetProfit, setBidTargetProfit] = useState(s?.bidTargetProfit ?? "2000");
   const [hammerPriceInput, setHammerPriceInput] = useState(s?.hammerPriceInput ?? "");
+  const [transportCostInput, setTransportCostInput] = useState<string>(s?.transportCostInput ?? "600");
+  const [holdingDaysOverride, setHoldingDaysOverride] = useState<number | null>(null);
   const [spreadBidPrice, setSpreadBidPrice] = useState(s?.spreadBidPrice ?? "");
   const [spreadTransport, setSpreadTransport] = useState(s?.spreadTransport ?? "150");
   const [spreadDealerFee, setSpreadDealerFee] = useState(s?.spreadDealerFee ?? "300");
@@ -707,6 +763,11 @@ export default function AppraisalTool() {
     spreadAdjMmr, spreadMmrGrade, spreadVisionNotes, reconBuffer,
     reliabilityData, checkedIssues, retailCeiling, marketIntelListings, msrpOverride, msrpSource,
     depIsOneOwner, depHasAccident, regionalSaturation]);
+
+  useEffect(() => {
+    const defaultTransport = TRANSPORT_DEFAULTS[auctionSource] ?? TRANSPORT_DEFAULTS["default"];
+    setTransportCostInput(String(defaultTransport));
+  }, [auctionSource]);
 
   const handleClearAppraisal = useCallback(() => {
     sessionStorage.removeItem("appraisal_state");
@@ -1010,10 +1071,12 @@ export default function AppraisalTool() {
     rcDeductPct = Math.min(25, rcDeductPct);
     const rcDeductAmt = adjMmr > 0 ? Math.round((adjMmr * rcDeductPct) / 100 / 25) * 25 : 0;
 
-    const maxBid = adjMmr > 0 ? adjMmr - 1500 - recon - rcDeductAmt : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
+    const auctionTransport = parseInt(transportCostInput || "600");
+    const psi = PSI_BY_SOURCE[auctionSource] ?? 0;
+    const maxBid = adjMmr > 0 ? adjMmr - auctionTransport - psi - recon - rcDeductAmt : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
 
     return { bid, transport, dealerFee, taxTitleFees, landedCost, bestExit, netProfit, adjMmr, marketBuffer, maxBid, recon, crFactor };
-  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal, recallApiData]);
+  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal, recallApiData, transportCostInput, auctionSource]);
 
   const parsedMsrp = useMemo(() => {
     if (msrpOverride) return parseFloat(msrpOverride.replace(/[^0-9.]/g, "")) || 0;
@@ -2037,6 +2100,32 @@ export default function AppraisalTool() {
     { label: "Country of Manufacture", value: decoded?.plantCountry || "" },
     { label: "MSRP (Original)", value: decoded?.msrp || "" },
   ];
+
+  // ─── Lifted auction bid calculations (accessible by sticky header + auction IIFE) ───
+  const _auctionTransportAmt = parseInt(transportCostInput || "600");
+  const _auctionSourcePsiFee = PSI_BY_SOURCE[auctionSource] ?? 0;
+  const _auctionWsVal = (adjustedLow !== null && adjustedLow > 0)
+    ? adjustedLow
+    : effectiveValues.wholesale || 0;
+  const _auctionTp = parseInt(bidTargetProfit) || 2000;
+  const _auctionBidResult = _auctionWsVal > 0
+    ? calculateMaxBid(_auctionWsVal, auctionSource, _auctionTp, _auctionTransportAmt, reliabilityReconTotal || 0, _auctionSourcePsiFee)
+    : { maxBid: 0, buyerPremium: 0, premiumLabel: "", premiumRate: 0, transportBuffer: 0, psiFee: 0, targetProfit: 0, totalDeductions: 0 };
+  const _auctionDailyBurn = velocityData?.dailyBurn || 0;
+  const _auctionDailyHolding = _auctionDailyBurn + LOT_INSURANCE_DAILY_RATE;
+  const _auctionDaysToTurn = holdingDaysOverride ?? velocityData?.daysToBreakeven ?? 30;
+  const _auctionTotalHoldingCost = Math.round(_auctionDailyHolding * _auctionDaysToTurn);
+  const _auctionGrossMargin = _auctionWsVal > 0
+    ? _auctionWsVal - (_auctionBidResult.maxBid * (1 + _auctionBidResult.premiumRate)) - _auctionTransportAmt - _auctionSourcePsiFee - (reliabilityReconTotal || 0)
+    : 0;
+  const _auctionTrueProfitAfterHolding = Math.round(_auctionGrossMargin - _auctionTotalHoldingCost);
+  const _auctionAllInCost = Math.round(
+    (_auctionBidResult.maxBid * (1 + _auctionBidResult.premiumRate)) + _auctionTransportAmt + _auctionSourcePsiFee + (reliabilityReconTotal || 0) + _auctionTotalHoldingCost
+  );
+  const _auctionBreakEvenSalePrice = _auctionAllInCost;
+  const _auctionTargetSalePrice = _auctionAllInCost + _auctionTp;
+  const _auctionWholesaleSalePrice = _auctionWsVal > 0 ? _auctionWsVal : _auctionBreakEvenSalePrice;
+  // ─────────────────────────────────────────────────────────────────────────────
 
   const hasValuation = (decoded?.estimatedValueLow && decoded?.estimatedValueHigh) || spreadCalcs.adjMmr > 0;
 
@@ -4066,13 +4155,26 @@ export default function AppraisalTool() {
             </Card>
 
             {(() => {
-              const wsVal = (adjustedLow !== null && adjustedLow > 0)
-                ? adjustedLow
-                : effectiveValues.wholesale || decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
-              const tp = parseInt(bidTargetProfit) || 2000;
-              const bidResult = calculateMaxBid(wsVal, auctionSource, tp);
+              const wsVal         = _auctionWsVal;
+              const tp            = _auctionTp;
+              const bidResult     = _auctionBidResult;
+              const transportAmt  = _auctionTransportAmt;
+              const sourcePsiFee  = _auctionSourcePsiFee;
+              const dailyHolding  = _auctionDailyHolding;
+              const daysToTurn    = _auctionDaysToTurn;
+              const totalHoldingCost = _auctionTotalHoldingCost;
+              const trueProfitAfterHolding = _auctionTrueProfitAfterHolding;
+              const allInCost          = _auctionAllInCost;
+              const breakEvenSalePrice = _auctionBreakEvenSalePrice;
+              const targetSalePrice    = _auctionTargetSalePrice;
+              const wholesaleSalePrice = _auctionWholesaleSalePrice;
+              const reconAmt      = reliabilityReconTotal || 0;
+
               const hp = parseFloat(hammerPriceInput.replace(/,/g, "")) || 0;
-              const feeResult = hp > 0 ? getFeeBreakdown(hp, auctionSource) : null;
+              const feeResult = hp > 0 ? getFeeBreakdown(hp, auctionSource, transportAmt, sourcePsiFee) : null;
+              const retailReadyCost = hp > 0 && feeResult
+                ? Math.round(hp + feeResult.buyerPremium + transportAmt + sourcePsiFee + reconAmt)
+                : 0;
 
               return (
                 <Card className="overflow-visible" data-testid="card-auction-bid-calculator">
@@ -4085,6 +4187,7 @@ export default function AppraisalTool() {
                       Calculate your maximum bid based on market value, auction fees, transport, and target profit.
                     </p>
 
+                    {/* Row 1: Source, Target Profit, Market Value */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1.5">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Auction Source</label>
@@ -4096,6 +4199,8 @@ export default function AppraisalTool() {
                             <SelectItem value="hibid">HiBid (15% premium)</SelectItem>
                             <SelectItem value="cars_and_bids">Cars & Bids (5%)</SelectItem>
                             <SelectItem value="wholesale">Wholesale Auction</SelectItem>
+                            <SelectItem value="manheim">Manheim (PSI applies)</SelectItem>
+                            <SelectItem value="private">Private Party</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -4127,6 +4232,43 @@ export default function AppraisalTool() {
                       </div>
                     </div>
 
+                    {/* Row 2: Transport (editable), Recon readonly, PSI readonly */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Transport Cost</label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+                          <Input
+                            data-testid="input-transport-cost"
+                            type="number"
+                            value={transportCostInput}
+                            onChange={e => setTransportCostInput(e.target.value)}
+                            className="pl-5 text-sm"
+                            placeholder="600"
+                          />
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">
+                          {auctionSource === "private" ? "Private pickup — enter actual distance cost"
+                            : auctionSource === "wholesale" ? "Dealer-to-dealer transfer"
+                            : "Edit for actual transport quote"}
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Recon Estimate</label>
+                        <div className={`rounded-md border px-3 py-2 text-sm font-semibold ${reconAmt > 0 ? "text-amber-400 bg-amber-500/5" : "bg-muted/50 text-muted-foreground"}`}>
+                          {reconAmt > 0 ? `$${reconAmt.toLocaleString()}` : "—"}
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">{reconAmt > 0 ? "from reliability scout" : "no issues flagged"}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">PSI Fee</label>
+                        <div className={`rounded-md border px-3 py-2 text-sm font-semibold ${sourcePsiFee > 0 ? "text-red-400 bg-red-500/5" : "bg-muted/50 text-muted-foreground"}`}>
+                          {sourcePsiFee > 0 ? `$${sourcePsiFee}` : "—"}
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">{sourcePsiFee > 0 ? "physical auction inspection" : "no PSI at this source"}</p>
+                      </div>
+                    </div>
+
                     <div className="border-t pt-4">
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-3">
                         <div className="space-y-1">
@@ -4151,22 +4293,125 @@ export default function AppraisalTool() {
                           </div>
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1"><Truck className="w-3 h-3" /> Transport: ${TRANSPORT_BUFFER.toLocaleString()}</span>
-                        <span className="flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> PSI: ${PSI_FEE}</span>
-                        <span className="flex items-center gap-1"><DollarSign className="w-3 h-3" /> Profit Target: ${tp.toLocaleString()}</span>
+                      <div className="flex flex-wrap gap-2 text-[10px] text-muted-foreground">
+                        <span className="px-2 py-0.5 rounded bg-muted/30">🚛 Transport ${transportAmt.toLocaleString()}</span>
+                        {sourcePsiFee > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-muted/30">🔍 PSI ${sourcePsiFee}</span>
+                        )}
+                        {reconAmt > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-muted/30 text-amber-400">🔧 Recon ${reconAmt.toLocaleString()}</span>
+                        )}
+                        <span className="px-2 py-0.5 rounded bg-muted/30 text-emerald-400">💰 Profit Target ${tp.toLocaleString()}</span>
                       </div>
-                      {(() => {
-                        const displayNetProfit = spreadCalcs?.netProfit ?? (bidResult.maxBid - wsVal - (feeResult?.totalFees ?? 0));
-                        if (spreadCalcs?.netProfit == null) return null;
-                        const diff = Math.abs(spreadCalcs.netProfit - displayNetProfit);
-                        return diff < 500 ? (
-                          <div className="text-[10px] text-emerald-400/70 mt-1">✓ Consistent with spread calculator</div>
-                        ) : (
-                          <div className="text-[10px] text-amber-400 mt-1">⚠ Differs from spread calculator by ${diff.toLocaleString()} — check ADJ MMR</div>
-                        );
-                      })()}
                     </div>
+
+                    {/* Holding Cost Reality Check */}
+                    {_auctionDailyHolding > 0 && (
+                      <div className="rounded border border-border bg-muted/10 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Holding Cost Reality Check</span>
+                          {velocityData?.segment && (
+                            <span className="text-[10px] text-muted-foreground">
+                              {daysToTurn}d avg turn ({velocityData.segment})
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">Daily Cost</div>
+                            <div className="text-sm font-bold font-mono text-orange-400">${dailyHolding.toFixed(0)}/day</div>
+                            <div className="text-[10px] text-muted-foreground">dep + insurance</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">{daysToTurn}d Holding Cost</div>
+                            <div className="text-sm font-bold font-mono text-red-400">-${totalHoldingCost.toLocaleString()}</div>
+                            <div className="text-[10px] text-muted-foreground">est. time on lot</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">True Profit</div>
+                            <div className={`text-sm font-bold font-mono ${trueProfitAfterHolding >= tp ? "text-emerald-400" : trueProfitAfterHolding >= 0 ? "text-amber-400" : "text-red-400"}`}>
+                              {trueProfitAfterHolding >= 0 ? `+$${trueProfitAfterHolding.toLocaleString()}` : `-$${Math.abs(trueProfitAfterHolding).toLocaleString()}`}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground">after holding</div>
+                          </div>
+                        </div>
+                        <div className="space-y-1 border-t border-border/50 pt-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-muted-foreground">Adjust expected days on lot:</span>
+                            <span className="font-mono font-bold text-primary">{holdingDaysOverride ?? daysToTurn} days</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="7"
+                            max="90"
+                            step="1"
+                            value={holdingDaysOverride ?? daysToTurn}
+                            onChange={e => setHoldingDaysOverride(parseInt(e.target.value))}
+                            className="w-full h-1.5 rounded accent-primary"
+                          />
+                          <div className="flex justify-between text-[10px] text-muted-foreground">
+                            <span>7d (fast flip)</span>
+                            <span>30d (normal)</span>
+                            <span>90d (slow)</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Sale Price Targets */}
+                    {wsVal > 0 && (
+                      <div className="rounded border border-border bg-muted/10 p-2.5 space-y-2">
+                        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sale Price Targets</span>
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded border border-red-500/20 bg-red-500/5 p-2">
+                            <div className="text-[10px] text-muted-foreground">Break-Even</div>
+                            <div className="text-base font-bold font-mono text-red-400">${breakEvenSalePrice.toLocaleString()}</div>
+                            <div className="text-[10px] text-muted-foreground">no profit / no loss</div>
+                          </div>
+                          <div className="rounded border border-emerald-500/20 bg-emerald-500/5 p-2">
+                            <div className="text-[10px] text-muted-foreground">Target Sale</div>
+                            <div className="text-base font-bold font-mono text-emerald-400">${targetSalePrice.toLocaleString()}</div>
+                            <div className="text-[10px] text-muted-foreground">hits ${tp.toLocaleString()} profit</div>
+                          </div>
+                          <div className="rounded border border-blue-500/20 bg-blue-500/5 p-2">
+                            <div className="text-[10px] text-muted-foreground">Wholesale Out</div>
+                            <div className="text-base font-bold font-mono text-blue-400">${wholesaleSalePrice.toLocaleString()}</div>
+                            <div className="text-[10px] text-muted-foreground">sell to dealer fast</div>
+                          </div>
+                        </div>
+                        {(carvanaOffer > 0 || carmaxOffer > 0) && (
+                          <div className="border-t border-border/50 pt-2 space-y-1">
+                            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Instant Offer Comparison</p>
+                            <div className="flex gap-4 text-xs">
+                              {carvanaOffer > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-muted-foreground">Carvana:</span>
+                                  <span className={`font-bold font-mono ${carvanaOffer >= targetSalePrice ? "text-emerald-400" : carvanaOffer >= breakEvenSalePrice ? "text-amber-400" : "text-red-400"}`}>
+                                    ${carvanaOffer.toLocaleString()}
+                                  </span>
+                                  {carvanaOffer >= targetSalePrice && <span className="text-emerald-400 text-[10px]">✓ Hits target</span>}
+                                </div>
+                              )}
+                              {carmaxOffer > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-muted-foreground">CarMax:</span>
+                                  <span className={`font-bold font-mono ${carmaxOffer >= targetSalePrice ? "text-emerald-400" : carmaxOffer >= breakEvenSalePrice ? "text-amber-400" : "text-red-400"}`}>
+                                    ${carmaxOffer.toLocaleString()}
+                                  </span>
+                                  {carmaxOffer >= targetSalePrice && <span className="text-emerald-400 text-[10px]">✓ Hits target</span>}
+                                </div>
+                              )}
+                            </div>
+                            {bestRetailOffer >= targetSalePrice && (
+                              <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+                                <Zap className="w-3.5 h-3.5" />
+                                Instant offer meets target — consider selling immediately after purchase
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="border-t pt-4 space-y-3">
                       <div className="flex items-center gap-2">
@@ -4187,24 +4432,57 @@ export default function AppraisalTool() {
                         </div>
                       </div>
                       {feeResult && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Hammer</label>
-                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">${feeResult.hammerPrice.toLocaleString()}</div>
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3">
+                            <div className="space-y-1 text-center">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Hammer</div>
+                              <div className="rounded-md border bg-muted/50 px-2 py-2 text-sm font-semibold">${feeResult.hammerPrice.toLocaleString()}</div>
+                            </div>
+                            <div className="space-y-1 text-center">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Premium</div>
+                              <div className="rounded-md border bg-muted/50 px-2 py-2 text-sm font-semibold">${feeResult.buyerPremium.toLocaleString()}</div>
+                            </div>
+                            <div className="space-y-1 text-center">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Fees</div>
+                              <div className="rounded-md border bg-muted/50 px-2 py-2 text-sm font-semibold text-red-400">${feeResult.totalFees.toLocaleString()}</div>
+                            </div>
+                            <div className="space-y-1 text-center">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Recon Est.</div>
+                              <div className={`rounded-md border px-2 py-2 text-sm font-semibold ${reconAmt > 0 ? "text-amber-400 bg-amber-500/5" : "bg-muted/50 text-muted-foreground"}`}>
+                                {reconAmt > 0 ? `+$${reconAmt.toLocaleString()}` : "—"}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">{reconAmt > 0 ? "condition scout" : "no issues"}</div>
+                            </div>
+                            <div className="space-y-1 text-center">
+                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Retail-Ready Cost</div>
+                              <div data-testid="text-total-out-of-pocket" className="rounded-md border border-blue-500/30 bg-blue-500/5 px-2 py-2 text-base font-bold text-blue-500">${retailReadyCost.toLocaleString()}</div>
+                              <div className="text-[10px] text-muted-foreground">hammer + fees + recon</div>
+                            </div>
                           </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Premium</label>
-                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold">${feeResult.buyerPremium.toLocaleString()}</div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Fees</label>
-                            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold text-red-400">${feeResult.totalFees.toLocaleString()}</div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Out-of-Pocket</label>
-                            <div data-testid="text-total-out-of-pocket" className="rounded-md border border-blue-500/30 bg-blue-500/5 px-3 py-2 text-base font-bold text-blue-500">${feeResult.totalOutOfPocket.toLocaleString()}</div>
-                          </div>
-                        </div>
+                          {hp > 0 && wsVal > 0 && (
+                            <div className={`rounded border p-2.5 mt-1 ${wsVal - retailReadyCost >= tp ? "border-emerald-500/30 bg-emerald-500/5" : wsVal - retailReadyCost >= 0 ? "border-amber-500/30 bg-amber-500/5" : "border-red-500/30 bg-red-500/5"}`}>
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium">At This Hammer Price:</span>
+                                <span className={`text-sm font-bold font-mono ${wsVal - retailReadyCost >= tp ? "text-emerald-400" : wsVal - retailReadyCost >= 0 ? "text-amber-400" : "text-red-400"}`}>
+                                  {wsVal - retailReadyCost >= 0
+                                    ? `+$${(wsVal - retailReadyCost).toLocaleString()} gross margin`
+                                    : `-$${(retailReadyCost - wsVal).toLocaleString()} underwater`}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-4 mt-1.5 text-xs text-muted-foreground">
+                                <span>Wholesale: ${wsVal.toLocaleString()}</span>
+                                <span>All-In: ${retailReadyCost.toLocaleString()}</span>
+                                <span className={wsVal - retailReadyCost >= tp ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
+                                  {wsVal - retailReadyCost >= tp
+                                    ? `✓ Meets $${tp.toLocaleString()} target`
+                                    : wsVal - retailReadyCost >= 0
+                                    ? `⚠ Below $${tp.toLocaleString()} target`
+                                    : "✗ Loss at this price"}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -4379,12 +4657,7 @@ export default function AppraisalTool() {
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Max Bid</span>
                   <span data-testid="text-header-max-bid" className="text-xl font-bold text-cyan-400 tabular-nums">
-                    {(() => {
-                      const stickyMaxBid = adjustedLow > 500
-                        ? calculateMaxBid(adjustedLow, auctionSource, parseInt(bidTargetProfit) || 2000).maxBid
-                        : spreadCalcs?.maxBid || 0;
-                      return stickyMaxBid > 0 ? `$${Math.round(stickyMaxBid).toLocaleString()}` : "\u2014";
-                    })()}
+                    {_auctionBidResult.maxBid > 0 ? `$${Math.round(_auctionBidResult.maxBid).toLocaleString()}` : "\u2014"}
                   </span>
                 </div>
                 {adjustedLow > 0 && effectiveValues.wholesale > 0 && (effectiveValues.wholesale - adjustedLow) > 1000 && (
@@ -4393,6 +4666,17 @@ export default function AppraisalTool() {
                   </div>
                 )}
               </div>
+              {_auctionDailyHolding > 0 && velocityData?.daysToBreakeven && (
+                <div className="text-center">
+                  <div className="text-[10px] text-muted-foreground uppercase tracking-wider">True Profit</div>
+                  <div className={`text-lg font-bold font-mono ${_auctionTrueProfitAfterHolding >= _auctionTp ? "text-emerald-400" : _auctionTrueProfitAfterHolding >= 0 ? "text-amber-400" : "text-red-400"}`}>
+                    {_auctionTrueProfitAfterHolding >= 0
+                      ? `+$${_auctionTrueProfitAfterHolding.toLocaleString()}`
+                      : `-$${Math.abs(_auctionTrueProfitAfterHolding).toLocaleString()}`}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground">after {_auctionDaysToTurn}d holding</div>
+                </div>
+              )}
             </div>
           </div>
         </div>

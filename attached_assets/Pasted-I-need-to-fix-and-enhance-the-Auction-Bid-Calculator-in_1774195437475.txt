@@ -1,0 +1,768 @@
+I need to fix and enhance the Auction Bid Calculator in the
+Appraisal Tool. The current calculator has incorrect flat fees,
+missing recon costs, and no holding cost integration.
+Make surgical edits only — do NOT rewrite the file.
+
+FILE: client/src/pages/appraisal-tool.tsx
+Read the full file before making any changes.
+
+CONTEXT:
+- calculateMaxBid function: around line 41
+- getFeeBreakdown function: around line 48
+- TRANSPORT_BUFFER constant: $1,200 (line 18)
+- PSI_FEE constant: $150 (line 19)
+- Auction Bid Calculator IIFE: around line 3689
+- spreadCalcs memo: around line 929
+- velocityData memo: around line 1294
+- strategyMapData memo: around line 1392
+- LOT_INSURANCE_DAILY: $15 (line 1390)
+- adjustedLow: post-deduction wholesale (from Prompt 1)
+- recallDeduction: recall impact dollar amount (from Prompt 1)
+- reliabilityReconTotal: recon estimate from reliability scout
+
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — MAKE TRANSPORT COST DYNAMIC BY SOURCE AND DISTANCE
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+TRANSPORT_BUFFER is always $1,200 regardless of auction
+source or distance. Local deals look artificially expensive.
+Distant HiBid auctions look artificially cheap.
+
+STEP 1A — Replace the flat TRANSPORT_BUFFER constant with
+a smart default lookup by auction source.
+
+Find the TRANSPORT_BUFFER constant at line 18:
+  const TRANSPORT_BUFFER = 1200;
+
+Keep this as the fallback but add source-specific defaults:
+
+  const TRANSPORT_DEFAULTS: Record<string, number> = {
+    "hibid":        600,   // Avg FL HiBid auction distance
+    "hibid_local":  250,   // User marks as local
+    "cars_bids":    800,   // Typically shipped nationally
+    "manheim":      350,   // Usually within DMA
+    "adesa":        350,
+    "wholesale":    150,   // Dealer-to-dealer, short distance
+    "private":      0,     // You go pick it up
+    "default":      600,
+  };
+
+STEP 1B — Add a transport cost input to the auction bid
+calculator so the user can override the default.
+
+Find the 3-col grid in the Auction Bid Calculator:
+  Auction Source | Target Profit | Market Value
+
+Change it to a 2-row layout:
+
+  Row 1 (3-col):
+    Auction Source select
+    Target Profit $ input
+    Market Value readonly
+
+  Row 2 (3-col):
+    Transport Cost $ input  ← NEW
+    Recon Estimate readonly ← NEW (from reliabilityReconTotal)
+    PSI Fee readonly        ← NEW (conditional by source)
+
+Add transport cost state near the other auction states:
+  const [transportCostInput, setTransportCostInput] =
+    useState<string>("");
+
+Add useEffect to auto-populate transport when source changes:
+  useEffect(() => {
+    const defaultTransport =
+      TRANSPORT_DEFAULTS[auctionSource] ??
+      TRANSPORT_DEFAULTS["default"];
+    setTransportCostInput(String(defaultTransport));
+  }, [auctionSource]);
+
+Transport cost input JSX:
+  <div className="space-y-1">
+    <label className="text-xs text-muted-foreground 
+      uppercase tracking-wider">
+      Transport Cost
+    </label>
+    <div className="relative">
+      <span className="absolute left-2 top-1/2 
+        -translate-y-1/2 text-xs text-muted-foreground">
+        $
+      </span>
+      <Input
+        type="number"
+        value={transportCostInput}
+        onChange={e => setTransportCostInput(e.target.value)}
+        className="pl-5 text-sm"
+        placeholder="600"
+      />
+    </div>
+    <p className="text-[10px] text-muted-foreground">
+      {auctionSource === "private"
+        ? "Private pickup — enter actual distance cost"
+        : auctionSource === "wholesale"
+        ? "Dealer-to-dealer transfer"
+        : "Edit for actual transport quote"
+      }
+    </p>
+  </div>
+
+STEP 1C — Update calculateMaxBid to accept transport as
+a parameter instead of using the constant.
+
+Find function calculateMaxBid (line 41):
+  function calculateMaxBid(
+    marketValue: number,
+    source: string,
+    targetProfit: number = 2000
+  )
+
+Change to:
+  function calculateMaxBid(
+    marketValue:  number,
+    source:       string,
+    targetProfit: number = 2000,
+    transportCost: number = 600,
+    reconCost:    number = 0,
+    psiFee:       number = 0,
+  )
+
+Update the calculation inside to use these params:
+  const totalCosts = transportCost + reconCost + psiFee + targetProfit;
+  // Then solve algebraically as before
+
+STEP 1D — Update all calls to calculateMaxBid to pass
+the new transport cost:
+
+  const transportAmt = parseInt(transportCostInput || "600");
+  const bidResult = calculateMaxBid(
+    wsVal,
+    auctionSource,
+    bidTargetProfit,
+    transportAmt,
+    reliabilityReconTotal || 0,
+    sourcePsiFee,
+  );
+
+Also update handleSaveAppraisal to use transportAmt:
+  transportCost: transportAmt,
+
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — SOURCE-SPECIFIC PSI FEE
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+PSI_FEE ($150) applies to every source. PSI only applies
+at physical auctions like Manheim and ADESA.
+HiBid, Cars & Bids, private, and wholesale don't charge PSI.
+
+STEP 2A — Add source-specific PSI lookup.
+
+Near the TRANSPORT_DEFAULTS constant add:
+
+  const PSI_BY_SOURCE: Record<string, number> = {
+    "manheim":      150,
+    "adesa":        150,
+    "hibid":        0,    // No PSI
+    "cars_bids":    0,    // No PSI
+    "wholesale":    0,    // No PSI
+    "private":      0,    // No PSI
+    "default":      0,    // Default to 0 — user adds if needed
+  };
+
+STEP 2B — Replace the flat PSI_FEE constant usage.
+
+In the Auction Bid Calculator IIFE find anywhere PSI_FEE
+is used. Replace with:
+
+  const sourcePsiFee = PSI_BY_SOURCE[auctionSource]
+    ?? PSI_BY_SOURCE["default"];
+
+STEP 2C — Show PSI fee in the calculator only when > 0.
+
+Find the footer chips row showing:
+  Transport $X | PSI $X | Profit $X
+
+Update to conditionally show PSI:
+
+  <div className="flex flex-wrap gap-2 text-[10px] 
+    text-muted-foreground mt-2">
+    <span className="px-2 py-0.5 rounded bg-muted/30">
+      🚛 Transport ${transportAmt.toLocaleString()}
+    </span>
+    {sourcePsiFee > 0 && (
+      <span className="px-2 py-0.5 rounded bg-muted/30">
+        🔍 PSI ${sourcePsiFee}
+      </span>
+    )}
+    {reliabilityReconTotal > 0 && (
+      <span className="px-2 py-0.5 rounded bg-muted/30 
+        text-amber-400">
+        🔧 Recon ${reliabilityReconTotal.toLocaleString()}
+      </span>
+    )}
+    <span className="px-2 py-0.5 rounded bg-muted/30 
+      text-emerald-400">
+      💰 Profit Target ${bidTargetProfit.toLocaleString()}
+    </span>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — ADD RECON ESTIMATE TO OUT-OF-POCKET TOTAL
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The "If Won" section shows:
+  Hammer + Premium + Transport + PSI = Out-of-Pocket
+
+It does NOT include the recon estimate from the condition
+adjustments card. Your true cost to get the vehicle
+retail-ready is hidden.
+
+STEP 3A — Find the "If Won" results section in the
+Auction Bid Calculator (the section that appears when
+hammerPriceInput > 0).
+
+It currently shows a 4-col grid:
+  Hammer | Premium | Total Fees | Total Out-of-Pocket
+
+Change to a 5-col grid adding Recon:
+  Hammer | Premium | Total Fees | Recon | Retail-Ready Cost
+
+  // Calculate values
+  const hammerPrice   = parseFloat(hammerPriceInput) || 0;
+  const premium       = feeResult?.buyerPremium || 0;
+  const totalFees     = feeResult?.totalFees    || 0;
+  const reconAmt      = reliabilityReconTotal   || 0;
+  const retailReadyCost = hammerPrice + totalFees +
+                          transportAmt + sourcePsiFee +
+                          reconAmt;
+
+Add Recon column:
+  <div className="text-center">
+    <div className="text-[10px] text-muted-foreground 
+      uppercase tracking-wider">
+      Recon Est.
+    </div>
+    <div className={`text-base font-bold font-mono ${
+      reconAmt > 0 ? "text-amber-400" : "text-muted-foreground"
+    }`}>
+      {reconAmt > 0
+        ? `+$${reconAmt.toLocaleString()}`
+        : "—"
+      }
+    </div>
+    <div className="text-[10px] text-muted-foreground">
+      {reconAmt > 0
+        ? "from condition scout"
+        : "no issues flagged"
+      }
+    </div>
+  </div>
+
+Update Total Out-of-Pocket column to show retailReadyCost:
+  <div className="text-center">
+    <div className="text-[10px] text-muted-foreground 
+      uppercase tracking-wider">
+      Retail-Ready Cost
+    </div>
+    <div className="text-lg font-bold font-mono text-blue-400">
+      ${retailReadyCost.toLocaleString()}
+    </div>
+    <div className="text-[10px] text-muted-foreground">
+      hammer + fees + recon
+    </div>
+  </div>
+
+STEP 3B — Add a profit reality check when hammer price
+is entered.
+
+Below the 5-col grid add:
+
+  {hammerPrice > 0 && adjustedLow > 0 && (
+    <div className={`rounded border p-2.5 mt-3 ${
+      adjustedLow - retailReadyCost >= bidTargetProfit
+        ? "border-emerald-500/30 bg-emerald-500/5"
+        : adjustedLow - retailReadyCost >= 0
+        ? "border-amber-500/30 bg-amber-500/5"
+        : "border-red-500/30 bg-red-500/5"
+    }`}>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium">
+          At This Hammer Price:
+        </span>
+        <span className={`text-sm font-bold font-mono ${
+          adjustedLow - retailReadyCost >= bidTargetProfit
+            ? "text-emerald-400"
+            : adjustedLow - retailReadyCost >= 0
+            ? "text-amber-400"
+            : "text-red-400"
+        }`}>
+          {adjustedLow - retailReadyCost >= 0
+            ? `+$${(adjustedLow - retailReadyCost)
+                .toLocaleString()} gross margin`
+            : `-$${(retailReadyCost - adjustedLow)
+                .toLocaleString()} underwater`
+          }
+        </span>
+      </div>
+      <div className="flex items-center gap-4 mt-1.5 
+        text-xs text-muted-foreground">
+        <span>
+          Wholesale: ${adjustedLow.toLocaleString()}
+        </span>
+        <span>
+          All-In: ${retailReadyCost.toLocaleString()}
+        </span>
+        <span className={
+          adjustedLow - retailReadyCost >= bidTargetProfit
+            ? "text-emerald-400 font-medium"
+            : "text-red-400 font-medium"
+        }>
+          {adjustedLow - retailReadyCost >= bidTargetProfit
+            ? `✓ Meets $${bidTargetProfit.toLocaleString()} target`
+            : adjustedLow - retailReadyCost >= 0
+            ? `⚠ Below $${bidTargetProfit.toLocaleString()} target`
+            : "✗ Loss at this price"
+          }
+        </span>
+      </div>
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — ADD TRUE PROFIT AFTER HOLDING COSTS
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+Target profit of $2,000 is gross margin. It ignores:
+- Daily depreciation while sitting on your lot
+- Lot insurance ($15/day)
+- Floorplan interest (if applicable)
+A vehicle sitting 45 days at $35/day holding cost erases
+$1,575 from your gross margin before you sell it.
+
+STEP 4A — Add holding cost calculation to the
+Auction Bid Calculator IIFE.
+
+After the existing bidResult calculation add:
+
+  // Holding cost calculation using velocity data
+  const dailyDepreciation = velocityData?.dailyBurn    || 0;
+  const dailyInsurance    = LOT_INSURANCE_DAILY;        // $15
+  const dailyHolding      = dailyDepreciation + dailyInsurance;
+  const daysToTurn        = velocityData?.daysToBreakeven || 30;
+  const totalHoldingCost  = Math.round(
+    dailyHolding * daysToTurn
+  );
+
+  // True profit = gross margin - holding costs
+  const grossMargin = adjustedLow > 0
+    ? adjustedLow - (bidResult.maxBid * (1 +
+        (feeResult?.premiumRate || 0))) -
+        transportAmt - sourcePsiFee - (reliabilityReconTotal || 0)
+    : 0;
+
+  const trueProfitAfterHolding = grossMargin - totalHoldingCost;
+
+STEP 4B — Add a "True Profit After Holding" section
+below the main results row.
+
+After the results row (Max Bid | Buyer Premium | Total
+Deductions) add:
+
+  {velocityData?.daysToBreakeven && dailyHolding > 0 && (
+    <div className="rounded border border-border 
+      bg-muted/10 p-2.5 mt-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium 
+          text-muted-foreground uppercase tracking-wider">
+          Holding Cost Reality Check
+        </span>
+        <span className="text-[10px] text-muted-foreground">
+          Based on {daysToTurn}d avg turn 
+          ({velocityData.segment})
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Daily Cost
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-orange-400">
+            ${dailyHolding.toFixed(0)}/day
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            dep + insurance
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            {daysToTurn}d Holding Cost
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-red-400">
+            -${totalHoldingCost.toLocaleString()}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            est. time on lot
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            True Profit
+          </div>
+          <div className={`text-sm font-bold font-mono ${
+            trueProfitAfterHolding >= bidTargetProfit
+              ? "text-emerald-400"
+              : trueProfitAfterHolding >= 0
+              ? "text-amber-400"
+              : "text-red-400"
+          }`}>
+            {trueProfitAfterHolding >= 0
+              ? `+$${trueProfitAfterHolding.toLocaleString()}`
+              : `-$${Math.abs(trueProfitAfterHolding)
+                  .toLocaleString()}`
+            }
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            after holding
+          </div>
+        </div>
+      </div>
+
+      {/* Holding cost slider — adjust expected days */}
+      <div className="space-y-1 border-t border-border/50 pt-2">
+        <div className="flex items-center justify-between 
+          text-xs">
+          <span className="text-muted-foreground">
+            Adjust expected days on lot:
+          </span>
+          <span className="font-mono font-bold text-primary">
+            {holdingDaysOverride || daysToTurn} days
+          </span>
+        </div>
+        <input
+          type="range"
+          min="7"
+          max="90"
+          step="1"
+          value={holdingDaysOverride || daysToTurn}
+          onChange={e => setHoldingDaysOverride(
+            parseInt(e.target.value)
+          )}
+          className="w-full h-1.5 rounded accent-primary"
+        />
+        <div className="flex justify-between text-[10px] 
+          text-muted-foreground">
+          <span>7d (fast flip)</span>
+          <span>30d (normal)</span>
+          <span>90d (slow)</span>
+        </div>
+      </div>
+    </div>
+  )}
+
+Add holdingDaysOverride state near other auction states:
+  const [holdingDaysOverride, setHoldingDaysOverride] =
+    useState<number | null>(null);
+
+Update totalHoldingCost to use override when set:
+  const daysToTurn = holdingDaysOverride
+    ?? velocityData?.daysToBreakeven
+    ?? 30;
+
+
+═══════════════════════════════════════════════════════════════
+FIX 5 — ADD BREAK-EVEN SALE PRICE
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The calculator tells you max bid but not "what do I need
+to sell this for to hit my profit target?" That's the
+number you need when listing the vehicle.
+
+STEP 5A — Add break-even sale price calculation.
+
+In the Auction Bid Calculator IIFE add:
+
+  // What you need to sell it for
+  const allInCost = (bidResult.maxBid *
+    (1 + (feeResult?.premiumRate || 0))) +
+    transportAmt + sourcePsiFee +
+    (reliabilityReconTotal || 0) + totalHoldingCost;
+
+  const breakEvenSalePrice  = allInCost;
+  const targetSalePrice     = allInCost + bidTargetProfit;
+  const wholesaleSalePrice  = adjustedLow > 0
+    ? adjustedLow
+    : breakEvenSalePrice;
+
+STEP 5B — Add a "Sale Price Targets" section below the
+holding cost reality check:
+
+  <div className="rounded border border-border 
+    bg-muted/10 p-2.5 mt-3 space-y-2">
+    <span className="text-xs font-medium 
+      text-muted-foreground uppercase tracking-wider">
+      Sale Price Targets
+    </span>
+
+    <div className="grid grid-cols-3 gap-2 text-center">
+      <div className="rounded border border-red-500/20 
+        bg-red-500/5 p-2">
+        <div className="text-[10px] text-muted-foreground">
+          Break-Even
+        </div>
+        <div className="text-base font-bold font-mono 
+          text-red-400">
+          ${breakEvenSalePrice.toLocaleString()}
+        </div>
+        <div className="text-[10px] text-muted-foreground">
+          no profit / no loss
+        </div>
+      </div>
+      <div className="rounded border border-emerald-500/20 
+        bg-emerald-500/5 p-2">
+        <div className="text-[10px] text-muted-foreground">
+          Target Sale
+        </div>
+        <div className="text-base font-bold font-mono 
+          text-emerald-400">
+          ${targetSalePrice.toLocaleString()}
+        </div>
+        <div className="text-[10px] text-muted-foreground">
+          hits ${bidTargetProfit.toLocaleString()} profit
+        </div>
+      </div>
+      <div className="rounded border border-blue-500/20 
+        bg-blue-500/5 p-2">
+        <div className="text-[10px] text-muted-foreground">
+          Wholesale Out
+        </div>
+        <div className="text-base font-bold font-mono 
+          text-blue-400">
+          ${wholesaleSalePrice.toLocaleString()}
+        </div>
+        <div className="text-[10px] text-muted-foreground">
+          sell to dealer fast
+        </div>
+      </div>
+    </div>
+
+    {/* Compare to Carvana/CarMax if available */}
+    {(carvanaOffer > 0 || carmaxOffer > 0) && (
+      <div className="border-t border-border/50 pt-2 
+        space-y-1">
+        <p className="text-[10px] text-muted-foreground 
+          uppercase tracking-wider">
+          Instant Offer Comparison
+        </p>
+        <div className="flex gap-4 text-xs">
+          {carvanaOffer > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">
+                Carvana:
+              </span>
+              <span className={`font-bold font-mono ${
+                carvanaOffer >= targetSalePrice
+                  ? "text-emerald-400"
+                  : carvanaOffer >= breakEvenSalePrice
+                  ? "text-amber-400"
+                  : "text-red-400"
+              }`}>
+                ${carvanaOffer.toLocaleString()}
+              </span>
+              {carvanaOffer >= targetSalePrice && (
+                <span className="text-emerald-400 
+                  text-[10px]">
+                  ✓ Hits target
+                </span>
+              )}
+            </div>
+          )}
+          {carmaxOffer > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">
+                CarMax:
+              </span>
+              <span className={`font-bold font-mono ${
+                carmaxOffer >= targetSalePrice
+                  ? "text-emerald-400"
+                  : carmaxOffer >= breakEvenSalePrice
+                  ? "text-amber-400"
+                  : "text-red-400"
+              }`}>
+                ${carmaxOffer.toLocaleString()}
+              </span>
+              {carmaxOffer >= targetSalePrice && (
+                <span className="text-emerald-400 
+                  text-[10px]">
+                  ✓ Hits target
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        {bestRetailOffer >= targetSalePrice && (
+          <div className="flex items-center gap-1.5 
+            text-xs text-emerald-400 font-medium">
+            <Zap className="w-3.5 h-3.5" />
+            Instant offer meets target — consider 
+            selling immediately after purchase
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FIX 6 — UPDATE SPREADCALCS TO USE DYNAMIC TRANSPORT
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+spreadCalcs memo (line 929) uses TRANSPORT_BUFFER ($1,200)
+hardcoded. Now that transport is dynamic it should use
+the user-entered transportCostInput.
+
+Find the spreadCalcs memo (around line 929).
+
+Find where it references TRANSPORT_BUFFER or transport cost.
+Replace with:
+
+  const transport = parseInt(transportCostInput || "600");
+
+Make sure transportCostInput is in the deps array of
+the spreadCalcs memo.
+
+Also update the psi fee in spreadCalcs:
+  const psi = sourcePsiFee; // dynamic by source
+
+Make sure sourcePsiFee is accessible in spreadCalcs scope.
+If not, calculate it inline:
+  const psi = PSI_BY_SOURCE[auctionSource] ?? 0;
+
+
+═══════════════════════════════════════════════════════════════
+FIX 7 — UPDATE STICKY LIVE SPREAD HEADER
+═══════════════════════════════════════════════════════════════
+
+The sticky header (line 3933) shows Max Bid and Net Profit.
+Update it to also show True Profit After Holding when
+velocity data is available.
+
+Find the sticky header JSX. After the Max Bid display add:
+
+  {trueProfitAfterHolding !== undefined &&
+   velocityData?.daysToBreakeven && (
+    <div className="text-center">
+      <div className="text-[10px] text-muted-foreground 
+        uppercase tracking-wider">
+        True Profit
+      </div>
+      <div className={`text-lg font-bold font-mono ${
+        trueProfitAfterHolding >= bidTargetProfit
+          ? "text-emerald-400"
+          : trueProfitAfterHolding >= 0
+          ? "text-amber-400"
+          : "text-red-400"
+      }`}>
+        {trueProfitAfterHolding >= 0
+          ? `+$${trueProfitAfterHolding.toLocaleString()}`
+          : `-$${Math.abs(trueProfitAfterHolding)
+              .toLocaleString()}`
+        }
+      </div>
+      <div className="text-[10px] text-muted-foreground">
+        after {daysToTurn}d holding
+      </div>
+    </div>
+  )}
+
+Make sure trueProfitAfterHolding and daysToTurn are
+accessible in the sticky header scope. If the sticky
+header is inside the main return block and the IIFE
+is also inside the return block, these variables may
+not be in scope. If that is the case, lift the auction
+bid calculator calculations out of the IIFE into the
+main component body as regular const declarations so
+they are accessible throughout the component.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only — do NOT rewrite the file
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+STATE CHECKS:
+- transportCostInput: string state, defaults to "600"
+- holdingDaysOverride: number | null state, defaults to null
+- Both must be added near the other auction state variables
+  (around line 606-616 where auctionSource etc are declared)
+
+SCOPE CHECKS:
+- PSI_BY_SOURCE and TRANSPORT_DEFAULTS must be defined
+  at module level (outside the component) alongside
+  the existing TRANSPORT_BUFFER and PSI_FEE constants
+- trueProfitAfterHolding must be accessible in both
+  the auction bid calculator section AND the sticky header
+  Lift these calculations out of the IIFE if needed
+
+CALCULATION VALIDATION:
+Test this scenario mentally:
+  Vehicle: 2021 F-150 Lariat
+  Adjusted wholesale: $28,000
+  Auction source: HiBid (15% premium)
+  Target profit: $2,000
+  Transport: $600 (HiBid default)
+  PSI: $0 (HiBid = no PSI)
+  Recon: $1,500 (from condition scout)
+  Velocity: 18 days avg turn
+  Daily holding: $22 dep + $15 insurance = $37/day
+  Holding cost: 18 × $37 = $666
+
+  Max bid = ($28,000 - $600 - $0 - $1,500 - $2,000) / 1.15
+          = $23,900 / 1.15
+          = $20,782 → rounded to $20,775
+
+  If won at $20,775:
+    Buyer premium: $20,775 × 15% = $3,116
+    Transport:     $600
+    PSI:           $0
+    Recon:         $1,500
+    Total all-in:  $26,991 (acquisition + recon)
+    
+    Gross margin:  $28,000 - $26,991 = $1,009
+    Holding cost:  $666
+    True profit:   $1,009 - $666 = $343
+
+    Break-even sale: $26,991
+    Target sale:     $26,991 + $2,000 = $28,991
+    Wholesale out:   $28,000
+
+  The calculator should show all of these numbers.
+  If any are significantly different something is wrong.
+
+DISPLAY CHECKS:
+- Transport input auto-populates when source changes
+  HiBid → $600, Cars&Bids → $800, Wholesale → $150
+- PSI chip only shows in footer when sourcePsiFee > 0
+- Recon chip shows when reliabilityReconTotal > 0
+- Holding cost section only shows when velocityData
+  has daysToBreakeven > 0
+- Slider range: 7-90 days, default = velocityData.daysToBreakeven
+- Break-even/target/wholesale sale price grid always shows
+  when hasValuation is true and decoded is set
+- Carvana/CarMax comparison only shows when offers exist
+- "Hits target" badge only shows when offer >= targetSalePrice
