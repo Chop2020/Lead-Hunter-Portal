@@ -357,6 +357,18 @@ export const savedAppraisals = pgTable("saved_appraisals", {
   targetProfit: integer("target_profit"),
   notes: text("notes"),
   folder: text("folder"),
+  historyDeductionPct: integer("history_deduction_pct"),
+  conditionDeductionAmt: integer("condition_deduction_amt"),
+  reliabilityDeductionAmt: integer("reliability_deduction_amt"),
+  recallDeductionAmt: integer("recall_deduction_amt"),
+  regionalAvgDom: integer("regional_avg_dom"),
+  regionalListingCount: integer("regional_listing_count"),
+  nhtsaSafetyRating: integer("nhtsa_safety_rating"),
+  recallOpenCount: integer("recall_open_count"),
+  recallCriticalCount: integer("recall_critical_count"),
+  dealVerdict: text("deal_verdict"),
+  velocityScore: real("velocity_score"),
+  daysToBreakeven: integer("days_to_breakeven"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

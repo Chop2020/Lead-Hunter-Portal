@@ -6477,10 +6477,14 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
     }
   });
 
-  app.get("/api/saved-appraisals", async (_req: Request, res: Response) => {
+  app.get("/api/saved-appraisals", async (req: Request, res: Response) => {
     try {
-      const appraisals = await storage.getSavedAppraisals();
-      res.json(appraisals);
+      const { make, model, limit } = req.query;
+      let appraisals = await storage.getSavedAppraisals();
+      if (make) appraisals = appraisals.filter((a: any) => a.make?.toLowerCase() === (make as string).toLowerCase());
+      if (model) appraisals = appraisals.filter((a: any) => a.model?.toLowerCase() === (model as string).toLowerCase());
+      const maxResults = parseInt(limit as string) || 20;
+      res.json(appraisals.slice(0, maxResults));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

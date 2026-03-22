@@ -567,6 +567,50 @@ function AuctionCompsSection({ make, model, year }: { make: string; model: strin
   );
 }
 
+function SimilarAppraisalsSection({ make, model, year }: { make: string; model: string; year: number }) {
+  const { data } = useQuery({
+    queryKey: ["/api/saved-appraisals/similar", make, model],
+    queryFn: () => fetch(`/api/saved-appraisals?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&limit=5`).then(r => r.json()),
+    enabled: !!make && !!model,
+  });
+  const appraisals = (data || []).filter((a: any) => Math.abs((parseInt(a.year) || 0) - year) <= 2);
+  if (!appraisals.length) return null;
+  return (
+    <Card className="p-4 space-y-3" data-testid="section-similar-appraisals">
+      <div className="flex items-center gap-2">
+        <Bookmark className="w-4 h-4 text-primary" />
+        <span className="text-sm font-medium">Similar Saved Appraisals</span>
+        <span className="text-xs text-muted-foreground">(±2 years, same model)</span>
+      </div>
+      <div className="space-y-2">
+        {appraisals.map((a: any) => (
+          <div key={a.id} data-testid={`similar-appraisal-${a.id}`} className="flex items-center justify-between text-xs p-2 rounded border border-border hover:bg-muted/20">
+            <div>
+              <span className="font-medium">{a.year} {a.make} {a.model}{a.trim ? ` ${a.trim}` : ""}</span>
+              <span className="text-muted-foreground ml-2">{a.mileage?.toLocaleString()} mi</span>
+            </div>
+            <div className="flex items-center gap-3 text-right">
+              <div>
+                <div className="text-muted-foreground">Wholesale</div>
+                <div className="font-mono font-bold text-amber-400">${(a.adjustedWholesale || a.wholesaleValue || 0).toLocaleString()}</div>
+              </div>
+              <div>
+                <div className="text-muted-foreground">Max Bid</div>
+                <div className="font-mono font-bold text-primary">${(a.maxBid || 0).toLocaleString()}</div>
+              </div>
+              {a.dealVerdict && (
+                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${a.dealVerdict === "BUY" ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10" : a.dealVerdict === "PASS" ? "text-red-400 border-red-500/30 bg-red-500/10" : "text-amber-400 border-amber-500/30 bg-amber-500/10"}`}>
+                  {a.dealVerdict}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export default function AppraisalTool() {
   const { toast } = useToast();
 
@@ -1570,7 +1614,19 @@ export default function AppraisalTool() {
   const handleSaveAppraisal = () => {
     if (!decoded) return;
     const ws = effectiveValues.wholesale || decoded.wholesaleValue || decoded.estimatedValueLow || 0;
-    const bidCalc = calculateMaxBid(ws, auctionSource, parseInt(bidTargetProfit) || 2000);
+    const bidCalc = calculateMaxBid(adjustedLow > 500 ? adjustedLow : ws, auctionSource, parseInt(bidTargetProfit) || 2000);
+    // Compute deal verdict for save
+    const saveVelocityScore = velocityData?.velocityScore || 5;
+    const saveStrategyColor = strategyMapData?.strategy || "YELLOW";
+    const saveHasCriticalRecall = (recallApiData?.criticalCount || 0) > 0;
+    const saveRiskFactor = guardrail?.riskFactor || "LOW";
+    const saveNetProfit = spreadCalcs?.netProfit || 0;
+    let saveVerdict: string;
+    if (saveHasCriticalRecall) saveVerdict = "CAUTION";
+    else if (saveRiskFactor === "CRITICAL" || saveRiskFactor === "HIGH") saveVerdict = "CAUTION";
+    else if (saveStrategyColor === "RED" || saveNetProfit < 500) saveVerdict = "PASS";
+    else if (saveStrategyColor === "GREEN" && saveNetProfit >= 2000 && saveVelocityScore >= 6) saveVerdict = "BUY";
+    else saveVerdict = "CONSIDER";
     saveMutation.mutate({
       vin: vinInput || null,
       year: decoded.year,
@@ -1594,6 +1650,18 @@ export default function AppraisalTool() {
       transportCost: TRANSPORT_BUFFER,
       psiCost: PSI_FEE,
       targetProfit: parseInt(bidTargetProfit) || 2000,
+      historyDeductionPct: historyDeductions.totalPct,
+      conditionDeductionAmt: totalRepairDeductions,
+      reliabilityDeductionAmt: reliabilityReconTotal,
+      recallDeductionAmt: recallDeduction,
+      regionalAvgDom: regionalSaturation?.cities?.[0]?.avgDOM || null,
+      regionalListingCount: regionalSaturation?.cities?.reduce((s: number, c: any) => s + (c.count || 0), 0) || null,
+      nhtsaSafetyRating: parseInt(decoded?.nhtsaHistory?.safetyRating?.overallRating || "0") || null,
+      recallOpenCount: recallApiData?.openCount || 0,
+      recallCriticalCount: recallApiData?.criticalCount || 0,
+      dealVerdict: saveVerdict,
+      velocityScore: velocityData?.velocityScore || null,
+      daysToBreakeven: strategyMapData?.deathDays || null,
     });
   };
 
@@ -2486,6 +2554,67 @@ export default function AppraisalTool() {
                 <span className="text-sm font-medium">MMR-Style Valuation</span>
               </div>
 
+              {decoded && hasValuation && (() => {
+                const verdictSignals = {
+                  velocityScore:     velocityData?.velocityScore || 5,
+                  strategyColor:     strategyMapData?.strategy   || "YELLOW",
+                  hasCriticalRecall: (recallApiData?.criticalCount || 0) > 0,
+                  riskFactor:        guardrail?.riskFactor || "LOW",
+                  confidenceLevel:   dataConfidence?.level || "MEDIUM",
+                  netProfit:         spreadCalcs?.netProfit || 0,
+                };
+                let verdict: "BUY" | "CONSIDER" | "PASS" | "CAUTION";
+                let verdictColor: string;
+                let verdictReason: string;
+                if (verdictSignals.hasCriticalRecall) {
+                  verdict = "CAUTION"; verdictColor = "border-red-500/40 bg-red-500/10";
+                  verdictReason = "Critical open recall — verify completion before bidding";
+                } else if (verdictSignals.riskFactor === "CRITICAL" || verdictSignals.riskFactor === "HIGH") {
+                  verdict = "CAUTION"; verdictColor = "border-red-500/40 bg-red-500/10";
+                  verdictReason = "High risk vehicle — cash/wholesale buyers only";
+                } else if (verdictSignals.strategyColor === "RED" || verdictSignals.netProfit < 500) {
+                  verdict = "PASS"; verdictColor = "border-red-500/30 bg-red-500/5";
+                  verdictReason = "Numbers don't work at current price";
+                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit >= 2000 && verdictSignals.velocityScore >= 6) {
+                  verdict = "BUY"; verdictColor = "border-emerald-500/40 bg-emerald-500/10";
+                  verdictReason = "Strong deal — good margins and fast-moving";
+                } else {
+                  verdict = "CONSIDER"; verdictColor = "border-amber-500/30 bg-amber-500/10";
+                  verdictReason = "Viable deal — negotiate if possible";
+                }
+                return (
+                  <div className={`rounded-lg border p-3 mb-4 ${verdictColor}`} data-testid="section-deal-verdict">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-3">
+                        <span className={`text-2xl font-black tracking-tight ${verdict === "BUY" ? "text-emerald-400" : verdict === "CONSIDER" ? "text-amber-400" : verdict === "PASS" ? "text-red-400" : "text-red-300"}`} data-testid="text-deal-verdict">
+                          {verdict === "BUY" ? "🎯 BUY" : verdict === "CONSIDER" ? "👀 CONSIDER" : verdict === "PASS" ? "❌ PASS" : "⚠ CAUTION"}
+                        </span>
+                        <div>
+                          <p className="text-sm text-muted-foreground">{verdictReason}</p>
+                          <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground flex-wrap">
+                            {verdictSignals.netProfit > 0 && (
+                              <span className={verdictSignals.netProfit >= 2000 ? "text-emerald-400" : verdictSignals.netProfit >= 1000 ? "text-amber-400" : "text-red-400"}>
+                                Est. profit: ${verdictSignals.netProfit.toLocaleString()}
+                              </span>
+                            )}
+                            <span>Velocity: {verdictSignals.velocityScore}/10</span>
+                            <span className={verdictSignals.confidenceLevel === "HIGH" ? "text-emerald-400" : verdictSignals.confidenceLevel === "MEDIUM" ? "text-amber-400" : "text-red-400"}>
+                              {verdictSignals.confidenceLevel} confidence
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      {spreadCalcs?.maxBid > 0 && (
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] text-muted-foreground">Max Bid</div>
+                          <div className="text-xl font-bold font-mono text-primary">${spreadCalcs.maxBid.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {leadAskingPrice && decoded && hasValuation && (() => {
                 const wholesale = effectiveValues.wholesale || 0;
                 const spread = leadAskingPrice - wholesale;
@@ -2631,6 +2760,56 @@ export default function AppraisalTool() {
                     <div className="flex items-center gap-1.5 p-2 rounded border border-amber-500/30 bg-amber-500/10">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span className="text-xs text-amber-300">Low confidence estimate — decode a VIN for a more accurate valuation</span>
+                    </div>
+                  )}
+                  {(totalRepairDeductions > 0 || historyDeductions.totalPct > 0 || reliabilityReconTotal > 0 || recallDeduction > 0) && (
+                    <div className="rounded border border-border bg-muted/10 p-2.5 space-y-1.5 mt-2" data-testid="section-deduction-summary">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">All Deductions Applied</span>
+                        <span className="text-xs font-bold text-red-400 font-mono">
+                          -${(totalRepairDeductions + (historyDeductions.totalPct / 100 * (effectiveValues.wholesale || 0)) + reliabilityReconTotal + recallDeduction).toLocaleString()} total
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {historyDeductions.totalPct > 0 && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">History ({historyDeductions.totalPct}%)</span>
+                            <span className="text-red-400 font-mono">-${Math.round(historyDeductions.totalPct / 100 * (effectiveValues.wholesale || 0)).toLocaleString()}</span>
+                          </div>
+                        )}
+                        {totalRepairDeductions > 0 && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Condition repairs ({checkedItems.size} items)</span>
+                            <span className="text-red-400 font-mono">-${totalRepairDeductions.toLocaleString()}</span>
+                          </div>
+                        )}
+                        {reliabilityReconTotal > 0 && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Reliability recon</span>
+                            <span className="text-red-400 font-mono">-${reliabilityReconTotal.toLocaleString()}</span>
+                          </div>
+                        )}
+                        {recallDeduction > 0 && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground flex items-center gap-1"><AlertTriangle className="w-3 h-3 text-red-400" />Open recalls</span>
+                            <span className="text-red-400 font-mono">-${recallDeduction.toLocaleString()}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-center border-t border-border pt-1.5">
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">Adj Wholesale</div>
+                          <div className="text-sm font-bold font-mono text-amber-400">${(adjustedLow || 0).toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">Adj Private</div>
+                          <div className="text-sm font-bold font-mono text-emerald-400">${(adjustedHigh || 0).toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">Adj Retail</div>
+                          <div className="text-sm font-bold font-mono text-blue-400">${(adjustedRetail || 0).toLocaleString()}</div>
+                        </div>
+                      </div>
                     </div>
                   )}
                   <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
@@ -2779,6 +2958,26 @@ export default function AppraisalTool() {
                         )}
                         <span>{msrpSource.startsWith("Google") ? "Sourced from Google" : `Source: ${msrpSource}`}</span>
                       </div>
+                    )}
+                    {msrpSource === "VIN Decode (NHTSA)" && (
+                      <div className="flex items-start gap-1.5 mt-1.5">
+                        <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <p className="text-[10px] text-amber-300">
+                          Base model MSRP only — does not include option packages. For loaded trims (Lariat 501A, TRD Pro, Rubicon etc) override with the actual window sticker MSRP for accurate depreciation curves.
+                        </p>
+                      </div>
+                    )}
+                    {msrpSource === "VIN Decode (NHTSA)" && decoded && (
+                      <a
+                        href={`https://www.google.com/search?q=${encodeURIComponent(`${decoded?.year} ${decoded?.make} ${decoded?.model} ${decoded?.trim || ""} window sticker MSRP`)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[10px] text-primary hover:underline flex items-center gap-0.5 mt-1"
+                        data-testid="link-find-window-sticker"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Find window sticker MSRP
+                      </a>
                     )}
                     {!msrpSource && !msrpLoading && (
                       <p className="text-[10px] text-muted-foreground">Enter the original MSRP when new</p>
@@ -4127,6 +4326,14 @@ export default function AppraisalTool() {
             </div>
           </Card>
         )}
+
+        {decoded && (
+          <SimilarAppraisalsSection
+            make={decoded.make || ""}
+            model={decoded.model || ""}
+            year={parseInt(decoded.year || "0")}
+          />
+        )}
       </div>
 
       {decoded && (
@@ -4168,11 +4375,23 @@ export default function AppraisalTool() {
                   </span>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Max Bid</span>
-                <span data-testid="text-header-max-bid" className="text-xl font-bold text-cyan-400 tabular-nums">
-                  {spreadCalcs.maxBid > 0 ? `$${Math.round(spreadCalcs.maxBid).toLocaleString()}` : "\u2014"}
-                </span>
+              <div className="flex flex-col items-end">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Max Bid</span>
+                  <span data-testid="text-header-max-bid" className="text-xl font-bold text-cyan-400 tabular-nums">
+                    {(() => {
+                      const stickyMaxBid = adjustedLow > 500
+                        ? calculateMaxBid(adjustedLow, auctionSource, parseInt(bidTargetProfit) || 2000).maxBid
+                        : spreadCalcs?.maxBid || 0;
+                      return stickyMaxBid > 0 ? `$${Math.round(stickyMaxBid).toLocaleString()}` : "\u2014";
+                    })()}
+                  </span>
+                </div>
+                {adjustedLow > 0 && effectiveValues.wholesale > 0 && (effectiveValues.wholesale - adjustedLow) > 1000 && (
+                  <div className="text-[10px] text-red-400/70 text-right">
+                    -{(effectiveValues.wholesale - adjustedLow).toLocaleString()} in deductions
+                  </div>
+                )}
               </div>
             </div>
           </div>

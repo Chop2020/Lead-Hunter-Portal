@@ -1,0 +1,568 @@
+I need to enhance the Appraisal Tool output to be more useful,
+accurate, and actionable at the point of decision. These are
+display and UX improvements that make the existing data more
+accessible. Make surgical edits only.
+
+FILE: client/src/pages/appraisal-tool.tsx
+Read the full file before making any changes.
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 1 — ADD MSRP OPTION PACKAGE LOOKUP
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+NHTSA VIN decode returns base model MSRP only. A loaded
+F-150 Lariat with packages can be $15,000+ above base MSRP.
+The entire depreciation curve is anchored to the wrong number.
+
+FIX:
+After the existing MSRP auto-fill useEffect (around line 966),
+add a note next to the MSRP input when the source is
+"VIN Decode (NHTSA)":
+
+  {msrpSource === "VIN Decode (NHTSA)" && (
+    <div className="flex items-start gap-1.5 mt-1.5">
+      <Info className="w-3.5 h-3.5 text-amber-400 
+        shrink-0 mt-0.5" />
+      <p className="text-[10px] text-amber-300">
+        Base model MSRP only — does not include option packages.
+        For loaded trims (Lariat 501A, TRD Pro, Rubicon etc)
+        override with the actual window sticker MSRP for
+        accurate depreciation curves.
+      </p>
+    </div>
+  )}
+
+Also add a "Find Window Sticker" link:
+
+  
+    href={`https://www.google.com/search?q=${
+      encodeURIComponent(
+        `${decoded?.year} ${decoded?.make} ${decoded?.model} ` +
+        `${decoded?.trim} window sticker MSRP`
+      )
+    }`}
+    target="_blank"
+    rel="noreferrer"
+    className="text-[10px] text-primary hover:underline 
+      flex items-center gap-0.5 mt-1"
+  >
+    <ExternalLink className="w-3 h-3" />
+    Find window sticker MSRP
+  </a>
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 2 — ADD COMPLETE DEDUCTION SUMMARY AT TOP
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The deduction breakdown is scattered across three cards —
+condition adjustments card, vehicle history card, and the
+strategy map. You have to scroll through the entire page
+to understand the full picture.
+
+FIX:
+Add a compact "Full Deduction Summary" section directly
+below the 3-col value grid (Wholesale/Private/Retail)
+in the main valuation card.
+
+Only show when totalDeductions > 0:
+
+  {(totalRepairDeductions > 0 ||
+    historyDeductions.totalPct > 0 ||
+    reliabilityReconTotal > 0 ||
+    recallDeduction > 0) && (
+    <div className="rounded border border-border 
+      bg-muted/10 p-2.5 space-y-1.5 mt-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold 
+          uppercase tracking-wider text-muted-foreground">
+          All Deductions Applied
+        </span>
+        <span className="text-xs font-bold text-red-400 
+          font-mono">
+          -${(
+            totalRepairDeductions +
+            (historyDeductions.totalPct / 100 *
+              effectiveValues.wholesale) +
+            reliabilityReconTotal +
+            recallDeduction
+          ).toLocaleString()} total
+        </span>
+      </div>
+
+      {/* Deduction line items */}
+      <div className="space-y-1">
+        {historyDeductions.totalPct > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-muted-foreground">
+              History ({historyDeductions.totalPct}%)
+            </span>
+            <span className="text-red-400 font-mono">
+              -${Math.round(
+                historyDeductions.totalPct / 100 *
+                effectiveValues.wholesale
+              ).toLocaleString()}
+            </span>
+          </div>
+        )}
+        {totalRepairDeductions > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-muted-foreground">
+              Condition repairs 
+              ({checkedItems.size} items)
+            </span>
+            <span className="text-red-400 font-mono">
+              -${totalRepairDeductions.toLocaleString()}
+            </span>
+          </div>
+        )}
+        {reliabilityReconTotal > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-muted-foreground">
+              Reliability recon
+            </span>
+            <span className="text-red-400 font-mono">
+              -${reliabilityReconTotal.toLocaleString()}
+            </span>
+          </div>
+        )}
+        {recallDeduction > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-muted-foreground 
+              flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 
+                text-red-400" />
+              Open recalls
+            </span>
+            <span className="text-red-400 font-mono">
+              -${recallDeduction.toLocaleString()}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Final adjusted values */}
+      <div className="grid grid-cols-3 gap-2 text-center 
+        border-t border-border pt-1.5">
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Adj Wholesale
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-amber-400">
+            ${adjustedLow.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Adj Private
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-emerald-400">
+            ${adjustedHigh.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-muted-foreground">
+            Adj Retail
+          </div>
+          <div className="text-sm font-bold font-mono 
+            text-blue-400">
+            ${adjustedRetail.toLocaleString()}
+          </div>
+        </div>
+      </div>
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 3 — IMPROVE THE STICKY LIVE SPREAD HEADER
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The sticky header (line 3933) shows Net Profit, Velocity,
+Breakeven, Max Bid. These are the most important numbers
+but they use the PRE-DEDUCTION values. After Prompt 1
+fixes the deduction flow, update the sticky header to
+show post-deduction values.
+
+FIX:
+Find the sticky Live Spread header (around line 3933).
+
+Update Max Bid to use the post-deduction adjusted wholesale:
+
+  // Use adjustedLow if deductions exist, else wholesale
+  const stickyMaxBid = adjustedLow > 500
+    ? calculateMaxBid(
+        adjustedLow,
+        auctionSource,
+        bidTargetProfit
+      ).maxBid
+    : spreadCalcs?.maxBid || 0;
+
+Update Net Profit to use spreadCalcs.netProfit which
+now incorporates the recall deduction from Fix 6.
+
+Add a small deduction indicator when adjustedLow differs
+significantly from effectiveValues.wholesale:
+
+  {adjustedLow > 0 &&
+   effectiveValues.wholesale > 0 &&
+   (effectiveValues.wholesale - adjustedLow) > 1000 && (
+    <div className="text-[10px] text-red-400/70 
+      text-center -mt-1">
+      -${(effectiveValues.wholesale - adjustedLow)
+        .toLocaleString()} in deductions applied
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 4 — ADD DEAL VERDICT BANNER
+═══════════════════════════════════════════════════════════════
+
+The appraisal tool has no single clear answer to "should I
+buy this?" Everything is scattered across cards. Add a clear
+verdict banner that summarizes all signals into one
+go/no-go recommendation.
+
+Add this banner ABOVE the Lead Hunter Price Analysis card
+(around line 2434), only when decoded && hasValuation:
+
+  {decoded && hasValuation && (() => {
+    // Calculate overall verdict
+    const signals = {
+      priceVsWholesale: leadAskingPrice > 0
+        ? (effectiveValues.wholesale - leadAskingPrice) /
+          effectiveValues.wholesale * 100
+        : null,
+      velocityScore:   velocityData?.velocityScore || 5,
+      strategyColor:   strategyMapData?.strategy   || "YELLOW",
+      hasCriticalRecall: recallApiData?.criticalCount > 0,
+      riskFactor:      guardrail?.riskFactor || "LOW",
+      confidenceLevel: dataConfidence?.level || "MEDIUM",
+      netProfit:       spreadCalcs?.netProfit || 0,
+    };
+
+    // Determine overall verdict
+    let verdict:     "BUY" | "CONSIDER" | "PASS" | "CAUTION";
+    let verdictColor: string;
+    let verdictReason: string;
+
+    if (signals.hasCriticalRecall) {
+      verdict      = "CAUTION";
+      verdictColor = "border-red-500/40 bg-red-500/10";
+      verdictReason = "Critical open recall — verify completion before bidding";
+    } else if (
+      signals.riskFactor === "CRITICAL" ||
+      signals.riskFactor === "HIGH"
+    ) {
+      verdict      = "CAUTION";
+      verdictColor = "border-red-500/40 bg-red-500/10";
+      verdictReason = "High risk vehicle — cash/wholesale buyers only";
+    } else if (
+      signals.strategyColor === "RED" ||
+      signals.netProfit < 500
+    ) {
+      verdict      = "PASS";
+      verdictColor = "border-red-500/30 bg-red-500/5";
+      verdictReason = "Numbers don't work at current price";
+    } else if (
+      signals.strategyColor === "GREEN" &&
+      signals.netProfit >= 2000 &&
+      signals.velocityScore >= 6
+    ) {
+      verdict      = "BUY";
+      verdictColor = "border-emerald-500/40 bg-emerald-500/10";
+      verdictReason = "Strong deal — good margins and fast-moving";
+    } else {
+      verdict      = "CONSIDER";
+      verdictColor = "border-amber-500/30 bg-amber-500/10";
+      verdictReason = "Viable deal — negotiate if possible";
+    }
+
+    return (
+      <div className={`rounded-lg border p-3 mb-4 ${verdictColor}`}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className={`text-2xl font-black tracking-tight ${
+              verdict === "BUY"      ? "text-emerald-400" :
+              verdict === "CONSIDER" ? "text-amber-400" :
+              verdict === "PASS"     ? "text-red-400" :
+              "text-red-300"
+            }`}>
+              {verdict === "BUY"      ? "🎯 BUY" :
+               verdict === "CONSIDER" ? "👀 CONSIDER" :
+               verdict === "PASS"     ? "❌ PASS" :
+               "⚠ CAUTION"}
+            </span>
+            <div>
+              <p className="text-sm text-muted-foreground">
+                {verdictReason}
+              </p>
+              <div className="flex items-center gap-3 
+                mt-0.5 text-xs text-muted-foreground">
+                {signals.netProfit > 0 && (
+                  <span className={
+                    signals.netProfit >= 2000
+                      ? "text-emerald-400"
+                      : signals.netProfit >= 1000
+                      ? "text-amber-400"
+                      : "text-red-400"
+                  }>
+                    Est. profit: ${signals.netProfit
+                      .toLocaleString()}
+                  </span>
+                )}
+                <span>
+                  Velocity: {signals.velocityScore}/10
+                </span>
+                <span className={
+                  signals.confidenceLevel === "HIGH"
+                    ? "text-emerald-400"
+                    : signals.confidenceLevel === "MEDIUM"
+                    ? "text-amber-400"
+                    : "text-red-400"
+                }>
+                  {signals.confidenceLevel} confidence
+                </span>
+              </div>
+            </div>
+          </div>
+          {spreadCalcs?.maxBid > 0 && (
+            <div className="text-right shrink-0">
+              <div className="text-[10px] text-muted-foreground">
+                Max Bid
+              </div>
+              <div className="text-xl font-bold font-mono 
+                text-primary">
+                ${spreadCalcs.maxBid.toLocaleString()}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  })()}
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 5 — IMPROVE SAVE APPRAISAL DATA
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The saveMutation (line 1549) saves appraisal data but
+doesn't include all the new fields we've added — recall
+data, regional data, safety ratings, adjusted values
+after sequential deductions.
+
+FIX:
+Find handleSaveAppraisal (around line 1549).
+
+Add these fields to the saveMutation.mutate() payload:
+
+  // Deduction details
+  historyDeductionPct:     historyDeductions.totalPct,
+  conditionDeductionAmt:   totalRepairDeductions,
+  reliabilityDeductionAmt: reliabilityReconTotal,
+  recallDeductionAmt:      recallDeduction,
+  totalDeductionAmt:       totalRepairDeductions +
+    Math.round(historyDeductions.totalPct / 100 *
+      effectiveValues.wholesale) +
+    reliabilityReconTotal +
+    recallDeduction,
+
+  // Adjusted final values
+  adjustedWholesale:  adjustedLow,
+  adjustedPrivate:    adjustedHigh,
+  adjustedRetail:     adjustedRetail,
+
+  // Regional data
+  regionalAvgDOM:          regionalSaturation?.cities?.[0]
+                             ?.avgDOM || null,
+  regionalListingCount:    regionalSaturation?.cities
+                             ?.reduce((s: number, c: any) => 
+                               s + c.count, 0) || null,
+
+  // Safety data
+  nhtsaSafetyRating:       decoded?.nhtsaHistory
+                             ?.safetyRatings?.overall || null,
+  recallOpenCount:         recallApiData?.openCount || 0,
+  recallCriticalCount:     recallApiData?.criticalCount || 0,
+
+  // Verdict
+  dealVerdict:             verdict || null,
+  // (make verdict accessible from Enhancement 4 scope)
+
+  // Velocity
+  velocityScore:           velocityData?.velocityScore || null,
+  daysToBreakeven:         strategyMapData?.deathDays  || null,
+
+
+═══════════════════════════════════════════════════════════════
+ENHANCEMENT 6 — ADD QUICK COMPARISON TO RECENT APPRAISALS
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+When you appraise a vehicle there's no way to quickly see
+"how does this compare to similar vehicles I've appraised
+before?" The saved appraisals page exists but it's separate.
+
+FIX:
+Add a "Similar Saved Appraisals" section at the bottom of
+the page, below the auction bid calculator, only when decoded.
+
+  {decoded && (
+    <SimilarAppraisalsSection
+      make={decoded.make}
+      model={decoded.model}
+      year={parseInt(decoded.year || "0")}
+    />
+  )}
+
+Create SimilarAppraisalsSection inline in appraisal-tool.tsx:
+
+  function SimilarAppraisalsSection({
+    make, model, year,
+  }: { make: string; model: string; year: number }) {
+    const { data } = useQuery({
+      queryKey: ["/api/saved-appraisals/similar", make, model],
+      queryFn: () =>
+        fetch(
+          `/api/saved-appraisals?make=${
+            encodeURIComponent(make)
+          }&model=${encodeURIComponent(model)}&limit=5`
+        ).then(r => r.json()),
+      enabled: !!make && !!model,
+    });
+
+    const appraisals = (data || []).filter(
+      (a: any) => Math.abs((a.year || 0) - year) <= 2
+    );
+
+    if (!appraisals.length) return null;
+
+    return (
+      <Card className="p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <Bookmark className="w-4 h-4 text-primary" />
+          <span className="text-sm font-medium">
+            Similar Saved Appraisals
+          </span>
+          <span className="text-xs text-muted-foreground">
+            (±2 years, same model)
+          </span>
+        </div>
+        <div className="space-y-2">
+          {appraisals.map((a: any) => (
+            <div key={a.id} className="flex items-center 
+              justify-between text-xs p-2 rounded border 
+              border-border hover:bg-muted/20">
+              <div>
+                <span className="font-medium">
+                  {a.year} {a.make} {a.model}
+                  {a.trim ? ` ${a.trim}` : ""}
+                </span>
+                <span className="text-muted-foreground ml-2">
+                  {a.mileage?.toLocaleString()} mi
+                </span>
+              </div>
+              <div className="flex items-center gap-3 
+                text-right">
+                <div>
+                  <div className="text-muted-foreground">
+                    Wholesale
+                  </div>
+                  <div className="font-mono font-bold 
+                    text-amber-400">
+                    ${(a.wholesaleValue || a.adjustedWholesale || 0)
+                      .toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">
+                    Max Bid
+                  </div>
+                  <div className="font-mono font-bold 
+                    text-primary">
+                    ${(a.maxBid || 0).toLocaleString()}
+                  </div>
+                </div>
+                {a.dealVerdict && (
+                  <span className={`px-1.5 py-0.5 rounded 
+                    border text-[10px] font-bold ${
+                    a.dealVerdict === "BUY"
+                      ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                      : a.dealVerdict === "PASS"
+                      ? "text-red-400 border-red-500/30 bg-red-500/10"
+                      : "text-amber-400 border-amber-500/30 bg-amber-500/10"
+                  }`}>
+                    {a.dealVerdict}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  }
+
+Add a GET /api/saved-appraisals route that supports
+make/model/limit query params to server/routes.ts:
+
+  app.get("/api/saved-appraisals", async (req, res) => {
+    const { make, model, limit } = req.query;
+    let query = db.select().from(savedAppraisals)
+      .orderBy(sql`created_at DESC`);
+
+    if (make) query = query.where(
+      eq(savedAppraisals.make, make as string)
+    );
+    if (model) query = query.where(
+      eq(savedAppraisals.model, model as string)
+    );
+
+    const results = await query.limit(
+      parseInt(limit as string) || 20
+    );
+    res.json(results);
+  });
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS — PROMPT 3
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only — do NOT rewrite the file
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+VALIDATION:
+1. Decode any vehicle — Deal Verdict banner should appear
+   above the Lead Hunter price analysis showing BUY /
+   CONSIDER / PASS / CAUTION with max bid visible
+
+2. Add condition items + history deductions — Full Deduction
+   Summary should appear below the value grid showing
+   all deductions in one place with final adjusted values
+
+3. Decode a VIN with NHTSA decode — MSRP warning should
+   appear noting "Base model MSRP only" with a link to
+   find window sticker
+
+4. Sticky header max bid should update when deductions
+   are applied — should be lower than the pre-deduction
+   wholesale-based max bid
+
+5. Save an appraisal — then appraise a similar vehicle —
+   Similar Saved Appraisals section should appear at
+   bottom showing the previous appraisal for comparison
+
+6. Confidence level LOW should show ±15% range under
+   each value, MEDIUM shows ±8%, HIGH shows single value
