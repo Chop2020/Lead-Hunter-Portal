@@ -1,0 +1,140 @@
+I need to fix critical calculation errors in the Appraisal Tool.
+These are causing incorrect valuations that could lead to 
+overbidding at auction. Make surgical edits only — do NOT 
+rewrite the file.
+
+FILE: client/src/pages/appraisal-tool.tsx (4,088 lines)
+Read the full file before making any changes.
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — RETAIL MULTIPLIER DISPLAY MISMATCH
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The effectiveValues memo uses wholesale × 1.32 for retail
+but the UI display note says "WS×1.18=PP, WS×1.38=RT"
+This shows users a retail value $1,500-3,000 higher than
+what the system actually calculates.
+
+Find the effectiveValues memo (around line 1809):
+  adjMmr > 0 → ws=adjMmr, pp=adjMmr×1.18, rt=adjMmr×1.32
+
+Change the retail multiplier from 1.32 to 1.35 which is the
+correct industry standard dealer retail markup over wholesale.
+This is the real-world spread dealers use.
+
+Also find the display note in the hasValuation JSX section
+(around line 2477) that says:
+  "WS×1.18=PP, WS×1.38=RT"
+
+Change it to accurately reflect the actual multipliers:
+  "WS×1.18=PP, WS×1.35=RT"
+
+Make sure both the memo calculation AND the display note
+use exactly the same multiplier. They must match.
+
+Also verify the deductions spread memo (around line 1824):
+  adjustedRetail = max(0, retail − totalRt)
+
+Make sure retail here also uses the 1.35 multiplier
+consistently throughout. Find any other place in the file
+that references 1.32 or 1.38 as a retail multiplier and
+update them all to 1.35.
+
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — CORRECT DEDUCTION CALCULATION ORDER
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+History deductions (accidents, title brand, frame damage etc)
+currently apply to the already-condition-reduced wholesale value.
+This compounds the math incorrectly.
+
+Correct order MUST be:
+  Step 1: Start with clean market value (AI estimate or ADJ MMR)
+  Step 2: Apply history deductions to clean value → history-adjusted value
+  Step 3: Apply condition repair deductions to history-adjusted value
+  Step 4: Apply reliability/recon deductions last
+  Final:  adjusted value = clean − history − condition − reliability
+
+Current order is wrong:
+  The deductions spread memo (line 1824) adds all three together:
+  totalWs = repairTotal + histWs + reliabilityReconTotal
+  adjustedLow = max(0, wholesale − totalWs)
+
+This means all deductions apply to the same base simultaneously
+rather than sequentially. The result is mathematically incorrect
+because percentages compound.
+
+FIX:
+Update the deductions spread memo to calculate sequentially:
+
+  // Step 1: Clean base value
+  const cleanWholesale = effectiveValues.wholesale;
+  const cleanPrivate   = effectiveValues.privateParty;
+  const cleanRetail    = effectiveValues.retail;
+
+  // Step 2: Apply history deductions first (% of clean value)
+  const histAdjWholesale = max(0, cleanWholesale - histWs);
+  const histAdjPrivate   = max(0, cleanPrivate   - histPP);
+  const histAdjRetail    = max(0, cleanRetail     - histRt);
+
+  // Step 3: Apply condition repair deductions to history-adjusted
+  const condAdjWholesale = max(0, histAdjWholesale - repairTotal);
+  const condAdjPrivate   = max(0, histAdjPrivate   - repairTotal);
+  const condAdjRetail    = max(0, histAdjRetail     - repairTotal);
+
+  // Step 4: Apply reliability recon last
+  const adjustedLow    = max(0, condAdjWholesale - reliabilityReconTotal);
+  const adjustedHigh   = max(0, condAdjPrivate   - reliabilityReconTotal);
+  const adjustedRetail = max(0, condAdjRetail    - reliabilityReconTotal);
+
+Update the deductions spread memo return values to use these
+sequentially calculated values instead of the simultaneous
+subtraction currently in place.
+
+Make sure the deduction breakdown display section (around line
+3605) still correctly shows each deduction line item separately
+so the user can see the breakdown. The display should show:
+
+  Repair Deductions:      -$X  (condition items)
+  History Deductions:     -$X  (accidents/title/damage)
+  Recon Estimate:         -$X  (reliability scout)
+  ─────────────────────────────
+  Final Adjusted Wholesale: $X
+
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — ADJ MMR DOUBLE-COUNTING WARNING
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+When a user enters an ADJ MMR override, the effectiveValues
+memo uses adjMmr as the wholesale base. If the user then
+checks off condition items, those deductions apply on top of
+the ADJ MMR — double-penalizing the vehicle if the ADJ MMR
+already accounts for condition.
+
+FIX A — Add a warning banner when both ADJ MMR and condition
+deductions are active simultaneously.
+
+Find the ADJ MMR input section in the JSX (around line 2477).
+After the ADJ MMR input field add:
+
+  {adjMmr > 0 && totalRepairDeductions > 0 && (
+    <div className="flex items-start gap-2 p-2.5 rounded 
+      border border-amber-500/30 bg-amber-500/10 mt-2">
+      <AlertTriangle className="w-4 h-4 text-amber-400 
+        shrink-0 mt-0.5" />
+      <div className="text-xs text-amber-300">
+        <span className="font-bold">Double-count warning:</span>
+        {" "}Your ADJ MMR may already reflect this vehicle's 
+        condition. Condition deductions below will reduce 
+        your ADJ MMR further. Clear condition items if your 
+        ADJ MMR already accounts for them.
+      </div>
+    </div>
+  )}
+
+FIX B —

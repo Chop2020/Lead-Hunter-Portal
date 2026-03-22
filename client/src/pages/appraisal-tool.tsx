@@ -952,10 +952,21 @@ export default function AppraisalTool() {
     const bestExit = bestRetailOffer || 0;
     const netProfit = bestExit > 0 && landedCost > 0 ? bestExit - landedCost - recon : null;
     const marketBuffer = adjMmr > 0 && landedCost > 0 ? adjMmr - landedCost : null;
-    const maxBid = adjMmr > 0 ? adjMmr - 1500 - recon : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
+
+    // Recall deduction applied to max bid
+    const rcOpenCount     = recallApiData?.openCount     || 0;
+    const rcCriticalCount = recallApiData?.criticalCount || 0;
+    let rcDeductPct = 0;
+    if (rcCriticalCount >= 1) rcDeductPct += rcCriticalCount * 8;
+    const rcNonCrit = rcOpenCount - rcCriticalCount;
+    if (rcNonCrit > 0) rcDeductPct += rcNonCrit * 3;
+    rcDeductPct = Math.min(25, rcDeductPct);
+    const rcDeductAmt = adjMmr > 0 ? Math.round((adjMmr * rcDeductPct) / 100 / 25) * 25 : 0;
+
+    const maxBid = adjMmr > 0 ? adjMmr - 1500 - recon - rcDeductAmt : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
 
     return { bid, transport, dealerFee, taxTitleFees, landedCost, bestExit, netProfit, adjMmr, marketBuffer, maxBid, recon, crFactor };
-  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal]);
+  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal, recallApiData]);
 
   const parsedMsrp = useMemo(() => {
     if (msrpOverride) return parseFloat(msrpOverride.replace(/[^0-9.]/g, "")) || 0;
@@ -1815,13 +1826,13 @@ export default function AppraisalTool() {
     if (adjMmr > 0) {
       const ws = adjMmr;
       const pp = Math.round(adjMmr * 1.18); // Private party ~18% over wholesale
-      const rt = Math.round(adjMmr * 1.32); // Dealer retail ~32% over wholesale (industry average; 1.38 overstates mainstream vehicles)
+      const rt = Math.round(adjMmr * 1.35); // Dealer retail ~35% over wholesale (industry standard)
       return { wholesale: ws, privateParty: pp, retail: rt, source: "ADJ MMR" as const };
     }
     return { wholesale: aiWholesale, privateParty: aiPrivate, retail: aiRetail, source: "AI Estimate" as const };
   }, [decoded?.wholesaleValue, decoded?.estimatedValueLow, decoded?.estimatedValueHigh, decoded?.retailValue, spreadCalcs.adjMmr]);
 
-  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail } = useMemo(() => {
+  const { totalWholesaleDeductions, totalPrivateDeductions, totalRetailDeductions, adjustedLow, adjustedHigh, adjustedRetail, recallDeduction, recallDeductPct } = useMemo(() => {
     const wsVal = effectiveValues.wholesale || null;
     const ppVal = effectiveValues.privateParty || null;
     const rtVal = effectiveValues.retail || null;
@@ -1832,14 +1843,37 @@ export default function AppraisalTool() {
     const histPP = ppVal ? Math.round(ppVal * histPct) : 0;
     const histRt = rtVal ? Math.round(rtVal * histPct) : 0;
 
-    const totalWs = repairTotal + histWs + reliabilityReconTotal;
-    const totalPP = repairTotal + histPP + reliabilityReconTotal;
-    const totalRt = repairTotal + histRt + reliabilityReconTotal;
-    const low = wsVal ? Math.max(0, wsVal - totalWs) : null;
-    const high = ppVal ? Math.max(0, ppVal - totalPP) : null;
-    const retail = rtVal ? Math.max(0, rtVal - totalRt) : null;
-    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail };
-  }, [effectiveValues, totalRepairDeductions, historyDeductions, reliabilityReconTotal]);
+    // Step 2: Apply history deductions first (% of clean value)
+    const histAdjWholesale = wsVal !== null ? Math.max(0, wsVal - histWs) : null;
+    const histAdjPrivate   = ppVal !== null ? Math.max(0, ppVal - histPP) : null;
+    const histAdjRetail    = rtVal !== null ? Math.max(0, rtVal - histRt) : null;
+
+    // Step 3: Apply condition repair deductions to history-adjusted value
+    const condAdjWholesale = histAdjWholesale !== null ? Math.max(0, histAdjWholesale - repairTotal) : null;
+    const condAdjPrivate   = histAdjPrivate   !== null ? Math.max(0, histAdjPrivate   - repairTotal) : null;
+    const condAdjRetail    = histAdjRetail    !== null ? Math.max(0, histAdjRetail    - repairTotal) : null;
+
+    // Step 4: Apply reliability recon last
+    const low    = condAdjWholesale !== null ? Math.max(0, condAdjWholesale - reliabilityReconTotal) : null;
+    const high   = condAdjPrivate   !== null ? Math.max(0, condAdjPrivate   - reliabilityReconTotal) : null;
+    const retail = condAdjRetail    !== null ? Math.max(0, condAdjRetail    - reliabilityReconTotal) : null;
+
+    // Recall deduction (for display and wiring into max bid)
+    const recallOpenCount     = recallApiData?.openCount     || 0;
+    const recallCriticalCount = recallApiData?.criticalCount || 0;
+    let rDeductPct = 0;
+    if (recallCriticalCount >= 1) rDeductPct += recallCriticalCount * 8;
+    const nonCritRecalls = recallOpenCount - recallCriticalCount;
+    if (nonCritRecalls > 0) rDeductPct += nonCritRecalls * 3;
+    rDeductPct = Math.min(25, rDeductPct);
+    const rDeduction = wsVal ? Math.round((wsVal * rDeductPct) / 100 / 25) * 25 : 0;
+
+    const totalWs = histWs + repairTotal + reliabilityReconTotal;
+    const totalPP = histPP + repairTotal + reliabilityReconTotal;
+    const totalRt = histRt + repairTotal + reliabilityReconTotal;
+
+    return { totalWholesaleDeductions: totalWs, totalPrivateDeductions: totalPP, totalRetailDeductions: totalRt, adjustedLow: low, adjustedHigh: high, adjustedRetail: retail, recallDeduction: rDeduction, recallDeductPct: rDeductPct };
+  }, [effectiveValues, totalRepairDeductions, historyDeductions, reliabilityReconTotal, recallApiData]);
 
   const compPrices = useMemo(() => {
     const prices = comparables
@@ -2496,6 +2530,24 @@ export default function AppraisalTool() {
                         </span>
                       </div>
                     )}
+                    {spreadCalcs.adjMmr > 0 && totalRepairDeductions > 0 && (
+                      <div className="flex items-start gap-2 p-2.5 rounded border border-amber-500/30 bg-amber-500/10 mt-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <div className="text-xs text-amber-300">
+                          <span className="font-bold">Double-count warning:</span>{" "}Your ADJ MMR may already reflect this vehicle's condition. Condition deductions below will reduce your ADJ MMR further. Clear condition items if your ADJ MMR already accounts for them.
+                        </div>
+                      </div>
+                    )}
+                    {spreadCalcs.adjMmr > 0 && checkedItems.size > 0 && (
+                      <button
+                        onClick={() => setCheckedItems(new Set())}
+                        className="text-xs text-amber-400 hover:underline flex items-center gap-1 mt-1"
+                        data-testid="button-clear-condition-items"
+                      >
+                        <X className="w-3 h-3" />
+                        Clear {checkedItems.size} condition item(s)
+                      </button>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
@@ -2537,7 +2589,7 @@ export default function AppraisalTool() {
                     <span data-testid="text-valuation-source" className={`flex items-center gap-1 px-2 py-0.5 rounded-full border ${effectiveValues.source === "ADJ MMR" ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-400" : "border-muted/30 bg-muted/10"}`}>
                       {effectiveValues.source === "ADJ MMR" ? <Activity className="w-3 h-3" /> : <Info className="w-3 h-3" />}
                       <span className="font-medium">{effectiveValues.source === "ADJ MMR" ? "Anchored to ADJ MMR" : "AI Estimate"}</span>
-                      {effectiveValues.source === "ADJ MMR" && <span className="text-muted-foreground">(WS×1.18=PP, WS×1.38=RT)</span>}
+                      {effectiveValues.source === "ADJ MMR" && <span className="text-muted-foreground">(WS×1.18=PP, WS×1.35=RT)</span>}
                     </span>
                     {decoded && (
                       <>
@@ -2628,7 +2680,7 @@ export default function AppraisalTool() {
             recallCompletedCount={recallApiData?.completedCount || 0}
             recallSummary={recallApiData?.recalls ? JSON.stringify(recallApiData.recalls.slice(0, 10)) : null}
             recallCheckedAt={recallApiData?.checkedAt || null}
-            recallMmrImpact={0}
+            recallMmrImpact={recallDeduction}
             hasCriticalRecall={recallApiData?.hasCritical === true}
             loading={recallApiLoading}
           />
@@ -3637,10 +3689,19 @@ export default function AppraisalTool() {
                       <span className="font-mono text-red-400" data-testid="text-deduction-checkpoint-recon">-${reliabilityReconTotal.toLocaleString()}</span>
                     </div>
                   )}
+                  {recallDeduction > 0 && (
+                    <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 text-red-400" />
+                        Recall Deduction ({recallDeductPct > 0 && recallApiData?.criticalCount > 0 ? `${recallApiData.criticalCount} critical` : `${recallApiData?.openCount || 0} open`})
+                      </span>
+                      <span className="text-red-400 font-mono">-${recallDeduction.toLocaleString()}</span>
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Final Adjusted Values (repairs{historyDeductions.totalPct > 0 ? " + history" : ""}{reliabilityReconTotal > 0 ? " + checkpoints" : ""})
+                      Final Adjusted Values (repairs{historyDeductions.totalPct > 0 ? " + history" : ""}{reliabilityReconTotal > 0 ? " + checkpoints" : ""}{recallDeduction > 0 ? " + recalls" : ""})
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                       <div className="space-y-1.5">
@@ -3687,7 +3748,9 @@ export default function AppraisalTool() {
             </Card>
 
             {(() => {
-              const wsVal = effectiveValues.wholesale || decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
+              const wsVal = (adjustedLow !== null && adjustedLow > 0)
+                ? adjustedLow
+                : effectiveValues.wholesale || decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
               const tp = parseInt(bidTargetProfit) || 2000;
               const bidResult = calculateMaxBid(wsVal, auctionSource, tp);
               const hp = parseFloat(hammerPriceInput.replace(/,/g, "")) || 0;
@@ -3733,8 +3796,15 @@ export default function AppraisalTool() {
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Market Value (Wholesale)</label>
-                        <div data-testid="text-bid-market-value" className="rounded-md border bg-muted/50 px-3 py-2 text-base font-semibold text-amber-500">
-                          ${wsVal.toLocaleString()}
+                        <div data-testid="text-bid-market-value" className="rounded-md border bg-muted/50 px-3 py-2">
+                          {adjustedLow !== null && adjustedLow > 0 && adjustedLow !== effectiveValues.wholesale ? (
+                            <div className="space-y-0.5">
+                              <div className="text-base font-bold font-mono text-amber-400">${adjustedLow.toLocaleString()}</div>
+                              <div className="text-[10px] text-muted-foreground">After deductions (was ${effectiveValues.wholesale.toLocaleString()})</div>
+                            </div>
+                          ) : (
+                            <div className="text-base font-bold font-mono text-amber-400">${wsVal.toLocaleString()}</div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -3768,6 +3838,16 @@ export default function AppraisalTool() {
                         <span className="flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> PSI: ${PSI_FEE}</span>
                         <span className="flex items-center gap-1"><DollarSign className="w-3 h-3" /> Profit Target: ${tp.toLocaleString()}</span>
                       </div>
+                      {(() => {
+                        const displayNetProfit = spreadCalcs?.netProfit ?? (bidResult.maxBid - wsVal - (feeResult?.totalFees ?? 0));
+                        if (spreadCalcs?.netProfit == null) return null;
+                        const diff = Math.abs(spreadCalcs.netProfit - displayNetProfit);
+                        return diff < 500 ? (
+                          <div className="text-[10px] text-emerald-400/70 mt-1">✓ Consistent with spread calculator</div>
+                        ) : (
+                          <div className="text-[10px] text-amber-400 mt-1">⚠ Differs from spread calculator by ${diff.toLocaleString()} — check ADJ MMR</div>
+                        );
+                      })()}
                     </div>
 
                     <div className="border-t pt-4 space-y-3">
