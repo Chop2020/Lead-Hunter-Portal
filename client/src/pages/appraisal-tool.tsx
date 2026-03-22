@@ -522,8 +522,11 @@ function AuctionCompsSection({ make, model, year }: { make: string; model: strin
       <div className="p-4 sm:p-6 space-y-4">
         <div className="flex items-center gap-2 pb-1 border-b">
           <Gavel className="w-4 h-4 text-amber-500" />
-          <h3 className="text-sm font-semibold">Auction Comparables</h3>
-          <span className="text-xs text-muted-foreground ml-auto">{comps.length} sold results</span>
+          <div>
+            <h3 className="text-sm font-semibold">Market Listings (Retail Asking Prices)</h3>
+            <p className="text-[10px] text-muted-foreground">Retail asking prices from active listings — not auction transaction prices</p>
+          </div>
+          <span className="text-xs text-muted-foreground ml-auto">{comps.length} results</span>
         </div>
 
         <div className="grid grid-cols-3 gap-3 text-center">
@@ -1275,32 +1278,39 @@ export default function AppraisalTool() {
   ]);
 
   const velocityMultiplier = useMemo(() => {
-    if (!regionalSaturation?.cities?.length) return { multiplier: 1.0, reason: null as string | null };
-    const cities = regionalSaturation.cities;
+    // Priority 1: Use live Auto.dev DOM data when scan has run
+    if (regionalSaturation?.cities?.length > 0) {
+      const locationText = (decoded?.dealerName || mmyMake || "").toLowerCase();
+      const relevantCity = regionalSaturation.cities.find((c: any) => locationText.includes((c.city || "").toLowerCase()))
+        || regionalSaturation.cities.find((c: any) => c.city === "Tampa")
+        || regionalSaturation.cities[0];
 
-    // Find the highest-demand city in the result set
-    for (const c of cities) {
-      const name = (c.city || "").toLowerCase().trim();
-      if (FL_HIGH_VELOCITY.has(name)) {
-        return { multiplier: 1.4, reason: `${c.city} is a high-velocity FL market (1.4×)` };
+      if (relevantCity?.avgDOM) {
+        const dom = relevantCity.avgDOM;
+        if (dom <= 14) return { multiplier: 1.5, reason: `Live DOM: ${dom}d avg — very fast market (1.5×)` };
+        if (dom <= 21) return { multiplier: 1.3, reason: `Live DOM: ${dom}d avg — fast market (1.3×)` };
+        if (dom <= 30) return { multiplier: 1.1, reason: `Live DOM: ${dom}d avg — healthy market (1.1×)` };
+        if (dom <= 45) return { multiplier: 1.0, reason: `Live DOM: ${dom}d avg — normal market (1.0×)` };
+        return { multiplier: 0.85, reason: `Live DOM: ${dom}d avg — slow market (0.85×)` };
       }
     }
-    for (const c of cities) {
-      const name = (c.city || "").toLowerCase().trim();
-      if (FL_MODERATE_VELOCITY.has(name)) {
-        return { multiplier: 1.2, reason: `${c.city} is a moderate-velocity FL market (1.2×)` };
+
+    // Priority 2: Fall back to static FL city lookup
+    if (regionalSaturation?.cities?.length > 0) {
+      const cities = regionalSaturation.cities;
+      for (const c of cities) {
+        const name = (c.city || "").toLowerCase().trim();
+        if (FL_HIGH_VELOCITY.has(name)) return { multiplier: 1.4, reason: `${c.city} is a high-velocity FL market (1.4×)` };
       }
-    }
-    // Check if any city is in Florida at all (state-level default above national)
-    const hasAnyCentralFl = cities.some((c: any) => {
-      const st = (c.state || "").toLowerCase();
-      return st === "fl" || st === "florida";
-    });
-    if (hasAnyCentralFl) {
+      for (const c of cities) {
+        const name = (c.city || "").toLowerCase().trim();
+        if (FL_MODERATE_VELOCITY.has(name)) return { multiplier: 1.2, reason: `${c.city} is a moderate-velocity FL market (1.2×)` };
+      }
       return { multiplier: 1.1, reason: "FL market — 1.1× baseline velocity" };
     }
-    return { multiplier: 1.0, reason: null };
-  }, [regionalSaturation]);
+
+    return { multiplier: 1.0, reason: null as string | null };
+  }, [regionalSaturation, decoded?.dealerName, mmyMake]);
 
   const velocityData = useMemo(() => {
     const currentMmr = spreadCalcs.adjMmr;
@@ -1809,13 +1819,24 @@ export default function AppraisalTool() {
     if (hasAirbagDeploy) { items.push({ label: "Airbag(s) deployed", pct: 18 }); totalPct += 18; }
     if (hasFloodDamage) { items.push({ label: "Flood damage reported", pct: 42 }); totalPct += 42; }
 
+    // NHTSA Overall Safety Rating deduction
+    const overallRating = parseInt(decoded?.nhtsaHistory?.safetyRating?.overallRating || "0");
+    if (overallRating === 1) { items.push({ label: "NHTSA 1-Star Safety Rating", pct: 8 }); totalPct += 8; }
+    else if (overallRating === 2) { items.push({ label: "NHTSA 2-Star Safety Rating", pct: 5 }); totalPct += 5; }
+    else if (overallRating === 3) { items.push({ label: "NHTSA 3-Star Safety Rating", pct: 2 }); totalPct += 2; }
+
+    // High NHTSA complaint volume deduction
+    const complaintCount = decoded?.nhtsaHistory?.complaints?.length || 0;
+    if (complaintCount >= 500) { items.push({ label: `High complaint volume (${complaintCount} NHTSA)`, pct: 4 }); totalPct += 4; }
+    else if (complaintCount >= 200) { items.push({ label: `Elevated complaints (${complaintCount} NHTSA)`, pct: 2 }); totalPct += 2; }
+
     const cappedPct = Math.min(totalPct, 85);
 
     return {
       items,
       totalPct: cappedPct,
     };
-  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage]);
+  }, [numOwners, numAccidents, titleStatus, hasFrameDamage, hasAirbagDeploy, hasFloodDamage, decoded?.nhtsaHistory]);
 
   const effectiveValues = useMemo(() => {
     const aiWholesale = decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
@@ -2561,6 +2582,13 @@ export default function AppraisalTool() {
                       >
                         ${effectiveValues.wholesale.toLocaleString()}
                       </div>
+                      {dataConfidence.level !== "HIGH" && effectiveValues.wholesale > 0 && (
+                        <div className="text-[10px] text-muted-foreground">
+                          {dataConfidence.level === "LOW"
+                            ? `Range: $${(Math.round(effectiveValues.wholesale * 0.85 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.wholesale * 1.15 / 100) * 100).toLocaleString()}`
+                            : `Range: $${(Math.round(effectiveValues.wholesale * 0.92 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.wholesale * 1.08 / 100) * 100).toLocaleString()}`}
+                        </div>
+                      )}
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -2572,6 +2600,13 @@ export default function AppraisalTool() {
                       >
                         ${effectiveValues.privateParty.toLocaleString()}
                       </div>
+                      {dataConfidence.level !== "HIGH" && effectiveValues.privateParty > 0 && (
+                        <div className="text-[10px] text-muted-foreground">
+                          {dataConfidence.level === "LOW"
+                            ? `Range: $${(Math.round(effectiveValues.privateParty * 0.85 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.privateParty * 1.15 / 100) * 100).toLocaleString()}`
+                            : `Range: $${(Math.round(effectiveValues.privateParty * 0.92 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.privateParty * 1.08 / 100) * 100).toLocaleString()}`}
+                        </div>
+                      )}
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -2583,8 +2618,21 @@ export default function AppraisalTool() {
                       >
                         ${effectiveValues.retail.toLocaleString()}
                       </div>
+                      {dataConfidence.level !== "HIGH" && effectiveValues.retail > 0 && (
+                        <div className="text-[10px] text-muted-foreground">
+                          {dataConfidence.level === "LOW"
+                            ? `Range: $${(Math.round(effectiveValues.retail * 0.85 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.retail * 1.15 / 100) * 100).toLocaleString()}`
+                            : `Range: $${(Math.round(effectiveValues.retail * 0.92 / 100) * 100).toLocaleString()} – $${(Math.round(effectiveValues.retail * 1.08 / 100) * 100).toLocaleString()}`}
+                        </div>
+                      )}
                     </div>
                   </div>
+                  {dataConfidence.level === "LOW" && (
+                    <div className="flex items-center gap-1.5 p-2 rounded border border-amber-500/30 bg-amber-500/10">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="text-xs text-amber-300">Low confidence estimate — decode a VIN for a more accurate valuation</span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
                     <span data-testid="text-valuation-source" className={`flex items-center gap-1 px-2 py-0.5 rounded-full border ${effectiveValues.source === "ADJ MMR" ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-400" : "border-muted/30 bg-muted/10"}`}>
                       {effectiveValues.source === "ADJ MMR" ? <Activity className="w-3 h-3" /> : <Info className="w-3 h-3" />}
@@ -2819,7 +2867,7 @@ export default function AppraisalTool() {
                           <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-red-400 opacity-50" /><span className="text-[10px] text-muted-foreground">Wholesale</span></div>
                           <div className="flex items-center gap-1.5"><div className="w-3 h-0.5 rounded bg-amber-400 opacity-50" /><span className="text-[10px] text-muted-foreground">Retail</span></div>
                           {depreciationData.retailScatter.length > 0 && (
-                            <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-cyan-400" /><span className="text-[10px] text-muted-foreground">Comps</span></div>
+                            <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-slate-400" /><span className="text-[10px] text-muted-foreground">Retail Asking (not sold prices)</span></div>
                           )}
                         </div>
                       </div>
@@ -2888,17 +2936,22 @@ export default function AppraisalTool() {
                               <Scatter
                                 data={depreciationData.retailScatter}
                                 dataKey="compPrice"
-                                fill="#22d3ee"
-                                stroke="#22d3ee"
+                                fill="#94a3b8"
+                                stroke="#94a3b8"
                                 strokeWidth={1}
-                                opacity={0.7}
-                                name="Retail Comps"
-                                shape={(props: any) => <circle cx={props.cx} cy={props.cy} r={3.5} fill="#22d3ee" fillOpacity={0.6} stroke="#22d3ee" strokeWidth={1} />}
+                                opacity={0.6}
+                                name="Retail Asking (not sold prices)"
+                                shape={(props: any) => <circle cx={props.cx} cy={props.cy} r={3.5} fill="#94a3b8" fillOpacity={0.5} stroke="#94a3b8" strokeWidth={1} />}
                               />
                             )}
                           </ComposedChart>
                         </ResponsiveContainer>
                       </div>
+                      {depreciationData.retailScatter.length > 0 && (
+                        <div className="text-[10px] text-muted-foreground italic mt-1 text-center">
+                          ⚠ Gray dots are retail asking prices from Craigslist — actual sale prices are typically 8-15% lower
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -3183,7 +3236,7 @@ export default function AppraisalTool() {
                     <div className="flex items-center gap-2">
                       <MapPin className="w-4 h-4 text-amber-500" />
                       <span className="text-sm font-medium">Regional Inventory Heatmap</span>
-                      <span className="text-xs text-muted-foreground">FL Market Saturation</span>
+                      <span className="text-xs text-muted-foreground">Live dealer inventory via Auto.dev · Updated in real time</span>
                     </div>
                     <Button
                       size="sm"
@@ -3192,13 +3245,50 @@ export default function AppraisalTool() {
                       disabled={saturationLoading}
                       data-testid="button-scan-saturation"
                       onClick={async () => {
-                        const modelStr = [decoded.year, decoded.make, decoded.model].filter(Boolean).join(" ");
-                        if (!modelStr) return;
                         setSaturationLoading(true);
+                        setRegionalSaturation(null);
                         try {
-                          const res = await apiRequest("POST", "/api/regional-saturation", { modelString: modelStr });
-                          const data = await res.json();
-                          setRegionalSaturation(data);
+                          const make = decoded?.make || mmyMake;
+                          const model = decoded?.model || mmyModel;
+                          const yearVal = parseInt(decoded?.year || mmyYear || "0");
+                          if (!make || !model) {
+                            toast({ title: "Missing vehicle info", description: "Decode a VIN or enter year/make/model first", variant: "destructive" });
+                            setSaturationLoading(false);
+                            return;
+                          }
+                          const FL_CITIES = [
+                            { name: "Tampa",        state: "FL" },
+                            { name: "Orlando",      state: "FL" },
+                            { name: "Miami",        state: "FL" },
+                            { name: "Jacksonville", state: "FL" },
+                            { name: "Fort Myers",   state: "FL" },
+                            { name: "Sarasota",     state: "FL" },
+                          ];
+                          const results = await Promise.allSettled(
+                            FL_CITIES.map(city =>
+                              fetch(
+                                `/api/vehicle/local-inventory` +
+                                `?make=${encodeURIComponent(make)}` +
+                                `&model=${encodeURIComponent(model)}` +
+                                (yearVal > 0 ? `&yearMin=${yearVal - 1}&yearMax=${yearVal + 1}` : "") +
+                                `&state=${city.state}` +
+                                `&radius=75`
+                              ).then(r => r.json()).then(data => ({ ...data, city: city.name }))
+                            )
+                          );
+                          const cities = results
+                            .filter(r => r.status === "fulfilled")
+                            .map((r: any) => ({
+                              city:     r.value.city,
+                              count:    r.value.count || 0,
+                              avgPrice: r.value.avgPrice || null,
+                              avgDOM:   r.value.avgDaysOnMarket || null,
+                              pressure: r.value.pressure || "unknown",
+                            }));
+                          const maxCount = Math.max(...cities.map(c => c.count), 1);
+                          const warnings: string[] = [];
+                          cities.forEach(c => { if (c.count > 20) warnings.push(`${c.city}: High supply (${c.count} listings)`); });
+                          setRegionalSaturation({ cities, totalListings: cities.reduce((s, c) => s + c.count, 0), maxCount, warnings, source: "autodev", fetchedAt: new Date().toISOString() });
                         } catch (err: any) {
                           toast({ title: "Saturation scan failed", description: err.message, variant: "destructive" });
                         } finally {
@@ -3219,7 +3309,7 @@ export default function AppraisalTool() {
                   {saturationLoading && (
                     <div className="flex items-center justify-center py-8 gap-2 text-muted-foreground text-xs">
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Querying Cars.com & AutoTrader inventory across 4 FL markets...
+                      Querying Auto.dev live inventory across 6 FL markets...
                     </div>
                   )}
 
@@ -3229,15 +3319,21 @@ export default function AppraisalTool() {
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart data={regionalSaturation.cities} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
                             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                            <XAxis dataKey="city" tick={{ fontSize: 11, fill: "#94a3b8" }} />
+                            <XAxis dataKey="city" tick={{ fontSize: 10, fill: "#94a3b8" }} />
                             <YAxis tick={{ fontSize: 10, fill: "#64748b" }} />
                             <Tooltip
                               contentStyle={{ backgroundColor: "#1e293b", border: "1px solid #334155", borderRadius: "8px", fontSize: "12px" }}
                               labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
-                              formatter={(value: number) => [`${value.toLocaleString()} results`, "Inventory"]}
+                              formatter={(value: number, name: string, props: any) => {
+                                const city = regionalSaturation.cities.find((c: any) => c.city === props?.payload?.city);
+                                const lines: string[] = [`${value.toLocaleString()} listings`];
+                                if (city?.avgDOM) lines.push(`Avg DOM: ${city.avgDOM}d`);
+                                if (city?.avgPrice) lines.push(`Avg Price: $${city.avgPrice.toLocaleString()}`);
+                                return [lines.join(" · "), "Inventory"];
+                              }}
                             />
-                            <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={60}>
-                              {regionalSaturation.cities.map((entry: { city: string; count: number }, index: number) => {
+                            <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={50}>
+                              {regionalSaturation.cities.map((entry: any, index: number) => {
                                 const maxCount = regionalSaturation.maxCount || 1;
                                 const ratio = entry.count / maxCount;
                                 const color = ratio >= 0.8 ? "#ef4444" : ratio >= 0.5 ? "#f59e0b" : "#22c55e";
@@ -3248,18 +3344,24 @@ export default function AppraisalTool() {
                         </ResponsiveContainer>
                       </div>
 
-                      <div className="grid grid-cols-4 gap-2 text-center">
-                        {regionalSaturation.cities.map((c: { city: string; count: number }) => {
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {regionalSaturation.cities.map((c: any) => {
                           const maxCount = regionalSaturation.maxCount || 1;
                           const ratio = c.count / maxCount;
-                          const color = ratio >= 0.8 ? "text-red-400" : ratio >= 0.5 ? "text-amber-400" : "text-green-400";
+                          const isSat = ratio >= 0.8;
+                          const isMod = ratio >= 0.5;
                           return (
-                            <div key={c.city} className="rounded-md border px-2 py-2 space-y-0.5">
-                              <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{c.city}</div>
-                              <div className={`text-sm font-bold ${color}`} data-testid={`text-saturation-${c.city.toLowerCase()}`}>
-                                {c.count.toLocaleString()}
+                            <div key={c.city} className={`rounded-md border px-2 py-2 text-center space-y-0.5 ${isSat ? "border-red-500/30 bg-red-500/5" : isMod ? "border-amber-500/30 bg-amber-500/5" : "border-emerald-500/30 bg-emerald-500/5"}`}>
+                              <div className={`text-lg font-bold font-mono ${isSat ? "text-red-400" : isMod ? "text-amber-400" : "text-emerald-400"}`} data-testid={`text-saturation-${c.city.toLowerCase().replace(/\s/g, "-")}`}>
+                                {c.count}
                               </div>
-                              <div className="text-[10px] text-muted-foreground">results</div>
+                              <div className="text-xs font-medium">{c.city}</div>
+                              {c.avgDOM && <div className="text-[10px] text-muted-foreground">avg {c.avgDOM}d on market</div>}
+                              {c.pressure && c.pressure !== "unknown" && (
+                                <div className={`text-[10px] font-bold uppercase ${c.pressure === "scarce" ? "text-emerald-400" : c.pressure === "saturated" ? "text-red-400" : "text-muted-foreground"}`}>
+                                  {c.pressure}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -3302,20 +3404,37 @@ export default function AppraisalTool() {
                       <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                         Safety Ratings (NCAP)
                       </label>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        {[
-                          { label: "Overall", val: decoded.nhtsaHistory.safetyRating.overallRating },
-                          { label: "Front Crash", val: decoded.nhtsaHistory.safetyRating.frontCrash },
-                          { label: "Side Crash", val: decoded.nhtsaHistory.safetyRating.sideCrash },
-                          { label: "Rollover", val: decoded.nhtsaHistory.safetyRating.rollover },
-                        ].map((r) => (
-                          <div key={r.label} className="text-center rounded-md border px-2 py-2 space-y-1">
-                            <div className="text-xs text-muted-foreground">{r.label}</div>
-                            <div className="text-lg font-semibold" data-testid={`text-safety-${r.label.toLowerCase().replace(/\s/g, "-")}`}>
-                              {r.val && r.val !== "Not Rated" ? `${r.val}/5` : "N/A"}
+                      <div className="flex gap-3 flex-wrap">
+                        {(() => {
+                          const overall = parseInt(decoded.nhtsaHistory.safetyRating.overallRating || "0");
+                          return overall > 0 ? (
+                            <div className={`rounded border p-3 text-center min-w-[90px] ${overall >= 4 ? "border-emerald-500/30 bg-emerald-500/10" : overall >= 3 ? "border-amber-500/30 bg-amber-500/10" : "border-red-500/30 bg-red-500/10"}`}>
+                              <div className={`text-2xl font-bold font-mono ${overall >= 4 ? "text-emerald-400" : overall >= 3 ? "text-amber-400" : "text-red-400"}`} data-testid="text-safety-overall">
+                                {overall}/5 ⭐
+                              </div>
+                              <div className="text-[10px] text-muted-foreground mt-0.5">Overall Safety</div>
+                              {overall <= 3 && (
+                                <div className="text-[10px] text-red-400 mt-1 font-bold">
+                                  {overall === 1 ? "-8% wholesale impact" : overall === 2 ? "-5% wholesale impact" : "-2% wholesale impact"}
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        ))}
+                          ) : null;
+                        })()}
+                        <div className="grid grid-cols-3 gap-2 flex-1 min-w-0">
+                          {[
+                            { label: "Front Crash", val: decoded.nhtsaHistory.safetyRating.frontCrash },
+                            { label: "Side Crash",  val: decoded.nhtsaHistory.safetyRating.sideCrash },
+                            { label: "Rollover",    val: decoded.nhtsaHistory.safetyRating.rollover },
+                          ].map((r) => (
+                            <div key={r.label} className="text-center rounded-md border px-2 py-2 space-y-1">
+                              <div className="text-xs text-muted-foreground">{r.label}</div>
+                              <div className="text-lg font-semibold" data-testid={`text-safety-${r.label.toLowerCase().replace(/\s/g, "-")}`}>
+                                {r.val && r.val !== "Not Rated" ? `${r.val}/5` : "N/A"}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   )}

@@ -1,0 +1,483 @@
+I need to fix inaccurate data sources in the Appraisal Tool.
+The regional saturation scan uses fragile web scraping instead
+of our Auto.dev API. The velocity score uses static city
+multipliers instead of live DOM data. The NHTSA safety ratings
+don't feed into valuation. Make surgical edits only.
+
+FILE: client/src/pages/appraisal-tool.tsx
+Read the full file before making any changes.
+
+CONTEXT:
+- Auto.dev API integrated: server/lib/autodev.ts
+  getLocalInventory() returns: count, avgPrice, avgDaysOnMarket,
+  minPrice, maxPrice, pressure
+- server/routes.ts has GET /api/vehicle/local-inventory
+- Leads table has: regionalAvgDOM, regionalCompsCount,
+  regionalMarketDaysSupply, regionalConfidence
+- NHTSA safety ratings already displayed in UI but not
+  wired into valuation
+
+
+═══════════════════════════════════════════════════════════════
+FIX 7 — REPLACE CARS.COM SCRAPING WITH AUTO.DEV API
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The Regional Inventory Heatmap (around line 3127) calls:
+  POST /api/regional-saturation { modelString }
+  "Querying Cars.com & AutoTrader..."
+
+This is a scrape call — fragile, slow, unreliable, and
+frequently breaks. We have Auto.dev live inventory API
+already integrated and working.
+
+FIX A — Update the Scan FL Markets button handler.
+
+Find the [Scan FL Markets] button onClick handler.
+Replace the POST /api/regional-saturation call with:
+
+  setSaturationLoading(true);
+  setRegionalSaturation(null);
+
+  try {
+    const make  = decoded?.make  || mmyMake;
+    const model = decoded?.model || mmyModel;
+    const yearVal = parseInt(decoded?.year || mmyYear || "0");
+
+    if (!make || !model) {
+      toast({ 
+        title: "Missing vehicle info",
+        description: "Decode a VIN or enter year/make/model first",
+        variant: "destructive"
+      });
+      setSaturationLoading(false);
+      return;
+    }
+
+    // Query multiple FL cities via Auto.dev
+    const FL_CITIES = [
+      { name: "Tampa",        state: "FL", zip: "33601" },
+      { name: "Orlando",      state: "FL", zip: "32801" },
+      { name: "Miami",        state: "FL", zip: "33101" },
+      { name: "Jacksonville", state: "FL", zip: "32099" },
+      { name: "Fort Myers",   state: "FL", zip: "33901" },
+      { name: "Sarasota",     state: "FL", zip: "34230" },
+    ];
+
+    const results = await Promise.allSettled(
+      FL_CITIES.map(city =>
+        fetch(
+          `/api/vehicle/local-inventory` +
+          `?make=${encodeURIComponent(make)}` +
+          `&model=${encodeURIComponent(model)}` +
+          `&yearMin=${yearVal - 1}` +
+          `&yearMax=${yearVal + 1}` +
+          `&state=${city.state}` +
+          `&radius=75`
+        ).then(r => r.json())
+          .then(data => ({ ...data, city: city.name }))
+      )
+    );
+
+    const cities = results
+      .filter(r => r.status === "fulfilled")
+      .map((r: any) => ({
+        city:         r.value.city,
+        count:        r.value.count || 0,
+        avgPrice:     r.value.avgPrice || null,
+        avgDOM:       r.value.avgDaysOnMarket || null,
+        pressure:     r.value.pressure || "unknown",
+      }));
+
+    const totalListings = cities.reduce(
+      (sum, c) => sum + c.count, 0
+    );
+    const maxCount      = Math.max(...cities.map(c => c.count));
+
+    const warnings: string[] = [];
+    cities.forEach(c => {
+      if (c.count > 20) {
+        warnings.push(
+          `${c.city}: High supply (${c.count} listings)`
+        );
+      }
+    });
+
+    setRegionalSaturation({
+      cities,
+      totalListings,
+      maxCount,
+      warnings,
+      source: "autodev",
+      fetchedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    toast({
+      title: "Saturation scan failed",
+      description: err.message,
+      variant: "destructive",
+    });
+  } finally {
+    setSaturationLoading(false);
+  }
+
+FIX B — Update the regional saturation results display.
+
+Find the regionalSaturation.cities results section
+(around line 3174). Update the BarChart data to use
+the new structure:
+
+  data={regionalSaturation.cities}
+  // dataKey="count" stays the same
+
+Update the 4-col city grid to also show avgDOM and pressure:
+
+  {regionalSaturation.cities.map((city: any) => (
+    <div key={city.city} className={`text-center p-2 rounded 
+      border ${
+      city.count >= regionalSaturation.maxCount * 0.8
+        ? "border-red-500/30 bg-red-500/5"
+        : city.count >= regionalSaturation.maxCount * 0.5
+        ? "border-amber-500/30 bg-amber-500/5"
+        : "border-emerald-500/30 bg-emerald-500/5"
+    }`}>
+      <div className={`text-lg font-bold font-mono ${
+        city.count >= regionalSaturation.maxCount * 0.8
+          ? "text-red-400"
+          : city.count >= regionalSaturation.maxCount * 0.5
+          ? "text-amber-400"
+          : "text-emerald-400"
+      }`}>
+        {city.count}
+      </div>
+      <div className="text-xs font-medium">{city.city}</div>
+      {city.avgDOM && (
+        <div className="text-[10px] text-muted-foreground">
+          avg {city.avgDOM}d on market
+        </div>
+      )}
+      {city.pressure && city.pressure !== "unknown" && (
+        <div className={`text-[10px] font-bold uppercase ${
+          city.pressure === "scarce"    ? "text-emerald-400" :
+          city.pressure === "saturated" ? "text-red-400" :
+          "text-muted-foreground"
+        }`}>
+          {city.pressure}
+        </div>
+      )}
+    </div>
+  ))}
+
+Update the loading text from:
+  "Querying Cars.com & AutoTrader..."
+To:
+  "Querying Auto.dev live inventory..."
+
+Update the section subtitle from whatever it currently says
+to:
+  "Live dealer inventory via Auto.dev · Updated in real time"
+
+
+═══════════════════════════════════════════════════════════════
+FIX 8 — WIRE LIVE DOM DATA INTO VELOCITY SCORE
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The velocityMultiplier memo (around line 1266) uses static
+city name lookups:
+  FL_HIGH_VELOCITY Set → 1.4×
+  FL_MODERATE_VELOCITY Set → 1.2×
+
+We now have real avgDaysOnMarket from Auto.dev. Real DOM
+is far more accurate than guessing by city name.
+
+FIX:
+Update the velocityMultiplier memo to use regionalSaturation
+data when available, falling back to city lookup:
+
+  const velocityMultiplier = useMemo(() => {
+    // Priority 1: Use live Auto.dev data when scan has run
+    if (regionalSaturation?.cities?.length > 0) {
+      // Find the closest city to the vehicle's location
+      // or use Tampa as default FL market
+      const locationText = (
+        decoded?.dealerName || ""
+      ).toLowerCase();
+
+      let relevantCity = regionalSaturation.cities.find(
+        (c: any) => locationText.includes(c.city.toLowerCase())
+      ) || regionalSaturation.cities.find(
+        (c: any) => c.city === "Tampa"
+      ) || regionalSaturation.cities[0];
+
+      if (relevantCity?.avgDOM) {
+        // Convert real DOM to velocity multiplier
+        // Lower DOM = faster moving = higher multiplier
+        if (relevantCity.avgDOM <= 14) return 1.5;
+        if (relevantCity.avgDOM <= 21) return 1.3;
+        if (relevantCity.avgDOM <= 30) return 1.1;
+        if (relevantCity.avgDOM <= 45) return 1.0;
+        return 0.85; // Slow market penalty
+      }
+    }
+
+    // Priority 2: Fall back to static city lookup
+    const locationLower = (
+      decoded?.dealerName || mmyMake || ""
+    ).toLowerCase();
+
+    for (const city of FL_HIGH_VELOCITY) {
+      if (locationLower.includes(city)) return 1.4;
+    }
+    for (const city of FL_MODERATE_VELOCITY) {
+      if (locationLower.includes(city)) return 1.2;
+    }
+    return 1.0;
+  }, [
+    regionalSaturation,
+    decoded?.dealerName,
+    mmyMake,
+  ]);
+
+Also update the velocityData memo velocityMultiplierReason
+to reflect the data source:
+
+  velocityMultiplierReason: regionalSaturation?.cities?.length > 0
+    ? `Live DOM data (${
+        relevantCity?.avgDOM || "?"
+      }d avg)` 
+    : "FL market estimate",
+
+
+═══════════════════════════════════════════════════════════════
+FIX 9 — WIRE NHTSA SAFETY RATINGS INTO VALUATION
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+NHTSA crash ratings are displayed (line 3248) but don't
+affect the wholesale value. A 2-star vehicle is worth less
+than a 5-star vehicle at wholesale — dealers know buyers
+check ratings and price accordingly.
+
+FIX A — Add safety rating deduction to historyDeductions memo.
+
+Find the historyDeductions memo (around line 1779).
+
+After the existing deductions add:
+
+  // NHTSA Overall Safety Rating deduction
+  let safetyDeductPct = 0;
+  const overallRating = parseInt(
+    decoded?.nhtsaHistory?.safetyRatings?.overall || "0"
+  );
+
+  if (overallRating === 1) safetyDeductPct = 8;
+  else if (overallRating === 2) safetyDeductPct = 5;
+  else if (overallRating === 3) safetyDeductPct = 2;
+  // 4-5 stars: no deduction
+
+  if (safetyDeductPct > 0) {
+    items.push({
+      label: `NHTSA ${overallRating}-Star Safety Rating`,
+      pct:   safetyDeductPct,
+    });
+    totalPct += safetyDeductPct;
+  }
+
+FIX B — Show safety rating prominently in the NHTSA card.
+
+Find the Safety Ratings section in NHTSA Vehicle History
+card (around line 3248). The overall rating currently shows
+as "X/5" text.
+
+Update it to show a color-coded badge and valuation impact:
+
+  {decoded.nhtsaHistory.safetyRatings?.overall && (
+    <div className={`rounded border p-2 text-center ${
+      parseInt(decoded.nhtsaHistory.safetyRatings.overall) >= 4
+        ? "border-emerald-500/30 bg-emerald-500/10"
+        : parseInt(decoded.nhtsaHistory.safetyRatings.overall) >= 3
+        ? "border-amber-500/30 bg-amber-500/10"
+        : "border-red-500/30 bg-red-500/10"
+    }`}>
+      <div className={`text-2xl font-bold font-mono ${
+        parseInt(decoded.nhtsaHistory.safetyRatings.overall) >= 4
+          ? "text-emerald-400"
+          : parseInt(decoded.nhtsaHistory.safetyRatings.overall) >= 3
+          ? "text-amber-400"
+          : "text-red-400"
+      }`}>
+        {decoded.nhtsaHistory.safetyRatings.overall}/5 ⭐
+      </div>
+      <div className="text-[10px] text-muted-foreground mt-0.5">
+        Overall Safety
+      </div>
+      {parseInt(decoded.nhtsaHistory.safetyRatings.overall) <= 3 && (
+        <div className="text-[10px] text-red-400 mt-1 font-bold">
+          {parseInt(decoded.nhtsaHistory.safetyRatings.overall) === 1
+            ? "-8% wholesale impact"
+            : parseInt(decoded.nhtsaHistory.safetyRatings.overall) === 2
+            ? "-5% wholesale impact"
+            : "-2% wholesale impact"
+          }
+        </div>
+      )}
+    </div>
+  )}
+
+FIX C — Add NHTSA complaints count to valuation deductions.
+
+In the historyDeductions memo, also add complaint volume:
+
+  // High complaint volume deduction
+  const complaintCount = decoded?.nhtsaHistory?.complaints?.length || 0;
+  let complaintDeductPct = 0;
+
+  if (complaintCount >= 500) {
+    complaintDeductPct = 4;
+    items.push({
+      label: `High complaint volume (${complaintCount} NHTSA)`,
+      pct:   complaintDeductPct,
+    });
+    totalPct += complaintDeductPct;
+  } else if (complaintCount >= 200) {
+    complaintDeductPct = 2;
+    items.push({
+      label: `Elevated complaints (${complaintCount} NHTSA)`,
+      pct:   complaintDeductPct,
+    });
+    totalPct += complaintDeductPct;
+  }
+
+Cap total historyDeductions at 85% as before.
+
+
+═══════════════════════════════════════════════════════════════
+FIX 10 — FIX AUCTION COMPS SECTION LABELING
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+AuctionCompsSection (line 487) is labeled "Auction Comps"
+but calls /api/auction-comps which returns retail listings
+not auction transaction prices. The depreciation chart
+scatter plot uses these as "Craigslist comps" which are
+asking prices not sale prices.
+
+FIX A — Rename the section.
+
+Find the AuctionCompsSection component header.
+Change the title from "Auction Comps" to
+"Market Listings (Retail Asking Prices)".
+
+Add a subtitle:
+  "Retail asking prices from active listings — 
+   not auction transaction prices"
+
+FIX B — Update the depreciation chart scatter plot legend.
+
+Find the chart legend in the Depreciation Timeline
+(around line 2762). The Scatter legend currently says
+"Comps" or "Retail Scatter".
+
+Change the legend label to:
+  "Retail Asking (not sold prices)"
+
+And change the scatter dot color from cyan to a more
+neutral gray to visually de-emphasize them since they
+are not authoritative price data.
+
+FIX C — Add a data source note below the chart:
+
+  <div className="text-[10px] text-muted-foreground 
+    italic mt-1 text-center">
+    ⚠ Cyan dots are retail asking prices from Craigslist —
+    actual sale prices are typically 8-15% lower
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FIX 11 — WIRE CONFIDENCE LEVEL INTO VALUE RANGE DISPLAY
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+dataConfidence memo (line 1227) calculates HIGH/MEDIUM/LOW
+but only shows as a display badge. LOW confidence should
+widen the displayed value range so users don't treat an
+uncertain estimate as precise.
+
+FIX:
+Find the 3-col value grid showing Wholesale/Private/Retail
+(around line 2477).
+
+Add a confidence range display below each value when
+dataConfidence.level is MEDIUM or LOW:
+
+  {dataConfidence.level !== "HIGH" && (
+    <div className="text-[10px] text-muted-foreground mt-0.5">
+      {dataConfidence.level === "LOW"
+        ? `Range: $${Math.round(
+            effectiveValues.wholesale * 0.85 / 100
+          ) * 100
+          .toLocaleString()} – $${Math.round(
+            effectiveValues.wholesale * 1.15 / 100
+          ) * 100
+          .toLocaleString()}`
+        : `Range: $${Math.round(
+            effectiveValues.wholesale * 0.92 / 100
+          ) * 100
+          .toLocaleString()} – $${Math.round(
+            effectiveValues.wholesale * 1.08 / 100
+          ) * 100
+          .toLocaleString()}`
+      }
+    </div>
+  )}
+
+Confidence ranges:
+  HIGH:   Show single value (no range) — data is reliable
+  MEDIUM: ±8% range — some uncertainty
+  LOW:    ±15% range — significant uncertainty
+
+Also update the dataConfidence badge to be more prominent
+when LOW. Change the badge styling for LOW confidence:
+
+  {dataConfidence.level === "LOW" && (
+    <div className="flex items-center gap-1.5 p-2 rounded 
+      border border-amber-500/30 bg-amber-500/10 mt-2">
+      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+      <span className="text-xs text-amber-300">
+        Low confidence estimate — decode VIN for more accurate 
+        valuation
+      </span>
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS — PROMPT 2
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only — do NOT rewrite the file
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+VALIDATION:
+1. Click "Scan FL Markets" — should show Auto.dev data
+   with city counts, avgDOM, and pressure indicators
+   NOT "Querying Cars.com & AutoTrader"
+
+2. Decode a 2-star NHTSA rated vehicle — the history
+   deductions should show "-5% NHTSA 2-Star Safety Rating"
+   and the wholesale value should be reduced accordingly
+
+3. Decode a vehicle and run saturation scan — velocity
+   score should update based on Tampa avgDOM from Auto.dev
+   not the static 1.1× city multiplier
+
+4. Depreciation chart scatter dots should now show
+   gray color with "Retail Asking (not sold prices)"
+   label in the legend
+
+5. LOW confidence appraisal should show ±15% range
+   under each value instead of a single number
