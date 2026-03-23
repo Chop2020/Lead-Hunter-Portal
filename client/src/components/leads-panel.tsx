@@ -1065,7 +1065,7 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                   href={detailLead.listingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-sm text-white"
+                  className="inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80"
                   data-testid="link-detail-listing"
                 >
                   View Original Listing
@@ -1937,7 +1937,7 @@ function LeadCard({
             href={lead.listingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-white"
+            className="inline-flex items-center gap-1 text-xs text-primary hover:text-primary/80"
             data-testid={`link-listing-${lead.id}`}
             onClick={(e) => e.stopPropagation()}
           >

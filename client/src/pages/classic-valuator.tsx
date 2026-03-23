@@ -1481,7 +1481,7 @@ export default function ClassicValuator() {
                         <span className="text-sm font-medium">Classic Hunter Price Analysis</span>
                       </div>
                       {leadListingUrl && (
-                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-white">
+                        <a href={leadListingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:text-primary/80">
                           View Listing <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
