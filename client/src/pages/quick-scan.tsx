@@ -18,8 +18,9 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Zap, Search, ClipboardList, RotateCcw,
   ChevronDown, Check, TrendingUp,
-  Gavel, BarChart2, Plus, Loader2, Calendar,
+  Gavel, BarChart2, Plus, Loader2, Calendar, Sun, Moon,
 } from "lucide-react";
+import { useThemeContext } from "@/contexts/theme-context";
 import { SessionSelector } from "@/components/session-selector";
 import { queryClient } from "@/lib/queryClient";
 
@@ -49,6 +50,7 @@ export default function QuickScan() {
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [activeSessionName, setActiveSessionName] = useState("");
   const [savingToSession, setSavingToSession] = useState(false);
+  const { theme, toggleTheme } = useThemeContext();
 
   useEffect(() => {
     const today = new Date().toDateString();
@@ -250,9 +252,23 @@ export default function QuickScan() {
             </h1>
             <p className="text-[10px] text-muted-foreground">Auction-ready MMR tool</p>
           </div>
-          <Badge variant="outline" className="text-[10px] text-amber-400 border-amber-500/30">
-            Offline-capable
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="text-[10px] text-amber-400 border-amber-500/30">
+              Offline-capable
+            </Badge>
+            <button
+              onClick={toggleTheme}
+              data-testid="button-quickscan-toggle-theme"
+              className={`p-2 rounded-lg border transition-colors ${
+                theme === "light"
+                  ? "border-amber-300 bg-amber-50 text-amber-600"
+                  : "border-border bg-muted/20 text-muted-foreground"
+              }`}
+              title="Toggle light/dark mode"
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         {/* Session selector */}

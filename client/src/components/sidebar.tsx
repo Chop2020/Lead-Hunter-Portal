@@ -4,8 +4,9 @@ import {
   Crosshair, Star, Zap, LayoutDashboard, ShieldAlert, ListFilter, Map,
   ClipboardCheck, Calculator, BarChart2, Package, Kanban, Bookmark,
   DollarSign, Bell, Settings, ChevronLeft, ChevronRight, Menu, X, FileBarChart,
-  Calendar,
+  Calendar, Sun, Moon,
 } from "lucide-react";
+import { useThemeContext } from "@/contexts/theme-context";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -114,6 +115,7 @@ export default function Sidebar() {
     try { return localStorage.getItem("sidebar_collapsed") === "true"; } catch { return false; }
   });
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { theme, toggleTheme } = useThemeContext();
 
   useEffect(() => {
     try { localStorage.setItem("sidebar_collapsed", String(collapsed)); } catch {}
@@ -185,6 +187,20 @@ export default function Sidebar() {
 
       {/* Footer — Settings + version */}
       <div className="shrink-0 px-2 pb-3 pt-1 border-t border-border/50 mt-1">
+        <button
+          onClick={toggleTheme}
+          data-testid="button-toggle-theme"
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors hover:bg-muted/40 text-muted-foreground hover:text-foreground"
+          title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+        >
+          {theme === "dark"
+            ? <Sun className="w-4 h-4 shrink-0 text-amber-400" />
+            : <Moon className="w-4 h-4 shrink-0 text-blue-400" />
+          }
+          {!collapsed && (
+            <span className="text-sm">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+          )}
+        </button>
         <NavLink
           item={{ label: "Settings", href: "/settings", icon: Settings }}
           collapsed={collapsed}

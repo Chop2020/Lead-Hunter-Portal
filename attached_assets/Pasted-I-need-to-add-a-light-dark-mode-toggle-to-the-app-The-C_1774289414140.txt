@@ -1,0 +1,428 @@
+I need to add a light/dark mode toggle to the app.
+The CSS variables for both modes are already defined in
+index.css. Dark mode is currently hardcoded by adding
+the "dark" class to document.documentElement in App.tsx.
+I need to replace that with a proper toggle system.
+
+FILES TO EDIT:
+  client/src/App.tsx
+  client/src/pages/settings.tsx
+  client/src/index.css (minor addition only)
+
+Make surgical edits only. Do NOT rewrite any file.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — CREATE THEME HOOK
+═══════════════════════════════════════════════════════════════
+
+Create client/src/hooks/use-theme.ts:
+
+import { useState, useEffect } from "react";
+
+export type Theme = "dark" | "light";
+
+const STORAGE_KEY = "app-theme";
+
+export function useTheme() {
+  const [theme, setThemeState] = useState<Theme>(() => {
+    // Read from localStorage on init
+    // Default to "dark" if nothing stored
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored === "light" || stored === "dark") {
+        return stored;
+      }
+    } catch {}
+    return "dark";
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {}
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setThemeState(prev => prev === "dark" ? "light" : "dark");
+  };
+
+  const setTheme = (t: Theme) => {
+    setThemeState(t);
+  };
+
+  return { theme, toggleTheme, setTheme };
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — CREATE THEME CONTEXT
+So any component can access theme without prop drilling
+═══════════════════════════════════════════════════════════════
+
+Create client/src/contexts/theme-context.tsx:
+
+import { createContext, useContext, ReactNode } from "react";
+import { useTheme, Theme } from "@/hooks/use-theme";
+
+interface ThemeContextValue {
+  theme:       Theme;
+  toggleTheme: () => void;
+  setTheme:    (t: Theme) => void;
+  isDark:      boolean;
+  isLight:     boolean;
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const { theme, toggleTheme, setTheme } = useTheme();
+
+  return (
+    <ThemeContext.Provider value={{
+      theme,
+      toggleTheme,
+      setTheme,
+      isDark:  theme === "dark",
+      isLight: theme === "light",
+    }}>
+      {children}
+    </ThemeContext.Provider>
+  );
+}
+
+export function useThemeContext() {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error(
+    "useThemeContext must be used within ThemeProvider"
+  );
+  return ctx;
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — UPDATE APP.TSX
+Replace hardcoded dark class with ThemeProvider
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/App.tsx
+
+STEP 3A — Add import at top:
+  import { ThemeProvider } from "@/contexts/theme-context";
+
+STEP 3B — Find and REMOVE this line (around line 78):
+  document.documentElement.classList.add("dark");
+
+STEP 3C — Wrap the entire app return in ThemeProvider.
+
+Find the main return statement in App.tsx.
+It likely looks something like:
+  return (
+    <QueryClientProvider client={queryClient}>
+      ...
+    </QueryClientProvider>
+  );
+
+Wrap the outermost element with ThemeProvider:
+  return (
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        ...
+      </QueryClientProvider>
+    </ThemeProvider>
+  );
+
+STEP 3D — Initialize theme on app load.
+
+Since we removed the hardcoded classList.add("dark"),
+we need the theme to apply immediately on load to prevent
+a flash of wrong theme.
+
+Add this to index.html in the <head> section
+BEFORE any other scripts:
+
+  <script>
+    (function() {
+      try {
+        var theme = localStorage.getItem("app-theme") || "dark";
+        if (theme === "dark") {
+          document.documentElement.classList.add("dark");
+        }
+      } catch(e) {}
+    })();
+  </script>
+
+Find client/index.html and add this script block
+immediately after the <head> opening tag.
+This prevents any flash of light mode on dark-preferring
+users when the page first loads.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — ADD TOGGLE TO SETTINGS PAGE
+Primary toggle lives in Settings
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/settings.tsx
+
+STEP 4A — Add import:
+  import { useThemeContext } from "@/contexts/theme-context";
+  import { Sun, Moon, Monitor } from "lucide-react";
+
+STEP 4B — Add hook inside the component:
+  const { theme, setTheme, toggleTheme } = useThemeContext();
+
+STEP 4C — Add a Theme section to the settings page.
+
+Find the first settings section/card in the page JSX.
+Add this as the FIRST section before everything else:
+
+  {/* Appearance */}
+  <div className="space-y-3">
+    <h3 className="text-sm font-semibold flex items-center gap-2">
+      <Sun className="w-4 h-4 text-amber-400" />
+      Appearance
+    </h3>
+    <p className="text-xs text-muted-foreground">
+      Light mode is recommended for outdoor use in bright
+      sunlight. Dark mode is easier on the eyes indoors
+      and at night.
+    </p>
+
+    {/* Large toggle buttons */}
+    <div className="grid grid-cols-2 gap-3">
+      <button
+        onClick={() => setTheme("light")}
+        className={`flex flex-col items-center gap-3 p-4
+          rounded-xl border-2 transition-all ${
+          theme === "light"
+            ? "border-primary bg-primary/10"
+            : "border-border hover:border-primary/40"
+        }`}
+      >
+        <div className={`w-12 h-12 rounded-full flex 
+          items-center justify-center ${
+          theme === "light"
+            ? "bg-amber-100 text-amber-600"
+            : "bg-muted text-muted-foreground"
+        }`}>
+          <Sun className="w-6 h-6" />
+        </div>
+        <div className="text-center">
+          <div className={`text-sm font-bold ${
+            theme === "light"
+              ? "text-primary"
+              : "text-muted-foreground"
+          }`}>
+            Light Mode
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-0.5">
+            Best for outdoors
+          </div>
+        </div>
+        {theme === "light" && (
+          <div className="text-[10px] text-primary font-bold">
+            ✓ Active
+          </div>
+        )}
+      </button>
+
+      <button
+        onClick={() => setTheme("dark")}
+        className={`flex flex-col items-center gap-3 p-4
+          rounded-xl border-2 transition-all ${
+          theme === "dark"
+            ? "border-primary bg-primary/10"
+            : "border-border hover:border-primary/40"
+        }`}
+      >
+        <div className={`w-12 h-12 rounded-full flex 
+          items-center justify-center ${
+          theme === "dark"
+            ? "bg-blue-900/50 text-blue-300"
+            : "bg-muted text-muted-foreground"
+        }`}>
+          <Moon className="w-6 h-6" />
+        </div>
+        <div className="text-center">
+          <div className={`text-sm font-bold ${
+            theme === "dark"
+              ? "text-primary"
+              : "text-muted-foreground"
+          }`}>
+            Dark Mode
+          </div>
+          <div className="text-[10px] text-muted-foreground mt-0.5">
+            Best for indoors
+          </div>
+        </div>
+        {theme === "dark" && (
+          <div className="text-[10px] text-primary font-bold">
+            ✓ Active
+          </div>
+        )}
+      </button>
+    </div>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — ADD QUICK TOGGLE TO SIDEBAR AND QUICK SCAN
+So you can switch without going to settings
+═══════════════════════════════════════════════════════════════
+
+STEP 5A — Add quick toggle to sidebar bottom.
+
+FILE: client/src/components/sidebar.tsx
+(or wherever the sidebar component lives)
+
+Add import:
+  import { useThemeContext } from "@/contexts/theme-context";
+  import { Sun, Moon } from "lucide-react";
+
+Add hook inside sidebar component:
+  const { theme, toggleTheme } = useThemeContext();
+
+Find the bottom section of the sidebar where Settings
+link is shown. Add a theme toggle button ABOVE the
+Settings link:
+
+  {/* Theme toggle */}
+  <button
+    onClick={toggleTheme}
+    className={`w-full flex items-center gap-3 px-3 
+      py-2.5 rounded-lg transition-colors
+      hover:bg-muted/40 text-muted-foreground
+      hover:text-foreground`}
+    title={theme === "dark"
+      ? "Switch to Light Mode"
+      : "Switch to Dark Mode"
+    }
+  >
+    {theme === "dark"
+      ? <Sun className="w-4 h-4 shrink-0 text-amber-400" />
+      : <Moon className="w-4 h-4 shrink-0 text-blue-400" />
+    }
+    {/* Only show label when sidebar is expanded */}
+    {!collapsed && (
+      <span className="text-sm">
+        {theme === "dark" ? "Light Mode" : "Dark Mode"}
+      </span>
+    )}
+  </button>
+
+STEP 5B — Add quick toggle to Quick Scan header.
+
+FILE: client/src/pages/quick-scan.tsx
+
+Add import:
+  import { useThemeContext } from "@/contexts/theme-context";
+  import { Sun, Moon } from "lucide-react";
+
+Add hook:
+  const { theme, toggleTheme } = useThemeContext();
+
+Find the Quick Scan page header area.
+Add a small toggle button in the top-right corner:
+
+  <button
+    onClick={toggleTheme}
+    className={`p-2 rounded-lg border transition-colors ${
+      theme === "light"
+        ? "border-amber-300 bg-amber-50 text-amber-600"
+        : "border-border bg-muted/20 text-muted-foreground"
+    }`}
+    title="Toggle light/dark mode"
+  >
+    {theme === "dark"
+      ? <Sun className="w-4 h-4" />
+      : <Moon className="w-4 h-4" />
+    }
+  </button>
+
+This is the most important placement — you need to
+switch modes instantly while standing outside at an
+auction without navigating to settings.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — ENHANCE LIGHT MODE FOR OUTDOOR READABILITY
+The existing light mode CSS variables are good but
+need higher contrast for direct sunlight
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/index.css
+
+Find the :root (light mode) section.
+Update these specific variables for better outdoor contrast:
+
+  :root {
+    /* Higher contrast for outdoor/sunlight readability */
+    --background:    0 0% 100%;      /* Pure white */
+    --foreground:    220 10% 8%;     /* Near black — high contrast */
+    --card:          0 0% 98%;       /* Slightly off-white cards */
+    --card-foreground: 220 10% 8%;
+    --border:        220 10% 75%;    /* More visible borders */
+    --muted:         220 8% 92%;
+    --muted-foreground: 220 8% 35%; /* Darker muted text */
+    --primary:       220 85% 35%;   /* Deeper blue — readable in sun */
+    --primary-foreground: 0 0% 100%;
+    --secondary:     220 8% 88%;
+    --secondary-foreground: 220 10% 15%;
+    --accent:        220 8% 88%;
+    --accent-foreground: 220 10% 15%;
+    --destructive:   0 80% 45%;     /* Deeper red */
+    --destructive-foreground: 0 0% 100%;
+    --ring:          220 85% 35%;
+  }
+
+These changes make light mode significantly more readable
+in direct sunlight by:
+- Using pure white background (maximum contrast)
+- Darkening text to near-black
+- Making borders more visible
+- Deepening primary color so buttons are readable in glare
+- Darkening muted text so secondary info is still legible
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Make surgical edits only — do NOT rewrite any file
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+CRITICAL CHECKS:
+- The hardcoded classList.add("dark") in App.tsx MUST
+  be removed — if it stays the toggle won't work
+- The <script> in index.html MUST be added to prevent
+  flash of wrong theme on page load
+- ThemeProvider MUST wrap the entire app in App.tsx
+  otherwise useThemeContext will throw an error
+
+BEHAVIOR VALIDATION:
+1. Open app — should load in dark mode (default)
+   because localStorage has no value yet
+2. Go to Settings — see Light/Dark mode cards
+3. Click Light Mode — entire app switches instantly
+   to light theme with high contrast white background
+4. Refresh page — stays in light mode (localStorage)
+5. Toggle in sidebar — switches mode from any page
+6. Toggle in Quick Scan header — switches instantly
+   while using the field tool
+7. Switch to light mode and go outside —
+   text should be clearly readable in direct sunlight
+
+THEME PERSISTENCE:
+- localStorage key: "app-theme"
+- Valid values: "dark" | "light"
+- Default when no value: "dark"
+- Persists across browser sessions
+- Works across all pages simultaneously

@@ -23,7 +23,10 @@ import {
   RadioTower,
   Wrench,
   TrendingUp,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useThemeContext } from "@/contexts/theme-context";
 import { Link } from "wouter";
 
 interface DealerProfile {
@@ -39,6 +42,7 @@ interface DealerProfile {
 
 export default function Settings() {
   const { toast } = useToast();
+  const { theme, setTheme } = useThemeContext();
   const [vinDecoderUrl, setVinDecoderUrl] = useState("");
   const [smsTemplate, setSmsTemplate] = useState("Hi, I saw your listing for {title}. Is it still available? I'm interested in purchasing.");
 
@@ -274,6 +278,68 @@ export default function Settings() {
             </p>
           </div>
         </div>
+
+        {/* Appearance */}
+        <Card>
+          <div className="p-4 sm:p-6 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-base font-medium flex items-center gap-2">
+                <Sun className="w-4 h-4 text-amber-400" />
+                Appearance
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Light mode is recommended for outdoor use in bright sunlight. Dark mode is easier on the eyes indoors and at night.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                data-testid="button-theme-light"
+                onClick={() => setTheme("light")}
+                className={`flex flex-col items-center gap-3 p-4 rounded-xl border-2 transition-all ${
+                  theme === "light"
+                    ? "border-primary bg-primary/10"
+                    : "border-border hover:border-primary/40"
+                }`}
+              >
+                <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
+                  theme === "light" ? "bg-amber-100 text-amber-600" : "bg-muted text-muted-foreground"
+                }`}>
+                  <Sun className="w-6 h-6" />
+                </div>
+                <div className="text-center">
+                  <div className={`text-sm font-bold ${theme === "light" ? "text-primary" : "text-muted-foreground"}`}>
+                    Light Mode
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">Best for outdoors</div>
+                </div>
+                {theme === "light" && <div className="text-[10px] text-primary font-bold">✓ Active</div>}
+              </button>
+
+              <button
+                data-testid="button-theme-dark"
+                onClick={() => setTheme("dark")}
+                className={`flex flex-col items-center gap-3 p-4 rounded-xl border-2 transition-all ${
+                  theme === "dark"
+                    ? "border-primary bg-primary/10"
+                    : "border-border hover:border-primary/40"
+                }`}
+              >
+                <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
+                  theme === "dark" ? "bg-blue-900/50 text-blue-300" : "bg-muted text-muted-foreground"
+                }`}>
+                  <Moon className="w-6 h-6" />
+                </div>
+                <div className="text-center">
+                  <div className={`text-sm font-bold ${theme === "dark" ? "text-primary" : "text-muted-foreground"}`}>
+                    Dark Mode
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">Best for indoors</div>
+                </div>
+                {theme === "dark" && <div className="text-[10px] text-primary font-bold">✓ Active</div>}
+              </button>
+            </div>
+          </div>
+        </Card>
 
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-5">

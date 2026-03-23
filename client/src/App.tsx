@@ -28,6 +28,7 @@ import SessionDetail from "@/pages/session-detail";
 import { useEffect } from "react";
 import { useLocation } from "wouter";
 import Sidebar from "@/components/sidebar";
+import { ThemeProvider } from "@/contexts/theme-context";
 
 function Router() {
   return (
@@ -74,17 +75,15 @@ function AppContent() {
 }
 
 function App() {
-  useEffect(() => {
-    document.documentElement.classList.add("dark");
-  }, []);
-
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <AppContent />
-      </TooltipProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Toaster />
+          <AppContent />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }
 
