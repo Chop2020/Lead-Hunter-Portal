@@ -396,12 +396,16 @@ export default function QuickScan() {
               </div>
 
               {getTrimsForModel(model).length > 0 ? (
-                <Select value={trim} onValueChange={setTrim} disabled={!model}>
+                <Select
+                  value={trim || "__none__"}
+                  onValueChange={v => setTrim(v === "__none__" ? "" : v)}
+                  disabled={!model}
+                >
                   <SelectTrigger className="h-11 text-base" data-testid="input-trim">
                     <SelectValue placeholder="Trim (optional)" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
-                    <SelectItem value="">— No trim / Unknown —</SelectItem>
+                    <SelectItem value="__none__">— No trim / Unknown —</SelectItem>
                     {getTrimsForModel(model).map(t => (
                       <SelectItem key={t} value={t}>{t}</SelectItem>
                     ))}

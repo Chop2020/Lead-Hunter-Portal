@@ -2474,12 +2474,16 @@ export default function AppraisalTool() {
                       Trim (optional)
                     </label>
                     {getTrimsForModel(mmyModel).length > 0 ? (
-                      <Select value={mmyTrim} onValueChange={setMmyTrim} disabled={mmyMutation.isPending || !mmyModel}>
+                      <Select
+                        value={mmyTrim || "__none__"}
+                        onValueChange={v => setMmyTrim(v === "__none__" ? "" : v)}
+                        disabled={mmyMutation.isPending || !mmyModel}
+                      >
                         <SelectTrigger className="h-11 text-sm" data-testid="input-mmy-trim">
                           <SelectValue placeholder="Trim (optional)" />
                         </SelectTrigger>
                         <SelectContent className="max-h-60">
-                          <SelectItem value="">— No trim / Unknown —</SelectItem>
+                          <SelectItem value="__none__">— No trim / Unknown —</SelectItem>
                           {getTrimsForModel(mmyModel).map(t => (
                             <SelectItem key={t} value={t}>{t}</SelectItem>
                           ))}
