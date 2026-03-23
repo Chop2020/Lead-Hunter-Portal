@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { VinScanner } from "@/components/vin-scanner";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -295,99 +296,6 @@ function getVehicleMultiplier(vehicleType: string | null, bodyStyle: string | nu
   if (bs.includes("VAN") || bs.includes("MINIVAN")) return 1.1;
   if (bs.includes("CONVERTIBLE") || bs.includes("COUPE")) return 1.05;
   return 1.0;
-}
-
-function VinScanner({ onScan, onClose }: { onScan: (vin: string) => void; onClose: () => void }) {
-  const scannerRef = useRef<HTMLDivElement>(null);
-  const html5QrCodeRef = useRef<any>(null);
-  const hasScannedRef = useRef(false);
-  const stoppedRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const onScanRef = useRef(onScan);
-  onScanRef.current = onScan;
-
-  useEffect(() => {
-    let mounted = true;
-
-    const stopScanner = async (inst: any) => {
-      if (stoppedRef.current) return;
-      stoppedRef.current = true;
-      try {
-        const state = inst.getState();
-        if (state === 2) {
-          await inst.stop();
-        }
-      } catch {}
-    };
-
-    const startScanner = async () => {
-      try {
-        const { Html5Qrcode } = await import("html5-qrcode");
-        if (!mounted || !scannerRef.current) return;
-
-        const scanner = new Html5Qrcode("classic-vin-scanner-region");
-        html5QrCodeRef.current = scanner;
-
-        await scanner.start(
-          { facingMode: "environment" },
-          {
-            fps: 15,
-            qrbox: { width: 320, height: 80 },
-            aspectRatio: 16 / 9,
-          },
-          (decodedText: string) => {
-            if (!mounted || hasScannedRef.current) return;
-            const cleaned = decodedText.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
-            if (cleaned.length === 17) {
-              hasScannedRef.current = true;
-              stopScanner(scanner).then(() => {
-                onScanRef.current(cleaned);
-              });
-            }
-          },
-          () => {}
-        );
-
-        if (!mounted) {
-          await stopScanner(scanner);
-        }
-      } catch (err: any) {
-        if (mounted) {
-          setError(err?.message || "Unable to access camera. Please check permissions.");
-        }
-      }
-    };
-
-    startScanner();
-
-    return () => {
-      mounted = false;
-      if (html5QrCodeRef.current) {
-        stopScanner(html5QrCodeRef.current);
-      }
-    };
-  }, []);
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" data-testid="classic-vin-scanner-modal">
-      <div className="w-full max-w-lg px-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-white">Scan VIN Barcode</h3>
-          <Button size="icon" variant="ghost" onClick={onClose} className="text-white" data-testid="classic-button-close-scanner">
-            <X className="w-5 h-5" />
-          </Button>
-        </div>
-        {error ? (
-          <div className="text-sm text-destructive text-center py-8 bg-background rounded-md p-4">{error}</div>
-        ) : (
-          <div id="classic-vin-scanner-region" ref={scannerRef} className="rounded-md overflow-hidden w-full" />
-        )}
-        <p className="text-xs text-white/60 text-center">
-          Hold the barcode horizontally across the scanning line
-        </p>
-      </div>
-    </div>
-  );
 }
 
 export default function ClassicValuator() {

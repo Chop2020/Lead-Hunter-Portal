@@ -1,0 +1,310 @@
+I need to consolidate the VIN scanner into one shared
+reusable component and add it to every VIN input in the
+app. Currently there are 3 separate copies of VinScanner
+defined locally in appraisal-tool.tsx, classic-valuator.tsx,
+and sell.tsx. Quick Scan and Command Center have VIN inputs
+but no scanner at all.
+
+GOAL:
+1. Extract VinScanner into a shared component
+2. Replace all local copies with the shared component
+3. Add scanner button to every remaining VIN input
+   that doesn't have one
+
+Make surgical edits only. Do not rewrite any files.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — CREATE SHARED VIN SCANNER COMPONENT
+═══════════════════════════════════════════════════════════════
+
+Create client/src/components/vin-scanner.tsx:
+
+Read the VinScanner component from appraisal-tool.tsx
+(around line 308) — it is the most complete version.
+Copy it exactly into this new file with these changes:
+
+STEP 1A — Make it a proper exported component:
+
+  import { useState, useRef, useEffect, useCallback } 
+    from "react";
+  import { X, Camera } from "lucide-react";
+  import { Button } from "@/components/ui/button";
+  import { useToast } from "@/hooks/use-toast";
+
+  interface VinScannerProps {
+    onScan:    (vin: string) => void;
+    onClose:   () => void;
+    title?:    string; // optional title override
+  }
+
+  export function VinScanner({ 
+    onScan, 
+    onClose,
+    title = "Scan VIN",
+  }: VinScannerProps) {
+    // ... full scanner implementation from appraisal-tool.tsx
+  }
+
+STEP 1B — Also export a VinScanButton component for
+easy drop-in next to any input:
+
+  interface VinScanButtonProps {
+    onScan:     (vin: string) => void;
+    className?: string;
+    size?:      "sm" | "md";
+  }
+
+  export function VinScanButton({
+    onScan,
+    className,
+    size = "md",
+  }: VinScanButtonProps) {
+    const [showScanner, setShowScanner] = useState(false);
+
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setShowScanner(true)}
+          className={`flex items-center justify-center
+            rounded border transition-colors
+            text-muted-foreground hover:text-primary
+            hover:border-primary/40 hover:bg-primary/5 ${
+            size === "sm"
+              ? "w-8 h-8 border-border"
+              : "w-10 h-10 border-border"
+          } ${className || ""}`}
+          title="Scan VIN with camera"
+        >
+          <Camera className={
+            size === "sm" ? "w-3.5 h-3.5" : "w-4 h-4"
+          } />
+        </button>
+
+        {showScanner && (
+          <VinScanner
+            onScan={(vin) => {
+              onScan(vin);
+              setShowScanner(false);
+            }}
+            onClose={() => setShowScanner(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+Copy the COMPLETE VinScanner implementation from
+appraisal-tool.tsx including:
+- All refs (videoRef, canvasRef, streamRef, 
+  intervalRef, hasScannedRef, busyRef)
+- All state (error, scanStatus, lastDetected, 
+  method, ocrLoading)
+- handleSnap function (POST /api/vin-ocr)
+- useEffect startScanning (getUserMedia, 
+  BarcodeDetector, cleanup)
+- Full JSX (fullscreen overlay, video, targeting box,
+  corner brackets, scanline, SNAP button, status bar)
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — REPLACE LOCAL COPIES WITH SHARED COMPONENT
+═══════════════════════════════════════════════════════════════
+
+STEP 2A — Update appraisal-tool.tsx
+
+Add import at top:
+  import { VinScanner } from "@/components/vin-scanner";
+
+Find the local VinScanner component definition
+(around line 248-485) and DELETE the entire local
+definition. It is now in the shared component.
+
+The existing usage (showScanner state + JSX overlay)
+stays exactly the same — just the definition moves.
+
+STEP 2B — Update classic-valuator.tsx
+
+Add import at top:
+  import { VinScanner } from "@/components/vin-scanner";
+
+Find the local VinScanner component definition
+(around line 300) and DELETE the entire local
+definition.
+
+The existing showScanner state and JSX overlay
+stays exactly the same.
+
+STEP 2C — Update sell.tsx
+
+Add import at top:
+  import { VinScanner } from "@/components/vin-scanner";
+
+Find the local VinScannerInline component definition
+(around line 44) and DELETE it.
+
+Replace any usage of VinScannerInline with VinScanner
+using the same onScan/onClose props pattern.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — ADD SCANNER TO QUICK SCAN VIN INPUT
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/quick-scan.tsx
+
+Add import:
+  import { VinScanButton } from "@/components/vin-scanner";
+
+Find the VIN input in the VIN tab (around line 331):
+  <Input
+    placeholder="Enter VIN..."
+    value={vinInput}
+    onChange={...}
+    className="..."
+  />
+
+Wrap it in a flex row with the scan button:
+
+  <div className="flex gap-2">
+    <Input
+      placeholder="Enter or scan VIN"
+      value={vinInput}
+      onChange={e => setVinInput(e.target.value)}
+      className="flex-1 h-11 text-base font-mono"
+      maxLength={17}
+    />
+    <VinScanButton
+      onScan={(vin) => {
+        setVinInput(vin);
+        // Auto-trigger decode if 17 chars
+        if (vin.length === 17) {
+          handleVinDecode(vin);
+        }
+      }}
+    />
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — ADD SCANNER TO COMMAND CENTER VIN INPUT
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/command-center.tsx
+
+Add import:
+  import { VinScanButton } from "@/components/vin-scanner";
+
+Find the VIN input in the VIN tab (around line 2027):
+  <Input
+    value={vinInput}
+    onChange={...}
+    placeholder="Enter VIN..."
+  />
+
+Wrap with scan button:
+
+  <div className="flex gap-2">
+    <Input
+      value={vinInput}
+      onChange={e => setVinInput(e.target.value)}
+      placeholder="Enter or scan VIN"
+      className="flex-1 font-mono text-sm"
+      maxLength={17}
+    />
+    <VinScanButton
+      onScan={(vin) => {
+        setVinInput(vin);
+        if (vin.length === 17) {
+          vinMutation.mutate(vin);
+        }
+      }}
+      size="sm"
+    />
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — ADD SCANNER TO PIPELINE VIN FIELDS
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/pipeline.tsx
+
+Add import:
+  import { VinScanButton } from "@/components/vin-scanner";
+
+Find any VIN input fields in the pipeline page.
+For each one wrap with VinScanButton following
+the same pattern as Steps 3 and 4.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — ADD SCANNER TO AUCTION SESSION VEHICLE ENTRY
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/session-detail.tsx
+(or wherever session vehicle VIN is entered)
+
+Add import:
+  import { VinScanButton } from "@/components/vin-scanner";
+
+Find the VIN input in the vehicle entry form.
+Wrap with VinScanButton following the same pattern.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 7 — ADD SCANNER BUTTON TO LEAD DETAIL VIN FIELD
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+Add import:
+  import { VinScanButton } from "@/components/vin-scanner";
+
+Find where the VIN is displayed in the lead detail view.
+If it's a readonly display field skip it.
+If there's an editable VIN field wrap it with
+VinScanButton following the same pattern.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read all affected files before making changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing scanner functionality must be preserved
+  exactly as it was — only the location changes
+
+CRITICAL:
+- The shared VinScanner in vin-scanner.tsx must be
+  a complete copy of the appraisal-tool.tsx version
+  including ALL refs, state, effects, and JSX
+- Do not simplify or reduce the scanner implementation
+- The /api/vin-ocr endpoint call in handleSnap must
+  be preserved exactly
+- BarcodeDetector native API usage must be preserved
+- Cleanup on unmount must be preserved
+  (stopping camera stream is critical on mobile)
+
+SCANNER BEHAVIOR EVERYWHERE:
+- Camera opens fullscreen overlay
+- Green targeting box with corner brackets
+- Red scanline animation
+- Auto-detects barcode on Android Chrome
+- Falls back to SNAP button on iPhone
+- On successful scan: populates VIN input
+  AND auto-triggers decode if VIN is 17 chars
+- X button closes scanner and stops camera
+
+VALIDATION:
+1. Open Appraisal Tool — scanner button still works
+   exactly as before (regression test)
+2. Open Quick Scan VIN tab — camera icon appears
+   next to VIN input, tapping opens scanner
+3. Open Command Center VIN tab — camera icon appears
+4. Scan a real VIN barcode — populates field correctly
+5. All three pages use the SAME shared component
+   (verify by checking imports not local definitions)

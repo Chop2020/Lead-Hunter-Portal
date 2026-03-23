@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { VinScanButton } from "@/components/vin-scanner";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -66,8 +67,8 @@ export default function QuickScan() {
     localStorage.setItem(`field_log_${today}`, JSON.stringify(fieldLog));
   }, [fieldLog]);
 
-  const handleVinDecode = async () => {
-    const v = vin.replace(/\s/g, "").toUpperCase();
+  const handleVinDecode = async (vinOverride?: string) => {
+    const v = (vinOverride ?? vin).replace(/\s/g, "").toUpperCase();
     if (v.length !== 17) return;
     setVinLoading(true);
     try {
@@ -321,15 +322,25 @@ export default function QuickScan() {
           {mode === "vin" && (
             <div className="space-y-4">
               <div className="space-y-2">
-                <Input
-                  placeholder="Enter 17-digit VIN"
-                  value={vin}
-                  onChange={e => setVin(e.target.value.toUpperCase())}
-                  maxLength={17}
-                  className="font-mono text-center tracking-widest text-lg h-12"
-                  style={{ letterSpacing: "0.15em" }}
-                  data-testid="input-vin"
-                />
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Enter or scan VIN"
+                    value={vin}
+                    onChange={e => setVin(e.target.value.toUpperCase())}
+                    maxLength={17}
+                    className="flex-1 font-mono text-center tracking-widest text-lg h-12"
+                    style={{ letterSpacing: "0.15em" }}
+                    data-testid="input-vin"
+                  />
+                  <VinScanButton
+                    onScan={(scannedVin) => {
+                      setVin(scannedVin);
+                      if (scannedVin.length === 17) {
+                        handleVinDecode();
+                      }
+                    }}
+                  />
+                </div>
                 <div className="flex justify-between text-xs px-1">
                   <span className={vin.length === 17 ? "text-emerald-400" : "text-muted-foreground"}>
                     {vin.length}/17 characters{vin.length === 17 ? " ✓" : ""}

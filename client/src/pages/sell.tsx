@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Camera, X, Loader2, Phone, ChevronRight, ChevronLeft, MapPin, Shield, Zap, Clock, CheckCircle, AlertTriangle, Car, DollarSign, TrendingUp, Timer, ImagePlus, Star, BadgeCheck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { VinScanner } from "@/components/vin-scanner";
 
 const PHOTO_POSITIONS = ["Front", "Rear", "Left Side", "Right Side", "Interior"] as const;
 type PhotoPosition = typeof PHOTO_POSITIONS[number];
@@ -38,88 +39,6 @@ function PhotoSlot({ position, file, onSelect }: { position: PhotoPosition; file
         </div>
       )}
     </button>
-  );
-}
-
-function VinScannerInline({ onVinDetected, onClose }: { onVinDetected: (vin: string) => void; onClose: () => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [ocrLoading, setOcrLoading] = useState(false);
-  const [scanStatus, setScanStatus] = useState("Starting camera...");
-  const streamRef = useRef<MediaStream | null>(null);
-  const cleanup = useCallback(() => {
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-  }, []);
-  useEffect(() => {
-    let mounted = true;
-    const start = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } } });
-        if (!mounted) { stream.getTracks().forEach(t => t.stop()); return; }
-        streamRef.current = stream;
-        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
-        if (mounted) setScanStatus("Camera ready — tap SNAP to read VIN");
-      } catch (err: any) {
-        if (!mounted) return;
-        const msg = err?.message || "";
-        if (msg.includes("NotAllowed") || msg.includes("Permission")) setError("Camera access denied. Please allow camera permissions.");
-        else setError("Unable to access camera. You can type the VIN manually.");
-      }
-    };
-    start();
-    return () => { mounted = false; cleanup(); };
-  }, [cleanup]);
-  const handleSnap = async () => {
-    const video = videoRef.current; const canvas = canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) return;
-    setOcrLoading(true); setScanStatus("Reading VIN from photo...");
-    try {
-      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-      canvas.getContext("2d")?.drawImage(video, 0, 0);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-      const res = await fetch("/api/vin-ocr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: dataUrl }) });
-      const data = await res.json();
-      if (data.vin) { cleanup(); onVinDetected(data.vin); }
-      else setScanStatus("Could not read VIN. Try again or type it manually.");
-    } catch { setScanStatus("Error reading VIN. Try again."); }
-    finally { setOcrLoading(false); }
-  };
-  return (
-    <div className="fixed inset-0 z-50 bg-black" data-testid="sell-vin-scanner">
-      <canvas ref={canvasRef} className="hidden" />
-      {error ? (
-        <div className="absolute inset-0 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl">
-            <p className="text-slate-600 text-sm">{error}</p>
-            <button className="mt-4 w-full py-3 rounded-xl font-bold text-white bg-orange-500" onClick={() => { cleanup(); onClose(); }} data-testid="button-close-sell-scanner">Close & Type VIN</button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <video ref={videoRef} className="absolute inset-0 w-full h-full object-cover" playsInline muted autoPlay data-testid="video-sell-scanner" />
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative" style={{ width: "80%", maxWidth: "500px" }}>
-              <div className="border-2 border-orange-400/80 rounded-lg bg-orange-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
-                <div className="absolute inset-0 flex items-center"><div className="w-full h-0.5 bg-orange-500 animate-pulse" /></div>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-      <button onClick={() => { cleanup(); onClose(); }} className="absolute z-20 w-12 h-12 rounded-full flex items-center justify-center text-white border border-white/20 bg-black/60" style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", left: "max(1rem, env(safe-area-inset-left, 0px))" }} data-testid="button-close-sell-scanner"><X className="w-6 h-6" /></button>
-      {!error && (
-        <button onClick={handleSnap} disabled={ocrLoading} className="absolute z-20 w-20 h-20 rounded-full flex flex-col items-center justify-center gap-1 border-[3px] border-white/80 active:scale-95 transition-transform disabled:opacity-70 bg-orange-500" style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", right: "max(1rem, env(safe-area-inset-right, 0px))", boxShadow: "0 4px 20px rgba(249,115,22,0.4)" }} data-testid="button-snap-sell-vin">
-          {ocrLoading ? <Loader2 className="w-8 h-8 text-white animate-spin" /> : <><Camera className="w-7 h-7 text-white" /><span className="text-[9px] font-bold text-white uppercase">SNAP</span></>}
-        </button>
-      )}
-      <div className="absolute bottom-0 left-0 right-0 z-10 px-4 bg-gradient-to-t from-black/80 to-transparent" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
-        <div className="text-center py-2">
-          <p className="text-sm text-white font-medium">{scanStatus}</p>
-          <p className="text-[10px] text-white/50 mt-1">Point at VIN plate or sticker, then tap SNAP</p>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -438,7 +357,7 @@ export default function SellPage() {
     setCondition("good"); setCompetitorOffer(""); setLabeledPhotos({});
   };
 
-  if (showScanner) return <VinScannerInline onVinDetected={(v) => { setVin(v); setEntryMode("vin"); setShowScanner(false); }} onClose={() => setShowScanner(false)} />;
+  if (showScanner) return <VinScanner onScan={(v) => { setVin(v); setEntryMode("vin"); setShowScanner(false); }} onClose={() => setShowScanner(false)} />;
   if (submitting) return <LoadingScreen />;
   if (result) return <ResultsScreen result={result} onReset={handleReset} />;
 

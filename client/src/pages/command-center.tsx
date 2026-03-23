@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { VinScanButton } from "@/components/vin-scanner";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -2029,8 +2030,17 @@ export default function CommandCenter() {
                           onChange={(e) => setVinInput(e.target.value.toUpperCase())}
                           onKeyDown={(e) => e.key === "Enter" && handleVinSubmit()}
                           maxLength={17}
-                          className="font-mono text-xs"
+                          className="flex-1 font-mono text-xs"
                           data-testid="input-vin-manual"
+                        />
+                        <VinScanButton
+                          onScan={(scannedVin) => {
+                            setVinInput(scannedVin);
+                            if (scannedVin.length === 17) {
+                              vinMutation.mutate(scannedVin);
+                            }
+                          }}
+                          size="sm"
                         />
                         <Button
                           onClick={handleVinSubmit}
