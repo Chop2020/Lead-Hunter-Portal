@@ -2,9 +2,18 @@ import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
 import { calcMmr } from "@/lib/mmr";
 import { calcFlipEstimate } from "@/lib/flip-estimator";
+import {
+  VEHICLE_YEARS,
+  VEHICLE_MAKES,
+  getModelsForMake,
+  getTrimsForModel,
+} from "@/lib/vehicle-data";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import {
   Zap, Search, ClipboardList, RotateCcw,
@@ -82,6 +91,15 @@ export default function QuickScan() {
       setVinLoading(false);
     }
   };
+
+  useEffect(() => {
+    setModel("");
+    setTrim("");
+  }, [make]);
+
+  useEffect(() => {
+    setTrim("");
+  }, [model]);
 
   const calcMaxBid = useCallback((mmrVal: number, recon: number, profit: number) => {
     return Math.round((mmrVal - recon - profit) / 25) * 25;
@@ -343,46 +361,66 @@ export default function QuickScan() {
           {mode === "manual" && (
             <div className="space-y-3">
               <div className="grid grid-cols-3 gap-2">
-                <Input
-                  type="number"
-                  placeholder="Year"
-                  value={year}
-                  onChange={e => setYear(e.target.value)}
-                  inputMode="numeric"
-                  className="text-center font-mono"
-                  data-testid="input-year"
-                />
-                <Input
-                  placeholder="Make"
-                  value={make}
-                  onChange={e => setMake(e.target.value)}
-                  list="make-suggestions"
-                  data-testid="input-make"
-                />
-                <Input
-                  placeholder="Model"
-                  value={model}
-                  onChange={e => setModel(e.target.value)}
-                  data-testid="input-model"
-                />
+                <Select value={year} onValueChange={setYear}>
+                  <SelectTrigger className="h-11 text-base" data-testid="input-year">
+                    <SelectValue placeholder="Year" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {VEHICLE_YEARS.map(y => (
+                      <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={make} onValueChange={setMake}>
+                  <SelectTrigger className="h-11 text-base" data-testid="input-make">
+                    <SelectValue placeholder="Make" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {VEHICLE_MAKES.map(m => (
+                      <SelectItem key={m} value={m}>{m}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={model} onValueChange={setModel} disabled={!make}>
+                  <SelectTrigger className={`h-11 text-base ${!make ? "opacity-50" : ""}`} data-testid="input-model">
+                    <SelectValue placeholder={make ? "Select model" : "Select make first"} />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {getModelsForMake(make).map(m => (
+                      <SelectItem key={m} value={m}>{m}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
-              <datalist id="make-suggestions">
-                {["Toyota","Ford","Chevrolet","Honda","Nissan","Jeep",
-                  "Ram","GMC","Dodge","BMW","Mercedes-Benz","Audi",
-                  "Subaru","Mazda","Hyundai","Kia","Lexus","Tesla",
-                  "Volkswagen","Volvo"].map(m => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-
-              <Input
-                placeholder="Trim (optional — e.g. TRD Pro, Lariat, Rubicon)"
-                value={trim}
-                onChange={e => setTrim(e.target.value)}
-                className="text-sm"
-                data-testid="input-trim"
-              />
+              {getTrimsForModel(model).length > 0 ? (
+                <Select value={trim} onValueChange={setTrim} disabled={!model}>
+                  <SelectTrigger className="h-11 text-base" data-testid="input-trim">
+                    <SelectValue placeholder="Trim (optional)" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    <SelectItem value="">— No trim / Unknown —</SelectItem>
+                    {getTrimsForModel(model).map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  placeholder="Trim (optional — e.g. TRD Pro, Lariat, Rubicon)"
+                  value={trim}
+                  onChange={e => setTrim(e.target.value)}
+                  className="h-11 text-base"
+                  data-testid="input-trim"
+                />
+              )}
+              {model && getTrimsForModel(model).length > 0 && (
+                <p className="text-[10px] text-emerald-400/70 -mt-1">
+                  ✓ {getTrimsForModel(model).length} verified trims
+                </p>
+              )}
 
               <div className="relative">
                 <Input

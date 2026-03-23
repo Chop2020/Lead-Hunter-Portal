@@ -13,6 +13,12 @@ import { useToast } from "@/hooks/use-toast";
 import { Search, Loader2, ArrowLeft, Car, Hash, DollarSign, Wrench, ChevronDown, ChevronUp, Gauge, MapPin, ExternalLink, BarChart3, ShieldAlert, Users, AlertTriangle, FileWarning, Calendar, Tag, Camera, X, ClipboardCheck, Printer, Download, Calculator, Gavel, Bookmark, Truck, ShieldCheck, Rocket, Zap, TrendingUp, Shield, TrendingDown, Activity, Info, Flag, TriangleAlert, Trash2, Share2, FileText, MessageSquare, Send } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { RecallCard } from "@/components/recall-display";
+import {
+  VEHICLE_YEARS,
+  VEHICLE_MAKES,
+  getModelsForMake,
+  getTrimsForModel,
+} from "@/lib/vehicle-data";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea, Area, AreaChart, ComposedChart, Scatter, BarChart, Bar, Cell } from "recharts";
 
 const TRANSPORT_BUFFER = 600;
@@ -768,6 +774,15 @@ export default function AppraisalTool() {
     const defaultTransport = TRANSPORT_DEFAULTS[auctionSource] ?? TRANSPORT_DEFAULTS["default"];
     setTransportCostInput(String(defaultTransport));
   }, [auctionSource]);
+
+  useEffect(() => {
+    setMmyModel("");
+    setMmyTrim("");
+  }, [mmyMake]);
+
+  useEffect(() => {
+    setMmyTrim("");
+  }, [mmyModel]);
 
   const handleClearAppraisal = useCallback(() => {
     sessionStorage.removeItem("appraisal_state");
@@ -2411,47 +2426,46 @@ export default function AppraisalTool() {
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Year
                     </label>
-                    <div className="relative">
-                      <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                      <Input
-                        data-testid="input-mmy-year"
-                        placeholder="e.g. 2019"
-                        value={mmyYear}
-                        onChange={(e) => setMmyYear(e.target.value.replace(/[^0-9]/g, ""))}
-                        onKeyDown={handleMmyKeyDown}
-                        className="pl-9 text-sm"
-                        maxLength={4}
-                        disabled={mmyMutation.isPending}
-                      />
-                    </div>
+                    <Select value={mmyYear} onValueChange={setMmyYear} disabled={mmyMutation.isPending}>
+                      <SelectTrigger className="h-11 text-sm" data-testid="input-mmy-year">
+                        <SelectValue placeholder="Year" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {VEHICLE_YEARS.map(y => (
+                          <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Make
                     </label>
-                    <Input
-                      data-testid="input-mmy-make"
-                      placeholder="e.g. Toyota"
-                      value={mmyMake}
-                      onChange={(e) => setMmyMake(e.target.value)}
-                      onKeyDown={handleMmyKeyDown}
-                      className="text-sm"
-                      disabled={mmyMutation.isPending}
-                    />
+                    <Select value={mmyMake} onValueChange={setMmyMake} disabled={mmyMutation.isPending}>
+                      <SelectTrigger className="h-11 text-sm" data-testid="input-mmy-make">
+                        <SelectValue placeholder="Make" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {VEHICLE_MAKES.map(m => (
+                          <SelectItem key={m} value={m}>{m}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Model
                     </label>
-                    <Input
-                      data-testid="input-mmy-model"
-                      placeholder="e.g. Camry"
-                      value={mmyModel}
-                      onChange={(e) => setMmyModel(e.target.value)}
-                      onKeyDown={handleMmyKeyDown}
-                      className="text-sm"
-                      disabled={mmyMutation.isPending}
-                    />
+                    <Select value={mmyModel} onValueChange={setMmyModel} disabled={mmyMutation.isPending || !mmyMake}>
+                      <SelectTrigger className={`h-11 text-sm ${!mmyMake ? "opacity-50" : ""}`} data-testid="input-mmy-model">
+                        <SelectValue placeholder={mmyMake ? "Select model" : "Select make first"} />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {getModelsForMake(mmyMake).map(m => (
+                          <SelectItem key={m} value={m}>{m}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -2459,18 +2473,37 @@ export default function AppraisalTool() {
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Trim (optional)
                     </label>
-                    <div className="relative">
-                      <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                      <Input
-                        data-testid="input-mmy-trim"
-                        placeholder="e.g. SE, XLE, Limited"
-                        value={mmyTrim}
-                        onChange={(e) => setMmyTrim(e.target.value)}
-                        onKeyDown={handleMmyKeyDown}
-                        className="pl-9 text-sm"
-                        disabled={mmyMutation.isPending}
-                      />
-                    </div>
+                    {getTrimsForModel(mmyModel).length > 0 ? (
+                      <Select value={mmyTrim} onValueChange={setMmyTrim} disabled={mmyMutation.isPending || !mmyModel}>
+                        <SelectTrigger className="h-11 text-sm" data-testid="input-mmy-trim">
+                          <SelectValue placeholder="Trim (optional)" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          <SelectItem value="">— No trim / Unknown —</SelectItem>
+                          {getTrimsForModel(mmyModel).map(t => (
+                            <SelectItem key={t} value={t}>{t}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <div className="relative">
+                        <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                        <Input
+                          data-testid="input-mmy-trim"
+                          placeholder="e.g. SE, XLE, Limited"
+                          value={mmyTrim}
+                          onChange={(e) => setMmyTrim(e.target.value)}
+                          onKeyDown={handleMmyKeyDown}
+                          className="pl-9 text-sm"
+                          disabled={mmyMutation.isPending}
+                        />
+                      </div>
+                    )}
+                    {mmyModel && getTrimsForModel(mmyModel).length > 0 && (
+                      <p className="text-[10px] text-emerald-400/70">
+                        ✓ {getTrimsForModel(mmyModel).length} verified trims
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-end">
                     <Button
