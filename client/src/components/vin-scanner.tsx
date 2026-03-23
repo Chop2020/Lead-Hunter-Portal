@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { X, Camera, Loader2 } from "lucide-react";
+import { X, Camera, Loader2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 function extractVin(text: string): string | null {
@@ -29,15 +29,30 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
   const [scanStatus, setScanStatus] = useState("Starting camera...");
   const [lastDetected, setLastDetected] = useState("");
   const [method, setMethod] = useState("");
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(true);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowInstructions(false);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const unlockOrientation = () => {
+    try {
+      if (screen?.orientation?.unlock) {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+  };
 
   const cleanup = useCallback(() => {
     if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
   }, []);
-
-  const [ocrLoading, setOcrLoading] = useState(false);
 
   const handleSnap = useCallback(async () => {
     if (ocrLoading) return;
@@ -84,12 +99,26 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
     let scanCount = 0;
 
     const startScanning = async () => {
+      // Force landscape orientation for better barcode scanning
+      // VIN barcodes are horizontal — landscape fills more frame
+      const lockOrientation = async () => {
+        try {
+          if (screen?.orientation?.lock) {
+            await screen.orientation.lock("landscape");
+          }
+        } catch (err) {
+          console.log("Orientation lock not supported:", err);
+        }
+      };
+      lockOrientation();
+
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: 1920 },
+            width:  { ideal: 1920 },
             height: { ideal: 1080 },
+            aspectRatio: { ideal: 16 / 9 },
           },
           audio: false,
         });
@@ -105,7 +134,7 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
 
         const hasBD = typeof (window as any).BarcodeDetector !== "undefined";
         if (hasBD) {
-          if (mounted) setMethod("Native");
+          if (mounted) setMethod("native");
           try {
             const supportedFormats = await (window as any).BarcodeDetector.getSupportedFormats();
             const safeFormats = supportedFormats.filter((f: string) =>
@@ -149,8 +178,8 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
         }
 
         if (mounted) {
-          setMethod("Fallback");
-          setScanStatus("Live scan unavailable. Tap SNAP in the top-right to read VIN.");
+          setMethod("snap");
+          setScanStatus("Live scan unavailable. Position barcode in box, then tap SNAP.");
         }
       } catch (err: any) {
         if (!mounted) return;
@@ -166,7 +195,12 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
     };
 
     startScanning();
-    return () => { mounted = false; cleanup(); };
+    return () => {
+      mounted = false;
+      cleanup();
+      // Release orientation lock when scanner closes
+      unlockOrientation();
+    };
   }, [cleanup]);
 
   return (
@@ -185,74 +219,165 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
         </div>
       ) : (
         <>
+          {/* Camera feed */}
           <video
             ref={videoRef}
-            className="absolute inset-0 w-full h-full object-cover"
+            autoPlay
             playsInline
             muted
-            autoPlay
+            className="absolute inset-0 w-full h-full object-cover"
+            style={{ minWidth: "100%", minHeight: "100%", objectFit: "cover" }}
             data-testid="video-scanner"
           />
 
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative" style={{ width: "80%", maxWidth: "500px" }}>
-              <div className="border-2 border-green-400/80 rounded-lg bg-green-400/5" style={{ aspectRatio: "5/1", width: "100%" }}>
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full h-0.5 bg-red-500 animate-pulse" />
-                </div>
+          {/* Instructions overlay — fades out after 2.5s */}
+          {showInstructions && (
+            <div
+              className="absolute inset-0 flex items-center justify-center bg-black/70 z-10"
+              style={{ animation: "fadeOut 0.5s ease-in 2.5s forwards" }}
+            >
+              <div className="text-center space-y-3 px-8">
+                <Camera className="w-12 h-12 text-emerald-400 mx-auto" />
+                <p className="text-white text-lg font-bold">Point at VIN Barcode</p>
+                <p className="text-white/70 text-sm">Align the barcode inside the green box</p>
+                <p className="text-white/50 text-xs">
+                  {method === "native" ? "Auto-detection active" : "Tap SNAP when aligned"}
+                </p>
               </div>
-              <div className="absolute -top-1.5 -left-1.5 w-5 h-5 border-t-3 border-l-3 border-green-400 rounded-tl" />
-              <div className="absolute -top-1.5 -right-1.5 w-5 h-5 border-t-3 border-r-3 border-green-400 rounded-tr" />
-              <div className="absolute -bottom-1.5 -left-1.5 w-5 h-5 border-b-3 border-l-3 border-green-400 rounded-bl" />
-              <div className="absolute -bottom-1.5 -right-1.5 w-5 h-5 border-b-3 border-r-3 border-green-400 rounded-br" />
             </div>
+          )}
+
+          {/* Status text — above targeting box */}
+          <div
+            className="absolute text-center pointer-events-none z-10"
+            style={{
+              width: "75vw",
+              maxWidth: "520px",
+              top: "50%",
+              left: "50%",
+              transform: "translate(-50%, -120px)",
+            }}
+          >
+            <p className={`text-sm font-medium px-3 py-1 rounded-full backdrop-blur-sm inline-block ${
+              scanStatus === "detected"
+                ? "text-emerald-400 bg-black/60"
+                : scanStatus === "error"
+                ? "text-red-400 bg-black/60"
+                : "text-white bg-black/40"
+            }`} data-testid="text-scan-status">
+              {scanStatus === "detected"
+                ? "✓ VIN Detected"
+                : scanStatus === "error"
+                ? "⚠ Could not read — try SNAP"
+                : method === "native"
+                ? "Point at VIN barcode"
+                : "Position barcode in box, then tap SNAP"
+              }
+            </p>
+            {lastDetected && (
+              <p className="text-[10px] text-amber-400/80 truncate mt-1" data-testid="text-last-detected">
+                {lastDetected}
+              </p>
+            )}
+          </div>
+
+          {/* VIN targeting box — wide format for horizontal barcodes */}
+          <div
+            className="absolute border-2 border-emerald-400 rounded-sm pointer-events-none z-10"
+            style={{
+              width: "75vw",
+              maxWidth: "520px",
+              height: "80px",
+              top: "50%",
+              left: "50%",
+              transform: "translate(-50%, -60%)",
+            }}
+          >
+            {/* Corner brackets */}
+            <div className="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-emerald-400 rounded-tl" />
+            <div className="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-emerald-400 rounded-tr" />
+            <div className="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-emerald-400 rounded-bl" />
+            <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-emerald-400 rounded-br" />
+            {/* Scanning animation — horizontal red line */}
+            <div
+              className="absolute left-0 right-0 h-0.5 bg-red-500 opacity-80"
+              style={{ animation: "scanline 2s linear infinite", top: "50%" }}
+            />
+          </div>
+
+          {/* Bottom controls bar */}
+          <div className="absolute bottom-0 left-0 right-0 z-20 flex items-center justify-between px-6 pt-4 bg-gradient-to-t from-black/80 to-transparent"
+            style={{ paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))" }}
+          >
+            {/* Left — close button */}
+            <button
+              onClick={() => { unlockOrientation(); cleanup(); onClose(); }}
+              className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
+              data-testid="button-close-scanner"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Center — SNAP button (snap/ocr fallback mode) */}
+            {(method === "snap" || method === "ocr") && (
+              <button
+                onClick={handleSnap}
+                disabled={ocrLoading}
+                className={`w-20 h-20 rounded-full border-4 border-white flex items-center justify-center transition-all active:scale-95 ${
+                  ocrLoading ? "bg-white/20 opacity-50" : "bg-white/10 hover:bg-white/25"
+                }`}
+                data-testid="button-snap-photo"
+              >
+                {ocrLoading ? (
+                  <div className="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <div className="space-y-0.5 text-center">
+                    <Camera className="w-7 h-7 text-white mx-auto" />
+                    <span className="text-white text-[10px] font-bold uppercase tracking-wider">SNAP</span>
+                  </div>
+                )}
+              </button>
+            )}
+
+            {/* Center — native BarcodeDetector mode indicator */}
+            {method === "native" && (
+              <div className="w-20 h-20 rounded-full border-4 border-emerald-400/40 flex items-center justify-center">
+                <div className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
+              </div>
+            )}
+
+            {/* Center — still initialising */}
+            {method === "" && (
+              <div className="w-20 h-20 rounded-full border-4 border-white/20 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 text-white/40 animate-spin" />
+              </div>
+            )}
+
+            {/* Right — torch button */}
+            <button
+              onClick={async () => {
+                try {
+                  const track = streamRef.current?.getVideoTracks()[0];
+                  if (track) {
+                    const capabilities = track.getCapabilities();
+                    if ((capabilities as any).torch) {
+                      const settings = track.getSettings();
+                      await track.applyConstraints({
+                        advanced: [{ torch: !(settings as any).torch } as any],
+                      });
+                    }
+                  }
+                } catch (_) {}
+              }}
+              className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
+              title="Toggle flashlight"
+              data-testid="button-torch"
+            >
+              <Zap className="w-5 h-5" />
+            </button>
           </div>
         </>
       )}
-
-      <button
-        onClick={() => { cleanup(); onClose(); }}
-        className="absolute z-20 w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center text-white border border-white/20 active:bg-black/80"
-        style={{ top: "max(1rem, env(safe-area-inset-top, 0px))", left: "max(1rem, env(safe-area-inset-left, 0px))" }}
-        data-testid="button-close-scanner"
-      >
-        <X className="w-6 h-6" />
-      </button>
-
-      {!error && (
-        <button
-          onClick={handleSnap}
-          disabled={ocrLoading}
-          className="absolute z-20 w-20 h-20 rounded-full flex flex-col items-center justify-center gap-1 border-[3px] active:scale-95 transition-transform disabled:opacity-70"
-          style={{
-            top: "max(1rem, env(safe-area-inset-top, 0px))",
-            right: "max(1rem, env(safe-area-inset-right, 0px))",
-            background: ocrLoading
-              ? "rgba(0,0,0,0.7)"
-              : "linear-gradient(135deg, rgba(34,211,238,0.9), rgba(59,130,246,0.9))",
-            borderColor: ocrLoading ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.8)",
-            boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
-          }}
-          data-testid="button-snap-photo"
-        >
-          {ocrLoading ? (
-            <Loader2 className="w-8 h-8 text-white animate-spin" />
-          ) : (
-            <>
-              <Camera className="w-7 h-7 text-white" />
-              <span className="text-[9px] font-bold text-white uppercase tracking-wide">SNAP</span>
-            </>
-          )}
-        </button>
-      )}
-
-      <div className="absolute bottom-0 left-0 right-0 z-10 px-4 bg-gradient-to-t from-black/80 to-transparent" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
-        <div className="text-center space-y-1 py-2">
-          <p className="text-sm text-white font-medium" data-testid="text-scan-status">{scanStatus}</p>
-          {lastDetected && <p className="text-[10px] text-amber-400/80 truncate" data-testid="text-last-detected">{lastDetected}</p>}
-          <p className="text-[10px] text-white/50">Point at VIN plate or sticker, then tap SNAP in the top-right</p>
-        </div>
-      </div>
     </div>
   );
 }

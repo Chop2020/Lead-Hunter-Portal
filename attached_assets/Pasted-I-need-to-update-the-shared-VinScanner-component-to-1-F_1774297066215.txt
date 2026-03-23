@@ -1,0 +1,434 @@
+I need to update the shared VinScanner component to:
+1. Force landscape orientation when scanner opens
+2. Move the SNAP button to bottom center
+3. Optimize the targeting box for horizontal barcodes
+4. Release orientation lock when scanner closes
+
+FILE: client/src/components/vin-scanner.tsx
+Read the full file before making any changes.
+Make surgical edits only.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — FORCE LANDSCAPE ORIENTATION ON OPEN
+═══════════════════════════════════════════════════════════════
+
+Find the useEffect that starts the camera stream
+(the startScanning effect).
+
+At the very beginning of the effect add:
+
+  // Force landscape orientation for better barcode scanning
+  // VIN barcodes are horizontal — landscape fills more frame
+  const lockOrientation = async () => {
+    try {
+      if (screen?.orientation?.lock) {
+        await screen.orientation.lock("landscape");
+      }
+    } catch (err) {
+      // Orientation lock not supported on this device
+      // Continue normally — scanner still works in portrait
+      console.log("Orientation lock not supported:", err);
+    }
+  };
+  lockOrientation();
+
+At the end of the cleanup function add:
+
+  // Release orientation lock when scanner closes
+  try {
+    if (screen?.orientation?.unlock) {
+      screen.orientation.unlock();
+    }
+  } catch (err) {
+    // ignore
+  }
+
+Also call unlock in the onClose handler to make sure
+orientation releases when user taps X:
+
+Find the X close button onClick:
+  onClick={onClose}
+
+Change to:
+  onClick={() => {
+    try {
+      if (screen?.orientation?.unlock) {
+        screen.orientation.unlock();
+      }
+    } catch (err) {}
+    onClose();
+  }}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — OPTIMIZE LAYOUT FOR LANDSCAPE
+═══════════════════════════════════════════════════════════════
+
+The scanner is a fullscreen overlay. In landscape mode
+the viewport is wide and short. Update the layout to
+take advantage of this.
+
+STEP 2A — Update the targeting box dimensions.
+
+Find the green VIN targeting box JSX.
+It currently has fixed dimensions like w-72 h-16 or similar.
+
+Replace with landscape-optimized dimensions:
+
+  {/* VIN targeting box — wide format for horizontal barcodes */}
+  <div
+    className="absolute border-2 border-emerald-400 
+      rounded-sm"
+    style={{
+      // Wide box to match VIN barcode aspect ratio
+      // VIN barcodes are approximately 4:1 width:height
+      width:  "75vw",
+      maxWidth: "520px",
+      height: "80px",
+      top:    "50%",
+      left:   "50%",
+      transform: "translate(-50%, -60%)",
+      // Shift slightly above center to leave room for
+      // SNAP button at bottom
+    }}
+  >
+    {/* Corner brackets */}
+    {/* Top-left */}
+    <div className="absolute -top-0.5 -left-0.5 
+      w-5 h-5 border-t-4 border-l-4 
+      border-emerald-400 rounded-tl" />
+    {/* Top-right */}
+    <div className="absolute -top-0.5 -right-0.5 
+      w-5 h-5 border-t-4 border-r-4 
+      border-emerald-400 rounded-tr" />
+    {/* Bottom-left */}
+    <div className="absolute -bottom-0.5 -left-0.5 
+      w-5 h-5 border-b-4 border-l-4 
+      border-emerald-400 rounded-bl" />
+    {/* Bottom-right */}
+    <div className="absolute -bottom-0.5 -right-0.5 
+      w-5 h-5 border-b-4 border-r-4 
+      border-emerald-400 rounded-br" />
+
+    {/* Scanning animation — horizontal red line */}
+    <div
+      className="absolute left-0 right-0 h-0.5 
+        bg-red-500 opacity-80"
+      style={{
+        animation: "scanline 2s linear infinite",
+        top: "50%",
+      }}
+    />
+  </div>
+
+STEP 2B — Add scanline animation to CSS if not already there.
+
+Check if @keyframes scanline exists in index.css.
+If not add it:
+
+  FILE: client/src/index.css
+
+  @keyframes scanline {
+    0%   { transform: translateY(-35px); opacity: 1; }
+    50%  { opacity: 0.6; }
+    100% { transform: translateY(35px); opacity: 1; }
+  }
+
+STEP 2C — Update the status text position.
+
+Move the scan status text to sit just above the
+targeting box rather than at the bottom status bar:
+
+  {/* Status text above targeting box */}
+  <div
+    className="absolute text-center"
+    style={{
+      width: "75vw",
+      maxWidth: "520px",
+      top:  "50%",
+      left: "50%",
+      transform: "translate(-50%, -120px)",
+    }}
+  >
+    <p className={`text-sm font-medium px-3 py-1 
+      rounded-full backdrop-blur-sm ${
+      scanStatus === "detected"
+        ? "text-emerald-400 bg-black/60"
+        : scanStatus === "error"
+        ? "text-red-400 bg-black/60"
+        : "text-white bg-black/40"
+    }`}>
+      {scanStatus === "detected"
+        ? "✓ VIN Detected"
+        : scanStatus === "error"
+        ? "⚠ Could not read — try SNAP"
+        : method === "native"
+        ? "Point at VIN barcode"
+        : "Position barcode in box, then tap SNAP"
+      }
+    </p>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — MOVE SNAP BUTTON TO BOTTOM CENTER
+═══════════════════════════════════════════════════════════════
+
+Find the current SNAP button in the scanner JSX.
+It is currently positioned top-right or similar.
+
+Remove it from its current position entirely.
+
+Add a new bottom center SNAP button:
+
+  {/* Bottom controls bar */}
+  <div
+    className="absolute bottom-0 left-0 right-0 
+      flex items-center justify-between px-6 pb-6 pt-4
+      bg-gradient-to-t from-black/80 to-transparent"
+  >
+    {/* Left — close button */}
+    <button
+      onClick={() => {
+        try {
+          if (screen?.orientation?.unlock) {
+            screen.orientation.unlock();
+          }
+        } catch (err) {}
+        onClose();
+      }}
+      className="w-12 h-12 rounded-full bg-white/10 
+        backdrop-blur-sm border border-white/20 
+        flex items-center justify-center
+        text-white hover:bg-white/20 transition-colors"
+    >
+      <X className="w-5 h-5" />
+    </button>
+
+    {/* Center — SNAP button (main action) */}
+    {(method === "snap" || method === "ocr") && (
+      <button
+        onClick={handleSnap}
+        disabled={ocrLoading}
+        className={`w-20 h-20 rounded-full border-4 
+          border-white flex items-center justify-center
+          transition-all active:scale-95 ${
+          ocrLoading
+            ? "bg-white/20 opacity-50"
+            : "bg-white/10 hover:bg-white/25"
+        }`}
+      >
+        {ocrLoading ? (
+          <div className="w-8 h-8 border-2 border-white 
+            border-t-transparent rounded-full animate-spin" />
+        ) : (
+          <div className="space-y-0.5 text-center">
+            <Camera className="w-7 h-7 text-white mx-auto" />
+            <span className="text-white text-[10px] 
+              font-bold uppercase tracking-wider">
+              SNAP
+            </span>
+          </div>
+        )}
+      </button>
+    )}
+
+    {/* Native BarcodeDetector mode — no snap button needed */}
+    {method === "native" && (
+      <div className="w-20 h-20 rounded-full border-4 
+        border-emerald-400/40 flex items-center 
+        justify-center">
+        <div className="w-3 h-3 rounded-full 
+          bg-emerald-400 animate-pulse" />
+      </div>
+    )}
+
+    {/* Right — torch/flash button (if supported) */}
+    <button
+      onClick={async () => {
+        // Toggle torch if available
+        try {
+          const track = streamRef.current
+            ?.getVideoTracks()[0];
+          if (track) {
+            const capabilities = track.getCapabilities();
+            if ((capabilities as any).torch) {
+              const settings = track.getSettings();
+              await track.applyConstraints({
+                advanced: [{
+                  torch: !(settings as any).torch
+                } as any]
+              });
+            }
+          }
+        } catch (err) {
+          // Torch not supported
+        }
+      }}
+      className="w-12 h-12 rounded-full bg-white/10 
+        backdrop-blur-sm border border-white/20 
+        flex items-center justify-center
+        text-white hover:bg-white/20 transition-colors"
+      title="Toggle flashlight"
+    >
+      <Zap className="w-5 h-5" />
+    </button>
+  </div>
+
+Make sure Zap is imported from lucide-react.
+It should already be imported — verify.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — ADD INSTRUCTION TEXT FOR LANDSCAPE
+═══════════════════════════════════════════════════════════════
+
+When the scanner first opens show a brief instruction
+that disappears after 3 seconds:
+
+Add state:
+  const [showInstructions, setShowInstructions] = 
+    useState(true);
+
+Add effect:
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowInstructions(false);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+Add JSX overlay that fades out:
+
+  {showInstructions && (
+    <div
+      className="absolute inset-0 flex items-center 
+        justify-center bg-black/70 z-10
+        animate-fade-out"
+      style={{
+        animation: "fadeOut 0.5s ease-in 2.5s forwards",
+      }}
+    >
+      <div className="text-center space-y-3 px-8">
+        <Camera className="w-12 h-12 text-emerald-400 
+          mx-auto" />
+        <p className="text-white text-lg font-bold">
+          Point at VIN Barcode
+        </p>
+        <p className="text-white/70 text-sm">
+          Align the barcode inside the green box
+        </p>
+        <p className="text-white/50 text-xs">
+          {method === "native"
+            ? "Auto-detection active"
+            : "Tap SNAP when aligned"
+          }
+        </p>
+      </div>
+    </div>
+  )}
+
+Add fadeOut animation to index.css:
+
+  @keyframes fadeOut {
+    0%   { opacity: 1; }
+    100% { opacity: 0; pointer-events: none; }
+  }
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — UPDATE VIDEO ELEMENT FOR LANDSCAPE
+═══════════════════════════════════════════════════════════════
+
+Find the <video> element in the scanner JSX.
+
+Update the camera constraints to request landscape
+resolution explicitly:
+
+Find in handleSnap or the getUserMedia call:
+  video: { 
+    facingMode: "environment",
+    width: 1920, 
+    height: 1080 
+  }
+
+Update to:
+  video: {
+    facingMode: "environment",
+    width:  { ideal: 1920 },
+    height: { ideal: 1080 },
+    // Explicitly request landscape aspect ratio
+    aspectRatio: { ideal: 16/9 },
+  }
+
+Also update the <video> element styling to ensure
+it fills the landscape viewport correctly:
+
+  <video
+    ref={videoRef}
+    autoPlay
+    playsInline
+    muted
+    className="absolute inset-0 w-full h-full 
+      object-cover"
+    style={{
+      // Ensure video fills screen in landscape
+      minWidth:  "100%",
+      minHeight: "100%",
+      objectFit: "cover",
+    }}
+  />
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read vin-scanner.tsx fully before making changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+
+ORIENTATION BEHAVIOR:
+- Scanner opens → phone rotates to landscape
+- Scanner closes (X button) → phone returns to portrait
+- onScan callback fires → phone returns to portrait
+- If orientation lock fails silently → scanner still works
+  in whatever orientation the phone is in
+- Never crash if Screen Orientation API unavailable
+  (older phones, some browsers don't support it)
+
+SNAP BUTTON BEHAVIOR:
+- Bottom center, large (w-20 h-20) white circle
+- Camera icon + "SNAP" text inside
+- Spins while OCR is processing
+- Only shows when method is "snap" or "ocr"
+- Native BarcodeDetector mode shows pulsing green
+  dot instead (auto-scanning, no snap needed)
+
+TORCH BUTTON:
+- Bottom right, smaller (w-12 h-12)
+- Only functional on devices that support torch
+- Fails silently if torch not available
+- Useful in dark auction areas or indoor lots
+
+TARGETING BOX:
+- Wide format (75vw, max 520px) to match barcode
+- Positioned slightly above center to leave room
+  for bottom controls
+- Red scanline animates horizontally through box
+- Green corner brackets clearly mark scan area
+
+VALIDATION:
+1. Open VIN scanner on phone
+2. Phone rotates to landscape automatically
+3. Wide green targeting box appears center-screen
+4. Large SNAP button visible at bottom center
+5. X close button at bottom left
+6. Torch button at bottom right
+7. Point at door jamb barcode — fills the box
+8. Auto-detects on Android Chrome
+9. SNAP works on iPhone
+10. After successful scan phone returns to portrait
+11. All pages that use VinScanButton get the
+    updated landscape scanner automatically
