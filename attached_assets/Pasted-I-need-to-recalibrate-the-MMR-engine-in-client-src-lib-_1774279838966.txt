@@ -1,0 +1,694 @@
+I need to recalibrate the MMR engine in client/src/lib/mmr.ts
+AND server/lib/mmr-engine.ts to fix severely undervalued 
+outputs. The depreciation curve treats all vehicles the same
+causing trucks and SUVs to show 45-50% below real Florida
+wholesale values.
+
+MAKE IDENTICAL CHANGES TO BOTH FILES:
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts
+
+Read both files fully before making any changes.
+Make surgical edits only.
+
+ROOT CAUSE:
+A 2021 Toyota Tacoma (5 years old) currently calculates:
+  $28,000 × 1.18 (Tacoma boost) × 0.54 (5yr depreciation)
+  = $17,841 wholesale
+
+Real Florida wholesale median for clean 4.2+ condition:
+  $33,000
+
+The flat depreciation curve (54% at 5 years) is correct for
+sedans but completely wrong for trucks and high-demand SUVs
+which retain 85-90% of value at 5 years in Florida market.
+
+CALIBRATION ANCHORS (Florida, condition 4.2+, median values):
+  2021 Toyota Tacoma SR5 4WD,    45k mi → $33,000
+  2021 Ford F-150 XLT 4WD,       50k mi → $28,300
+  2020 Jeep Wrangler Unlimited,   45k mi → $18,900
+  2019 Honda Accord EX,           55k mi → $22,300
+  2020 Chevy Silverado 1500 LT,   50k mi → $31,300
+  2021 Toyota RAV4 XLE,           40k mi → $21,700
+
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — REPLACE BASE_PRICES WITH CALIBRATED VALUES
+═══════════════════════════════════════════════════════════════
+
+Find the BASE_PRICES constant and replace with these
+calibrated values based on real Florida wholesale data:
+
+const BASE_PRICES: Record<string, number> = {
+  // Trucks / High Retention (anchor: Tacoma $33k, F-150 $28k)
+  Toyota:      38000,  // Tacoma/4Runner/Tundra weighted avg
+  Ford:        34000,  // F-150/Bronco/Explorer weighted avg
+  Chevrolet:   33000,  // Silverado/Tahoe/Suburban weighted avg
+  GMC:         34000,  // Sierra/Yukon weighted avg
+  Jeep:        28000,  // Wrangler/Gladiator weighted avg
+  Ram:         33000,  // 1500/2500 weighted avg
+
+  // Mainstream Cars / SUVs
+  Honda:       28000,  // Accord/CR-V/Pilot weighted avg
+  Hyundai:     24000,  // Tucson/Sonata/Santa Fe weighted avg
+  Kia:         24000,  // Telluride/Sportage/Sorento weighted avg
+  Mazda:       25000,  // CX-5/Mazda3 weighted avg
+  Nissan:      22000,  // Rogue/Altima/Pathfinder weighted avg
+  Subaru:      27000,  // Outback/Forester/Crosstrek weighted avg
+  Volkswagen:  24000,  // Tiguan/Jetta/Atlas weighted avg
+
+  // Luxury
+  Acura:       36000,
+  "Alfa Romeo": 38000,
+  Audi:        44000,
+  BMW:         46000,
+  Buick:       26000,
+  Cadillac:    42000,
+  Genesis:     38000,
+  Infiniti:    30000,
+  "Land Rover": 52000,
+  Lexus:       46000,
+  Lincoln:     38000,
+  Mercedes:    52000,
+  Porsche:     74000,
+  Volvo:       40000,
+
+  // Electric
+  Tesla:       52000,
+  Rivian:      52000,
+  Lucid:       68000,
+  Polestar:    44000,
+
+  // Budget / High Depreciation
+  Chrysler:    20000,
+  Dodge:       24000,
+  Fiat:        16000,
+  Mitsubishi:  18000,
+  "Land Rover": 52000,
+
+  // Exotic
+  Ferrari:     280000,
+  Lamborghini: 320000,
+  McLaren:     220000,
+  "Rolls-Royce": 280000,
+  Bentley:     180000,
+  Maserati:    62000,
+  "Aston Martin": 140000,
+};
+
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — UPDATE MODEL_BOOSTS TO MATCH CALIBRATION ANCHORS
+═══════════════════════════════════════════════════════════════
+
+The MODEL_BOOSTS must produce correct values when multiplied
+against the new BASE_PRICES.
+
+Verification math for new values:
+  Toyota $38,000 × Tacoma boost = target $33,000 base Tacoma
+  $33,000 / $38,000 = 0.868 → Tacoma boost = 0.87
+
+  Ford $34,000 × F-150 boost = target $28,300 base F-150 XLT
+  $28,300 / $34,000 = 0.832 → F-150 boost = 0.83
+
+  Chevy $33,000 × Silverado boost = target $31,300 Silverado LT
+  $31,300 / $33,000 = 0.948 → Silverado boost = 0.95
+
+  Toyota $38,000 × RAV4 boost = target $21,700 RAV4 XLE
+  $21,700 / $38,000 = 0.571 → RAV4 boost = 0.57
+
+  Jeep $28,000 × Wrangler boost = target $18,900 Wrangler Sport
+  $18,900 / $28,000 = 0.675 → Wrangler boost = 0.68
+
+Find the MODEL_BOOSTS constant and update these entries:
+
+  // Toyota
+  Tacoma:            0.87,  // SR5 base — TRD Pro gets trim boost
+  "4Runner":         0.92,  // TRD Off-Road base
+  Tundra:            0.88,  // SR5 base
+  "Land Cruiser":    1.20,
+  RAV4:              0.57,  // XLE base
+  "RAV4 Hybrid":     0.64,
+  "RAV4 Prime":      0.68,
+  Highlander:        0.62,
+  "Highlander Hybrid": 0.68,
+  Camry:             0.52,  // LE base
+  Corolla:           0.42,
+  Prius:             0.48,
+  Sequoia:           0.95,
+  Venza:             0.58,
+  "GR Supra":        0.82,
+  GR86:              0.62,
+  "GR Corolla":      0.68,
+
+  // Ford
+  "F-150":           0.83,  // XLT base — Lariat/Platinum get trim boost
+  "F-250":           1.02,
+  "F-350":           1.08,
+  Bronco:            0.88,  // Base — Badlands/Raptor get trim boost
+  "Bronco Sport":    0.62,
+  Explorer:          0.68,
+  Expedition:        0.82,
+  Escape:            0.52,
+  Edge:              0.55,
+  Ranger:            0.72,
+  Maverick:          0.64,
+  Mustang:           0.72,  // EcoBoost base
+  "Mustang Mach-E":  0.68,
+
+  // Chevrolet
+  "Silverado 1500":  0.95,  // LT base
+  "Silverado 2500HD": 1.06,
+  "Silverado 3500HD": 1.12,
+  Tahoe:             0.98,
+  Suburban:          1.02,
+  Colorado:          0.72,
+  Traverse:          0.68,
+  Equinox:           0.55,
+  Blazer:            0.62,
+  Trailblazer:       0.52,
+  Camaro:            0.68,
+  Corvette:          1.42,
+
+  // GMC
+  "Sierra 1500":     0.97,
+  "Sierra 2500HD":   1.08,
+  Yukon:             0.98,
+  "Yukon XL":        1.02,
+  Terrain:           0.56,
+  Acadia:            0.65,
+  Canyon:            0.74,
+
+  // Jeep
+  Wrangler:          0.68,  // Sport base
+  "Wrangler Unlimited": 0.72,
+  Gladiator:         0.78,
+  "Grand Cherokee":  0.72,
+  "Grand Cherokee L": 0.78,
+  Cherokee:          0.52,
+  Compass:           0.48,
+  Renegade:          0.42,
+
+  // Ram
+  "1500":            0.88,
+  "2500":            1.04,
+  "3500":            1.10,
+  "ProMaster":       0.72,
+
+  // Honda
+  "CR-V":            0.72,
+  "CR-V Hybrid":     0.78,
+  Pilot:             0.76,
+  Passport:          0.72,
+  Ridgeline:         0.74,
+  Accord:            0.68,  // EX base — matches $22,300 anchor
+  Civic:             0.58,
+  Odyssey:           0.68,
+  HR-V:              0.55,
+
+  // Hyundai
+  Tucson:            0.68,
+  "Tucson Hybrid":   0.74,
+  "Santa Fe":        0.72,
+  "Santa Cruz":      0.74,
+  Palisade:          0.82,
+  Sonata:            0.58,
+  Elantra:           0.48,
+  Ioniq:             0.52,
+  "Ioniq 5":         0.78,
+  "Ioniq 6":         0.72,
+
+  // Kia
+  Telluride:         0.92,
+  Sorento:           0.76,
+  Sportage:          0.68,
+  "Sportage Hybrid": 0.74,
+  Carnival:          0.72,
+  "K5":              0.58,
+  Stinger:           0.68,
+  EV6:               0.78,
+
+  // Nissan
+  Frontier:          0.76,
+  Titan:             0.72,
+  Pathfinder:        0.68,
+  Murano:            0.62,
+  Rogue:             0.64,
+  Armada:            0.78,
+  Altima:            0.55,
+  Sentra:            0.44,
+  Maxima:            0.52,
+  Kicks:             0.48,
+
+  // Subaru
+  Outback:           0.72,
+  Forester:          0.68,
+  Crosstrek:         0.66,
+  Ascent:            0.74,
+  Impreza:           0.52,
+  Legacy:            0.56,
+  WRX:               0.72,
+  BRZ:               0.64,
+
+  // Tesla
+  "Model Y":         0.82,
+  "Model 3":         0.74,
+  "Model X":         0.92,
+  "Model S":         0.88,
+  Cybertruck:        1.02,
+
+  // Dodge
+  Durango:           0.72,
+  Challenger:        0.72,
+  Charger:           0.68,
+  "Grand Caravan":   0.44,
+
+  // Luxury
+  "Q5":              0.76,
+  "Q7":              0.82,
+  "Q8":              0.88,
+  "A4":              0.68,
+  "A6":              0.74,
+  "3 Series":        0.72,
+  "5 Series":        0.78,
+  "X3":              0.76,
+  "X5":              0.84,
+  "X7":              0.90,
+  "GLE":             0.82,
+  "GLC":             0.76,
+  "G-Class":         1.18,
+  "RX":              0.82,
+  "GX":              0.88,
+  "LX":              0.98,
+  "MDX":             0.76,
+  "RDX":             0.70,
+  "QX80":            0.84,
+  "QX60":            0.76,
+  "Navigator":       0.92,
+  "Escalade":        1.02,
+  "XT5":             0.72,
+  "CT5":             0.74,
+
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — REPLACE FLAT DEPRECIATION WITH SEGMENT-SPECIFIC CURVES
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+The current flat depreciation curve (54% at 5 years) is
+correct for average sedans but completely wrong for:
+- Trucks: retain 85-95% at 5 years
+- High-demand SUVs: retain 75-85% at 5 years
+- Luxury: retain 55-65% at 5 years
+- Economy cars: retain 45-55% at 5 years (current is correct)
+
+Find the depreciation curve section (around line 510-517).
+
+STEP 3A — Add vehicle segment detection.
+
+Before the depreciation calculation add:
+
+  // Detect vehicle segment for depreciation curve
+  type DepSegment = "truck" | "suv_premium" | "suv_standard" |
+    "luxury" | "electric" | "sports" | "economy";
+
+  function getDepSegment(
+    make:  string,
+    model: string,
+    vType: string,
+  ): DepSegment {
+    const m = model.toLowerCase();
+    const mk = make.toLowerCase();
+
+    // High-retention trucks
+    const PREMIUM_TRUCKS = [
+      "tacoma","f-150","f-250","f-350","silverado",
+      "sierra","tundra","ranger","colorado","canyon",
+      "gladiator","frontier","titan","1500","2500","3500",
+      "maverick","ridgeline","bronco","wrangler",
+    ];
+    if (PREMIUM_TRUCKS.some(t => m.includes(t))) {
+      return "truck";
+    }
+
+    // High-retention SUVs
+    const PREMIUM_SUVS = [
+      "4runner","land cruiser","sequoia","tahoe","suburban",
+      "yukon","expedition","navigator","escalade","gx","lx",
+      "g-class","land rover","defender","wrangler unlimited",
+      "telluride","palisade","grand cherokee","traverse",
+      "pilot","pathfinder","armada","qx80","4runner",
+    ];
+    if (PREMIUM_SUVS.some(s => m.includes(s))) {
+      return "suv_premium";
+    }
+
+    // Electric vehicles
+    if (vType === "ev" || [
+      "tesla","rivian","lucid","polestar"
+    ].includes(mk)) {
+      return "electric";
+    }
+
+    // Luxury brands
+    const LUXURY_MAKES = [
+      "bmw","mercedes","audi","lexus","porsche","jaguar",
+      "land rover","volvo","genesis","acura","infiniti",
+      "lincoln","cadillac","alfa romeo","maserati",
+    ];
+    if (LUXURY_MAKES.includes(mk)) return "luxury";
+
+    // Sports cars
+    const SPORTS = [
+      "mustang","camaro","corvette","challenger","charger",
+      "supra","gr86","brz","wrx","stinger","911","cayman",
+    ];
+    if (SPORTS.some(s => m.includes(s))) return "sports";
+
+    // Standard SUVs (RAV4, CR-V, Rogue etc)
+    if (vType === "suv" || vType === "crossover") {
+      return "suv_standard";
+    }
+
+    return "economy";
+  }
+
+  const depSegment = getDepSegment(make, model, vType);
+
+STEP 3B — Replace the flat depreciation curve with
+segment-specific curves.
+
+Find the depreciation multiplier calculation (around line
+510-517) and replace the entire block with:
+
+  // Segment-specific depreciation curves
+  // All values are retained % of base value
+  
+  const DEP_CURVES: Record<DepSegment, (age: number) => number> = {
+
+    // Trucks retain value extremely well
+    // 2021 Tacoma at 5yr = ~87% retained
+    truck: (age) => {
+      if (age <= 0)  return 0.96;
+      if (age <= 1)  return 0.92;
+      if (age <= 2)  return 0.90;
+      if (age <= 3)  return 0.88;
+      if (age <= 4)  return 0.87;
+      if (age <= 5)  return 0.86;
+      if (age <= 6)  return 0.84;
+      if (age <= 7)  return 0.82;
+      if (age <= 8)  return 0.79;
+      if (age <= 10) return 0.74;
+      if (age <= 12) return 0.68;
+      if (age <= 15) return 0.58;
+      if (age <= 20) return 0.44;
+      return Math.max(0.20, 0.44 - (age - 20) * 0.012);
+    },
+
+    // Premium SUVs (4Runner, Tahoe, Yukon, Wrangler)
+    suv_premium: (age) => {
+      if (age <= 0)  return 0.94;
+      if (age <= 1)  return 0.88;
+      if (age <= 2)  return 0.84;
+      if (age <= 3)  return 0.81;
+      if (age <= 4)  return 0.78;
+      if (age <= 5)  return 0.76;
+      if (age <= 6)  return 0.73;
+      if (age <= 7)  return 0.70;
+      if (age <= 8)  return 0.66;
+      if (age <= 10) return 0.58;
+      if (age <= 12) return 0.50;
+      if (age <= 15) return 0.38;
+      return Math.max(0.15, 0.38 - (age - 15) * 0.015);
+    },
+
+    // Standard SUVs (RAV4, CR-V, Rogue, Equinox)
+    suv_standard: (age) => {
+      if (age <= 0)  return 0.90;
+      if (age <= 1)  return 0.82;
+      if (age <= 2)  return 0.76;
+      if (age <= 3)  return 0.71;
+      if (age <= 4)  return 0.67;
+      if (age <= 5)  return 0.63;
+      if (age <= 6)  return 0.59;
+      if (age <= 7)  return 0.55;
+      if (age <= 8)  return 0.50;
+      if (age <= 10) return 0.43;
+      if (age <= 12) return 0.36;
+      if (age <= 15) return 0.26;
+      return Math.max(0.12, 0.26 - (age - 15) * 0.012);
+    },
+
+    // Luxury vehicles depreciate faster early
+    luxury: (age) => {
+      if (age <= 0)  return 0.88;
+      if (age <= 1)  return 0.76;
+      if (age <= 2)  return 0.66;
+      if (age <= 3)  return 0.58;
+      if (age <= 4)  return 0.52;
+      if (age <= 5)  return 0.47;
+      if (age <= 6)  return 0.42;
+      if (age <= 7)  return 0.38;
+      if (age <= 8)  return 0.34;
+      if (age <= 10) return 0.27;
+      if (age <= 12) return 0.22;
+      if (age <= 15) return 0.16;
+      return Math.max(0.10, 0.16 - (age - 15) * 0.008);
+    },
+
+    // Electric vehicles — fast early dep, stabilizes
+    electric: (age) => {
+      if (age <= 0)  return 0.88;
+      if (age <= 1)  return 0.78;
+      if (age <= 2)  return 0.70;
+      if (age <= 3)  return 0.63;
+      if (age <= 4)  return 0.57;
+      if (age <= 5)  return 0.52;
+      if (age <= 6)  return 0.47;
+      if (age <= 7)  return 0.43;
+      if (age <= 8)  return 0.39;
+      if (age <= 10) return 0.32;
+      if (age <= 12) return 0.26;
+      return Math.max(0.12, 0.26 - (age - 12) * 0.015);
+    },
+
+    // Sports cars — varies widely, use moderate curve
+    sports: (age) => {
+      if (age <= 0)  return 0.90;
+      if (age <= 1)  return 0.80;
+      if (age <= 2)  return 0.72;
+      if (age <= 3)  return 0.66;
+      if (age <= 4)  return 0.61;
+      if (age <= 5)  return 0.57;
+      if (age <= 6)  return 0.53;
+      if (age <= 7)  return 0.49;
+      if (age <= 8)  return 0.46;
+      if (age <= 10) return 0.40;
+      if (age <= 12) return 0.34;
+      if (age <= 15) return 0.26;
+      return Math.max(0.15, 0.26 - (age - 15) * 0.010);
+    },
+
+    // Economy cars — original curve was correct for these
+    economy: (age) => {
+      if (age <= 0)  return 0.85;
+      if (age <= 1)  return 0.76;
+      if (age <= 2)  return 0.68;
+      if (age <= 3)  return 0.62;
+      if (age <= 4)  return 0.58;
+      if (age <= 5)  return 0.54;
+      if (age <= 6)  return 0.50;
+      if (age <= 7)  return 0.47;
+      if (age <= 8)  return 0.44;
+      if (age <= 10) return 0.38;
+      if (age <= 12) return 0.32;
+      if (age <= 15) return 0.24;
+      return Math.max(0.10, 0.24 - (age - 15) * 0.010);
+    },
+  };
+
+  // Apply segment-specific curve
+  const dep = DEP_CURVES[depSegment](age);
+  let val = base * dep;
+
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — UPDATE MILEAGE DEVIATION RATES BY SEGMENT
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+Mileage deviation penalties need to match segment values.
+A truck at 75k miles loses less per mile than a sedan
+at 75k miles because trucks are built for high mileage.
+
+Find the mileage deviation section (around line 536).
+
+Replace the existing mileage rate table with:
+
+  // Segment-specific mileage rates per 1,000 miles deviation
+  const MILEAGE_RATES: Record<DepSegment, {
+    low: number;   // rate when below avg mileage
+    high: number;  // rate when above avg mileage
+    avgMileage: number; // expected miles per year
+  }> = {
+    truck:        { low: 120, high: 160, avgMileage: 15000 },
+    suv_premium:  { low: 130, high: 180, avgMileage: 14000 },
+    suv_standard: { low: 140, high: 200, avgMileage: 13000 },
+    luxury:       { low: 180, high: 280, avgMileage: 12000 },
+    electric:     { low: 160, high: 240, avgMileage: 12000 },
+    sports:       { low: 150, high: 220, avgMileage: 10000 },
+    economy:      { low: 140, high: 200, avgMileage: 13000 },
+  };
+
+  const mRates    = MILEAGE_RATES[depSegment];
+  const avgMiles  = mRates.avgMileage * age;
+  const mDiff     = mileage - avgMiles; // positive = over avg
+  const mRate     = mDiff > 0
+    ? mRates.high
+    : mRates.low;
+
+  // Apply mileage deviation
+  const mileagePenalty = (mDiff / 1000) * mRate;
+  val -= mileagePenalty;
+  val  = Math.max(val, 1500);
+
+
+═══════════════════════════════════════════════════════════════
+FIX 5 — UPDATE APPRAISAL TOOL DEPRECIATION CURVE
+The appraisal tool has its own depreciation calculation
+that also needs updating to match
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/appraisal-tool.tsx
+
+Find the depreciationData memo (around line 1040).
+
+It builds yearValues{} using segments:
+  EV 18%/yr | TruckSUV 12%/10% | Lux/Analog 8% | age-based 5-20%
+
+Update the annual depreciation rates to match the new curves:
+
+  // Annual depreciation rates by segment
+  // These must stay consistent with mmr.ts DEP_CURVES
+  const annualRates: Record<string, number> = {
+    truck:        0.04,   // 4%/yr — trucks hold value
+    suv_premium:  0.05,   // 5%/yr
+    suv_standard: 0.07,   // 7%/yr
+    luxury:       0.09,   // 9%/yr — fast early dep
+    electric:     0.08,   // 8%/yr
+    sports:       0.07,   // 7%/yr
+    economy:      0.09,   // 9%/yr
+  };
+
+Find where it calculates TruckSUV depreciation:
+  annualDepRate = isTruckSUV ? 0.12 : ...
+
+Replace the entire segment rate lookup with the
+annualRates table above, using the same getDepSegment
+logic to determine which rate applies.
+
+The depreciationData curve chart and 5-year table
+will automatically update to use these new rates.
+
+
+═══════════════════════════════════════════════════════════════
+VALIDATION — EXPECTED OUTPUTS AFTER FIX
+═══════════════════════════════════════════════════════════════
+
+Test these immediately after the fix:
+
+1. 2021 Toyota Tacoma SR5 4WD, 45k miles, no trim
+   Expected MMR: $28,000-$30,000 (base SR5 wholesale)
+   depSegment should be: "truck"
+   dep curve at age 5: 0.86
+   calc: $38,000 × 0.87 × 0.86 = $28,430 ✓
+
+2. 2021 Toyota Tacoma TRD Pro 4WD, 45k miles
+   TRD Pro trim boost: ~1.14
+   Expected MMR: $32,000-$35,000
+   calc: $38,000 × 0.87 × 0.86 × 1.14 = $32,410 ✓
+
+3. 2021 Ford F-150 XLT 4WD, 50k miles
+   Expected MMR: $26,000-$29,000
+   calc: $34,000 × 0.83 × 0.86 = $24,235
+   With 4WD boost 1.06: $25,689 — close to $28,300 anchor
+   Note: may need F-150 base price adjustment to $36,000
+
+4. 2020 Jeep Wrangler Unlimited Sport, 45k miles
+   depSegment: "truck" (Wrangler Unlimited in PREMIUM_TRUCKS)
+   Expected: $18,000-$20,000
+   calc: $28,000 × 0.68 × 0.87 = $16,546
+   Close — Wrangler boost may need slight upward adjustment
+
+5. 2019 Honda Accord EX, 55k miles
+   depSegment: "economy"
+   age: 7 years → dep 0.55
+   Expected: $20,000-$23,000
+   calc: $28,000 × 0.68 × 0.55 = $10,472
+   Honda base needs adjustment — raise to $32,000
+   $32,000 × 0.68 × 0.55 = $11,968 — still low
+   Accord boost needed: target $22,300 / ($32,000 × 0.55)
+   = 1.267 → set Accord boost to 1.27
+
+6. 2020 Silverado 1500 LT 4WD, 50k miles
+   depSegment: "truck"
+   age: 6 years → dep 0.84
+   Expected: $29,000-$32,000
+   calc: $33,000 × 0.95 × 0.84 = $26,334
+   With 4WD boost 1.06: $27,914 — slightly low
+   Raise Chevy base to $36,000
+   $36,000 × 0.95 × 0.84 × 1.06 = $30,481 ✓
+
+7. 2021 Toyota RAV4 XLE, 40k miles
+   depSegment: "suv_standard"
+   age: 5 years → dep 0.63
+   Expected: $20,000-$22,000
+   calc: $38,000 × 0.57 × 0.63 = $13,651 — too low
+   RAV4 boost needs adjustment:
+   target $21,700 / ($38,000 × 0.63) = 0.907
+   Set RAV4 boost to 0.91
+   $38,000 × 0.91 × 0.63 = $21,797 ✓
+
+APPLY THESE CORRECTIONS to MODEL_BOOSTS and BASE_PRICES
+based on the validation math above:
+
+  // Corrected BASE_PRICES after validation:
+  Honda:    32000,  // Accord needs higher base
+  Chevrolet: 36000, // Silverado needs higher base
+  Ford:      36000, // F-150 needs higher base
+
+  // Corrected MODEL_BOOSTS after validation:
+  Accord:   1.27,
+  "F-150":  0.83,   // stays same, base price raised
+  RAV4:     0.91,   // raised from 0.57
+  Wrangler: 0.72,   // slight raise for Wrangler base
+  "Wrangler Unlimited": 0.76,
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Make IDENTICAL changes to BOTH files:
+    client/src/lib/mmr.ts
+    server/lib/mmr-engine.ts
+- Make surgical edits only — do NOT rewrite the files
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+CRITICAL: The getDepSegment function must be defined
+BEFORE the DEP_CURVES object in both files.
+The depSegment variable must be calculated BEFORE
+the dep curve lookup.
+
+After changes run Quick Scan with:
+  2021 / Toyota / Tacoma / SR5 / 4WD / 45,000 miles
+  Expected result: $28,000-$30,000 wholesale
+  If result is outside this range something is wrong.
+
+Also test:
+  2019 / Honda / Accord / EX / 55,000 miles
+  Expected: $19,000-$23,000 wholesale
+
+  2020 / Chevrolet / Silverado 1500 / LT / 4WD / 50,000 miles
+  Expected: $28,000-$32,000 wholesale

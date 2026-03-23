@@ -1,53 +1,312 @@
 const BASE_PRICES: Record<string, number> = {
-  Acura: 34000, "Alfa Romeo": 42000, "Aston Martin": 145000, Audi: 42000,
-  Bentley: 185000, BMW: 46000, Buick: 28000, Cadillac: 48000,
-  Chevrolet: 28000, Chrysler: 22000, Dodge: 26000, Ferrari: 225000,
-  FIAT: 18000, Ford: 28000, Genesis: 42000, GMC: 34000,
-  Honda: 24000, HUMMER: 46000, Hyundai: 24000, INFINITI: 38000,
-  Jaguar: 55000, Jeep: 32000, Kia: 26000, Lamborghini: 235000,
-  "Land Rover": 65000, Lexus: 44000, Lincoln: 46000, Lucid: 82000,
-  Maserati: 82000, Mazda: 26000, McLaren: 195000, "Mercedes-Benz": 58000,
-  MINI: 28000, Mitsubishi: 20000, Nissan: 22000, Polestar: 52000,
-  Porsche: 74000, Ram: 36000, Rivian: 72000, "Rolls-Royce": 285000,
-  Subaru: 26000, Tesla: 50000, Toyota: 28000, Volkswagen: 26000, Volvo: 42000,
+  // Trucks / High Retention (anchor: Tacoma $33k, F-150 $28k)
+  Toyota:      38000,
+  Ford:        36000,
+  Chevrolet:   36000,
+  GMC:         34000,
+  Jeep:        28000,
+  Ram:         33000,
+
+  // Mainstream Cars / SUVs
+  Honda:       32000,
+  Hyundai:     24000,
+  Kia:         24000,
+  Mazda:       25000,
+  Nissan:      22000,
+  Subaru:      27000,
+  Volkswagen:  24000,
+
+  // Luxury
+  Acura:       36000,
+  "Alfa Romeo": 38000,
+  Audi:        44000,
+  BMW:         46000,
+  Buick:       26000,
+  Cadillac:    42000,
+  Genesis:     38000,
+  Infiniti:    30000,
+  INFINITI:    30000,
+  "Land Rover": 52000,
+  Lexus:       46000,
+  Lincoln:     38000,
+  Mercedes:    52000,
+  "Mercedes-Benz": 52000,
+  Porsche:     74000,
+  Volvo:       40000,
+
+  // Electric
+  Tesla:       52000,
+  Rivian:      52000,
+  Lucid:       68000,
+  Polestar:    44000,
+
+  // Budget / High Depreciation
+  Chrysler:    20000,
+  Dodge:       24000,
+  Fiat:        16000,
+  FIAT:        16000,
+  Mitsubishi:  18000,
+
+  // Other
+  HUMMER:      46000,
+  Jaguar:      55000,
+  MINI:        28000,
+
+  // Exotic
+  Ferrari:     280000,
+  Lamborghini: 320000,
+  McLaren:     220000,
+  "Rolls-Royce": 280000,
+  Bentley:     180000,
+  Maserati:    62000,
+  "Aston Martin": 140000,
 };
 
 const MODEL_BOOSTS: Record<string, number> = {
-  Tacoma: 1.18, "4Runner": 1.16, Tundra: 1.10, "Land Cruiser": 1.35,
-  "GR Supra": 1.12, GR86: 1.08, "GR Corolla": 1.09,
-  "F-150": 1.12, "F-150 Lightning": 1.05, Bronco: 1.14,
-  Maverick: 1.08, Ranger: 1.06, "Shelby GT500": 1.18, "Shelby GT350": 1.15,
-  Wrangler: 1.22, "Wrangler 4xe": 1.15, "Grand Cherokee": 1.08,
-  Gladiator: 1.12, "Grand Wagoneer": 1.10,
-  "Silverado 1500": 1.09, "Silverado 2500HD": 1.12, Colorado: 1.06,
-  Corvette: 1.15, Camaro: 1.05,
-  "Sierra 1500": 1.08, "Sierra 2500HD": 1.11, Canyon: 1.05,
-  Yukon: 1.08, Escalade: 1.12, "Escalade IQ": 1.05,
-  Telluride: 1.16, EV6: 1.05, Stinger: 1.04,
-  "IONIQ 5": 1.04, "IONIQ 5 N": 1.08, Palisade: 1.12, "Santa Cruz": 1.08,
-  "Model Y": 1.06, "Model Y Performance": 1.08,
-  "Model S Plaid": 1.08, Cybertruck: 1.10, "Model 3": 1.02,
-  R1T: 1.08, R1S: 1.10,
-  "CR-V": 1.06, Pilot: 1.05, Ridgeline: 1.04, Odyssey: 1.02,
-  "Civic Type R": 1.12,
-  RAV4: 1.08, "RAV4 Hybrid": 1.12, "RAV4 Prime": 1.14,
-  Highlander: 1.05, Sienna: 1.06,
-  Outback: 1.08, Forester: 1.06, Crosstrek: 1.06,
-  WRX: 1.07, "WRX STI": 1.10, BRZ: 1.06,
-  "MX-5 Miata": 1.06, "MX-5 Miata RF": 1.08,
-  "CX-5": 1.07, "CX-50": 1.08, "CX-90": 1.06,
-  "911": 1.30, "911 Turbo": 1.40, "911 GT3": 1.45,
-  Taycan: 1.08, Cayenne: 1.10, Macan: 1.08,
-  "G-Class": 1.35, GLE: 1.05, "GLS-Class": 1.08,
-  "Range Rover": 1.20, "Range Rover Sport": 1.15, Defender: 1.18,
-  X5: 1.08, X7: 1.10, M3: 1.15, M5: 1.18, M4: 1.15,
-  Q5: 1.04, Q7: 1.05, Q8: 1.06, "RS 3": 1.10, "RS 5": 1.12, "RS Q8": 1.15,
-  "GX 460": 1.08, "GX 550": 1.10, "LX 570": 1.12, "LX 600": 1.14,
-  "RX 350h": 1.08, "IS 500": 1.10,
-  Navigator: 1.12, "Navigator L": 1.10, Aviator: 1.06,
-  Cullinan: 1.15, Phantom: 1.10, Ghost: 1.12,
-  "GT-R": 1.25, "370Z": 1.04,
-  "CT5-V Blackwing": 1.12, "CT4-V Blackwing": 1.10, "CTS-V": 1.08,
+  // Toyota ($38k base)
+  Tacoma:            0.87,
+  "4Runner":         0.92,
+  Tundra:            0.88,
+  "Land Cruiser":    1.20,
+  RAV4:              0.91,
+  "RAV4 Hybrid":     0.64,
+  "RAV4 Prime":      0.68,
+  Highlander:        0.62,
+  "Highlander Hybrid": 0.68,
+  Camry:             0.52,
+  Corolla:           0.42,
+  Prius:             0.48,
+  Sequoia:           0.95,
+  Venza:             0.58,
+  "GR Supra":        0.82,
+  GR86:              0.62,
+  "GR Corolla":      0.68,
+  Sienna:            0.55,
+
+  // Ford ($36k base)
+  "F-150":           0.83,
+  "F-150 Lightning": 0.76,
+  "F-250":           1.02,
+  "F-350":           1.08,
+  Bronco:            0.88,
+  "Bronco Sport":    0.62,
+  Explorer:          0.68,
+  Expedition:        0.82,
+  Escape:            0.52,
+  Edge:              0.55,
+  Ranger:            0.72,
+  Maverick:          0.64,
+  Mustang:           0.72,
+  "Mustang Mach-E":  0.68,
+  "Shelby GT500":    1.18,
+  "Shelby GT350":    1.15,
+
+  // Chevrolet ($36k base)
+  "Silverado 1500":  0.95,
+  "Silverado 2500HD": 1.06,
+  "Silverado 3500HD": 1.12,
+  Tahoe:             0.98,
+  Suburban:          1.02,
+  Colorado:          0.72,
+  Traverse:          0.68,
+  Equinox:           0.55,
+  Blazer:            0.62,
+  Trailblazer:       0.52,
+  Camaro:            0.68,
+  Corvette:          1.42,
+  "Escalade IQ":     0.88,
+
+  // GMC ($34k base)
+  "Sierra 1500":     0.97,
+  "Sierra 2500HD":   1.08,
+  Yukon:             0.98,
+  "Yukon XL":        1.02,
+  Terrain:           0.56,
+  Acadia:            0.65,
+  Canyon:            0.74,
+
+  // Jeep ($28k base)
+  Wrangler:          0.72,
+  "Wrangler Unlimited": 0.76,
+  "Wrangler 4xe":    0.82,
+  Gladiator:         0.78,
+  "Grand Cherokee":  0.72,
+  "Grand Cherokee L": 0.78,
+  "Grand Wagoneer":  0.88,
+  Cherokee:          0.52,
+  Compass:           0.48,
+  Renegade:          0.42,
+
+  // Ram ($33k base)
+  "1500":            0.88,
+  "2500":            1.04,
+  "3500":            1.10,
+  ProMaster:         0.72,
+
+  // Honda ($32k base)
+  "CR-V":            0.72,
+  "CR-V Hybrid":     0.78,
+  Pilot:             0.76,
+  Passport:          0.72,
+  Ridgeline:         0.74,
+  Accord:            1.27,
+  Civic:             0.58,
+  Odyssey:           0.68,
+  "HR-V":            0.55,
+  "Civic Type R":    0.82,
+
+  // Hyundai ($24k base)
+  Tucson:            0.68,
+  "Tucson Hybrid":   0.74,
+  "Santa Fe":        0.72,
+  "Santa Cruz":      0.74,
+  Palisade:          0.82,
+  Sonata:            0.58,
+  Elantra:           0.48,
+  Ioniq:             0.52,
+  "Ioniq 5":         0.78,
+  "IONIQ 5":         0.78,
+  "IONIQ 5 N":       0.86,
+  "Ioniq 6":         0.72,
+
+  // Kia ($24k base)
+  Telluride:         0.92,
+  Sorento:           0.76,
+  Sportage:          0.68,
+  "Sportage Hybrid": 0.74,
+  Carnival:          0.72,
+  K5:                0.58,
+  Stinger:           0.68,
+  EV6:               0.78,
+
+  // Nissan ($22k base)
+  Frontier:          0.76,
+  Titan:             0.72,
+  Pathfinder:        0.68,
+  Murano:            0.62,
+  Rogue:             0.64,
+  Armada:            0.78,
+  Altima:            0.55,
+  Sentra:            0.44,
+  Maxima:            0.52,
+  Kicks:             0.48,
+  "GT-R":            1.25,
+  "370Z":            1.04,
+
+  // Subaru ($27k base)
+  Outback:           0.72,
+  Forester:          0.68,
+  Crosstrek:         0.66,
+  Ascent:            0.74,
+  Impreza:           0.52,
+  Legacy:            0.56,
+  WRX:               0.72,
+  "WRX STI":         0.80,
+  BRZ:               0.64,
+
+  // Mazda ($25k base)
+  "CX-5":            0.82,
+  "CX-50":           0.84,
+  "CX-90":           0.80,
+  "MX-5 Miata":      0.78,
+  "MX-5 Miata RF":   0.82,
+
+  // Tesla ($52k base)
+  "Model Y":         0.82,
+  "Model 3":         0.74,
+  "Model X":         0.92,
+  "Model S":         0.88,
+  "Model Y Performance": 0.90,
+  "Model S Plaid":   0.94,
+  Cybertruck:        1.02,
+
+  // Rivian ($52k base)
+  R1T:               1.08,
+  R1S:               1.10,
+
+  // Dodge ($24k base)
+  Durango:           0.72,
+  Challenger:        0.72,
+  Charger:           0.68,
+  "Grand Caravan":   0.44,
+
+  // Audi ($44k base)
+  Q5:                0.76,
+  Q7:                0.82,
+  Q8:                0.88,
+  A4:                0.68,
+  A6:                0.74,
+  "RS 3":            1.10,
+  "RS 5":            1.12,
+  "RS Q8":           1.15,
+
+  // BMW ($46k base)
+  "3 Series":        0.72,
+  "5 Series":        0.78,
+  X3:                0.76,
+  X5:                0.84,
+  X7:                0.90,
+  M3:                1.15,
+  M4:                1.15,
+  M5:                1.18,
+
+  // Mercedes ($52k base)
+  GLE:               0.82,
+  GLC:               0.76,
+  "G-Class":         1.18,
+  "GLS-Class":       0.88,
+
+  // Lexus ($46k base)
+  RX:                0.82,
+  GX:                0.88,
+  LX:                0.98,
+  "GX 460":          0.88,
+  "GX 550":          0.92,
+  "LX 570":          0.98,
+  "LX 600":          1.02,
+  "RX 350h":         0.86,
+  "IS 500":          0.90,
+
+  // Acura ($36k base)
+  MDX:               0.76,
+  RDX:               0.70,
+
+  // Infiniti ($30k base)
+  QX80:              0.84,
+  QX60:              0.76,
+
+  // Lincoln ($38k base)
+  Navigator:         0.92,
+  "Navigator L":     0.96,
+  Aviator:           0.78,
+
+  // Cadillac ($42k base)
+  Escalade:          1.02,
+  XT5:               0.72,
+  CT5:               0.74,
+  "CT5-V Blackwing": 1.12,
+  "CT4-V Blackwing": 1.10,
+  "CTS-V":           1.08,
+
+  // Porsche ($74k base)
+  "911":             1.30,
+  "911 Turbo":       1.40,
+  "911 GT3":         1.45,
+  Taycan:            1.08,
+  Cayenne:           1.10,
+  Macan:             1.08,
+
+  // Land Rover ($52k base)
+  "Range Rover":     1.20,
+  "Range Rover Sport": 1.15,
+  Defender:          1.18,
+
+  // Rolls-Royce ($280k base)
+  Cullinan:          1.15,
+  Phantom:           1.10,
+  Ghost:             1.12,
+
+  // Misc
   "Lancer Evolution": 1.12,
 };
 
@@ -452,6 +711,8 @@ export function getRegionalMultiplier(location: string, vType: string): number {
   return 1.0;
 }
 
+type DepSegment = "truck" | "suv_premium" | "suv_standard" | "luxury" | "electric" | "sports" | "economy";
+
 export function calcMmr(
   make: string,
   model: string,
@@ -492,19 +753,151 @@ export function calcMmr(
     const engineBoost = getEngineBoost(listingTitle, trim, listingDescription, vType);
     base *= engineBoost;
 
-    let dep: number;
-    if      (age <= 0) dep = 0.85;
-    else if (age === 1) dep = 0.76;
-    else if (age === 2) dep = 0.68;
-    else if (age === 3) dep = 0.62;
-    else if (age <= 5)  dep = 0.62 - (age - 3) * 0.04;
-    else if (age <= 8)  dep = 0.54 - (age - 5) * 0.03;
-    else if (age <= 12) dep = 0.45 - (age - 8) * 0.025;
-    else                dep = Math.max(0.10, 0.35 - (age - 12) * 0.015);
+    function getDepSegment(make: string, model: string, vType: string): DepSegment {
+      const m = model.toLowerCase();
+      const mk = make.toLowerCase();
+      const PREMIUM_TRUCKS = [
+        "tacoma","f-150","f-250","f-350","silverado",
+        "sierra","tundra","ranger","colorado","canyon",
+        "gladiator","frontier","titan","1500","2500","3500",
+        "maverick","ridgeline","bronco","wrangler",
+      ];
+      if (PREMIUM_TRUCKS.some(t => m.includes(t))) return "truck";
+      const PREMIUM_SUVS = [
+        "4runner","land cruiser","sequoia","tahoe","suburban",
+        "yukon","expedition","navigator","escalade","gx","lx",
+        "g-class","defender","wrangler unlimited",
+        "telluride","palisade","grand cherokee","traverse",
+        "pilot","pathfinder","armada","qx80",
+      ];
+      if (PREMIUM_SUVS.some(s => m.includes(s))) return "suv_premium";
+      if (vType === "ev" || ["tesla","rivian","lucid","polestar"].includes(mk)) return "electric";
+      const LUXURY_MAKES = [
+        "bmw","mercedes","mercedes-benz","audi","lexus","porsche","jaguar",
+        "land rover","volvo","genesis","acura","infiniti",
+        "lincoln","cadillac","alfa romeo","maserati",
+      ];
+      if (LUXURY_MAKES.includes(mk)) return "luxury";
+      const SPORTS = [
+        "mustang","camaro","corvette","challenger","charger",
+        "supra","gr86","brz","wrx","stinger","911","cayman",
+      ];
+      if (SPORTS.some(s => m.includes(s))) return "sports";
+      if (vType === "suv") return "suv_standard";
+      return "economy";
+    }
 
-    const luxMakes = new Set(["Ferrari","Lamborghini","McLaren","Rolls-Royce","Bentley","Maserati","Aston Martin"]);
-    if (luxMakes.has(make)) dep *= 0.88;
+    const depSegment = getDepSegment(make, model, vType);
 
+    const DEP_CURVES: Record<DepSegment, (age: number) => number> = {
+      truck: (age) => {
+        if (age <= 0)  return 0.96;
+        if (age <= 1)  return 0.92;
+        if (age <= 2)  return 0.90;
+        if (age <= 3)  return 0.88;
+        if (age <= 4)  return 0.87;
+        if (age <= 5)  return 0.86;
+        if (age <= 6)  return 0.84;
+        if (age <= 7)  return 0.82;
+        if (age <= 8)  return 0.79;
+        if (age <= 10) return 0.74;
+        if (age <= 12) return 0.68;
+        if (age <= 15) return 0.58;
+        if (age <= 20) return 0.44;
+        return Math.max(0.20, 0.44 - (age - 20) * 0.012);
+      },
+      suv_premium: (age) => {
+        if (age <= 0)  return 0.94;
+        if (age <= 1)  return 0.88;
+        if (age <= 2)  return 0.84;
+        if (age <= 3)  return 0.81;
+        if (age <= 4)  return 0.78;
+        if (age <= 5)  return 0.76;
+        if (age <= 6)  return 0.73;
+        if (age <= 7)  return 0.70;
+        if (age <= 8)  return 0.66;
+        if (age <= 10) return 0.58;
+        if (age <= 12) return 0.50;
+        if (age <= 15) return 0.38;
+        return Math.max(0.15, 0.38 - (age - 15) * 0.015);
+      },
+      suv_standard: (age) => {
+        if (age <= 0)  return 0.90;
+        if (age <= 1)  return 0.82;
+        if (age <= 2)  return 0.76;
+        if (age <= 3)  return 0.71;
+        if (age <= 4)  return 0.67;
+        if (age <= 5)  return 0.63;
+        if (age <= 6)  return 0.59;
+        if (age <= 7)  return 0.55;
+        if (age <= 8)  return 0.50;
+        if (age <= 10) return 0.43;
+        if (age <= 12) return 0.36;
+        if (age <= 15) return 0.26;
+        return Math.max(0.12, 0.26 - (age - 15) * 0.012);
+      },
+      luxury: (age) => {
+        if (age <= 0)  return 0.88;
+        if (age <= 1)  return 0.76;
+        if (age <= 2)  return 0.66;
+        if (age <= 3)  return 0.58;
+        if (age <= 4)  return 0.52;
+        if (age <= 5)  return 0.47;
+        if (age <= 6)  return 0.42;
+        if (age <= 7)  return 0.38;
+        if (age <= 8)  return 0.34;
+        if (age <= 10) return 0.27;
+        if (age <= 12) return 0.22;
+        if (age <= 15) return 0.16;
+        return Math.max(0.10, 0.16 - (age - 15) * 0.008);
+      },
+      electric: (age) => {
+        if (age <= 0)  return 0.88;
+        if (age <= 1)  return 0.78;
+        if (age <= 2)  return 0.70;
+        if (age <= 3)  return 0.63;
+        if (age <= 4)  return 0.57;
+        if (age <= 5)  return 0.52;
+        if (age <= 6)  return 0.47;
+        if (age <= 7)  return 0.43;
+        if (age <= 8)  return 0.39;
+        if (age <= 10) return 0.32;
+        if (age <= 12) return 0.26;
+        return Math.max(0.12, 0.26 - (age - 12) * 0.015);
+      },
+      sports: (age) => {
+        if (age <= 0)  return 0.90;
+        if (age <= 1)  return 0.80;
+        if (age <= 2)  return 0.72;
+        if (age <= 3)  return 0.66;
+        if (age <= 4)  return 0.61;
+        if (age <= 5)  return 0.57;
+        if (age <= 6)  return 0.53;
+        if (age <= 7)  return 0.49;
+        if (age <= 8)  return 0.46;
+        if (age <= 10) return 0.40;
+        if (age <= 12) return 0.34;
+        if (age <= 15) return 0.26;
+        return Math.max(0.15, 0.26 - (age - 15) * 0.010);
+      },
+      economy: (age) => {
+        if (age <= 0)  return 0.85;
+        if (age <= 1)  return 0.76;
+        if (age <= 2)  return 0.68;
+        if (age <= 3)  return 0.62;
+        if (age <= 4)  return 0.58;
+        if (age <= 5)  return 0.54;
+        if (age <= 6)  return 0.50;
+        if (age <= 7)  return 0.47;
+        if (age <= 8)  return 0.44;
+        if (age <= 10) return 0.38;
+        if (age <= 12) return 0.32;
+        if (age <= 15) return 0.24;
+        return Math.max(0.10, 0.24 - (age - 15) * 0.010);
+      },
+    };
+
+    const dep = DEP_CURVES[depSegment](age);
     let val = base * dep;
 
     const grade = conditionGrade
@@ -514,26 +907,24 @@ export function calcMmr(
     const conditionMultiplier = 1 + ((grade - 3.0) * 0.08);
     val *= conditionMultiplier;
 
-    const avgMiles = age * 12000;
-    const mDiff = mileage - avgMiles;
-
-    const getMileageRate = (vt: string, mi: number): number => {
-      const bands: Record<string, number[]> = {
-        truck: [18, 20, 22, 16],
-        suv:   [16, 19, 21, 15],
-        sedan: [15, 18, 20, 12],
-        ev:    [22, 26, 28, 18],
-        conv:  [14, 17, 19, 11],
-      };
-      const b = bands[vt] || bands.sedan;
-      if (mi < 50000)  return b[0];
-      if (mi < 100000) return b[1];
-      if (mi < 150000) return b[2];
-      return b[3];
+    // Segment-specific mileage deviation rates
+    const MILEAGE_RATES: Record<DepSegment, { low: number; high: number; avgMileage: number }> = {
+      truck:        { low: 120, high: 160, avgMileage: 15000 },
+      suv_premium:  { low: 130, high: 180, avgMileage: 14000 },
+      suv_standard: { low: 140, high: 200, avgMileage: 13000 },
+      luxury:       { low: 180, high: 280, avgMileage: 12000 },
+      electric:     { low: 160, high: 240, avgMileage: 12000 },
+      sports:       { low: 150, high: 220, avgMileage: 10000 },
+      economy:      { low: 140, high: 200, avgMileage: 13000 },
     };
 
-    const mRate = getMileageRate(vType, mileage);
+    const mRates    = MILEAGE_RATES[depSegment];
+    const avgMiles  = mRates.avgMileage * age;
+    const mDiff     = mileage - avgMiles;
+    const mRate     = mDiff > 0 ? mRates.high : mRates.low;
+
     val -= (mDiff / 1000) * mRate;
+    val  = Math.max(val, 1500);
 
     const mon = MONTHS[new Date().getMonth()];
     const seasonKey = vType === "conv" ? "conv" : vType;

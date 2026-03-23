@@ -1181,29 +1181,25 @@ export default function AppraisalTool() {
     const isAnalog = ANALOG_KW.some(kw => titleStr.includes(kw));
     const isAnalogEra = (isLux || isAnalog) && vehicleAge >= 12;
 
+    // Annual depreciation rates aligned with MMR DEP_CURVES
+    // truck: 4%/yr | suv_premium: 5% | suv_standard: 7% | luxury: 9% | electric: 8% | sports: 7% | economy: 9%
     let backwardAppreciation: number;
     let forwardAnnualDep: number;
     if (isEv) {
-      backwardAppreciation = 0.18;
-      forwardAnnualDep = 0.18;
+      backwardAppreciation = 0.08;
+      forwardAnnualDep = 0.08;
     } else if (isTruckSuv) {
-      backwardAppreciation = 0.12;
-      forwardAnnualDep = 0.10;
-    } else if (isLux || isAnalog) {
-      backwardAppreciation = 0.08;
-      forwardAnnualDep = 0.08;
-    } else if (vehicleAge <= 1) {
-      backwardAppreciation = 0.20;
-      forwardAnnualDep = 0.20;
-    } else if (vehicleAge <= 3) {
-      backwardAppreciation = 0.12;
-      forwardAnnualDep = 0.12;
-    } else if (vehicleAge <= 6) {
-      backwardAppreciation = 0.08;
-      forwardAnnualDep = 0.08;
+      backwardAppreciation = 0.04;
+      forwardAnnualDep = 0.04;
+    } else if (isLux) {
+      backwardAppreciation = 0.09;
+      forwardAnnualDep = 0.09;
+    } else if (isAnalog) {
+      backwardAppreciation = 0.07;
+      forwardAnnualDep = 0.07;
     } else {
-      backwardAppreciation = 0.05;
-      forwardAnnualDep = 0.05;
+      backwardAppreciation = 0.07;
+      forwardAnnualDep = 0.07;
     }
 
     const effectiveAnchor = currentMarketValue > 0 ? currentMarketValue : Math.round(parsedMsrp * 0.5);
