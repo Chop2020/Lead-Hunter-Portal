@@ -11,7 +11,7 @@ const viteLogger = createLogger();
 export async function setupVite(server: Server, app: Express) {
   const serverOptions = {
     middlewareMode: true,
-    hmr: { server, path: "/vite-hmr" },
+    hmr: false,
     allowedHosts: true as const,
   };
 
@@ -22,7 +22,9 @@ export async function setupVite(server: Server, app: Express) {
       ...viteLogger,
       error: (msg, options) => {
         viteLogger.error(msg, options);
-        process.exit(1);
+        if (msg.includes("Cannot find module") || msg.includes("SyntaxError")) {
+          process.exit(1);
+        }
       },
     },
     server: serverOptions,
