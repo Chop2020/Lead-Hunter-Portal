@@ -336,7 +336,7 @@ export default function QuickScan() {
                     onScan={(scannedVin) => {
                       setVin(scannedVin);
                       if (scannedVin.length === 17) {
-                        handleVinDecode();
+                        handleVinDecode(scannedVin);
                       }
                     }}
                   />
