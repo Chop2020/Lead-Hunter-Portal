@@ -30,6 +30,7 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
   const [lastDetected, setLastDetected] = useState("");
   const [method, setMethod] = useState("");
   const [ocrLoading, setOcrLoading] = useState(false);
+  const ocrLoadingRef = useRef(false);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
@@ -39,7 +40,7 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
   }, []);
 
   const handleSnap = useCallback(async () => {
-    if (ocrLoading) return;
+    if (ocrLoadingRef.current) return;
     try {
       const video = videoRef.current;
       const canvas = canvasRef.current;
@@ -52,6 +53,7 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
       ctx.drawImage(video, 0, 0);
 
       setOcrLoading(true);
+      ocrLoadingRef.current = true;
       setScanStatus("Reading VIN with AI...");
 
       const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
@@ -75,8 +77,9 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
       setScanStatus("AI read failed. Check connection and try again.");
     } finally {
       setOcrLoading(false);
+      ocrLoadingRef.current = false;
     }
-  }, [cleanup, ocrLoading]);
+  }, [cleanup]);
 
   useEffect(() => {
     let mounted = true;
@@ -165,7 +168,10 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
       }
     };
 
-    startScanning();
+    startScanning().catch(err => {
+      console.error("Scanner failed to start:", err);
+      setError("Scanner failed to start. Please close and try again.");
+    });
     return () => {
       mounted = false;
       cleanup();

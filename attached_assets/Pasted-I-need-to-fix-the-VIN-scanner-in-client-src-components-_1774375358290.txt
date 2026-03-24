@@ -1,0 +1,111 @@
+I need to fix the VIN scanner in
+client/src/components/vin-scanner.tsx
+The scanner opens but nothing works — camera may
+initialize but scanning and SNAP do not function.
+
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — REMOVE ocrLoading FROM EFFECT DEPENDENCIES
+═══════════════════════════════════════════════════════════════
+
+Find the startScanning useEffect closing line:
+  }, [cleanup, ocrLoading])
+
+Change to:
+  }, [cleanup])
+
+ocrLoading must NOT be in the dependency array.
+Having it there restarts the entire camera stream
+every time OCR loading state changes which kills
+the scanner mid-operation.
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — USE REF FOR ocrLoading IN handleSnap
+═══════════════════════════════════════════════════════════════
+
+Since ocrLoading can no longer be in the effect deps
+we need a ref to track it inside the effect safely.
+
+Find the ocrLoading state declaration:
+  const [ocrLoading, setOcrLoading] = useState(false);
+
+Add a ref directly after it:
+  const ocrLoadingRef = useRef(false);
+
+Find setOcrLoading(true) in handleSnap:
+  setOcrLoading(true);
+
+Change to:
+  setOcrLoading(true);
+  ocrLoadingRef.current = true;
+
+Find setOcrLoading(false) in handleSnap:
+  setOcrLoading(false);
+
+Change to:
+  setOcrLoading(false);
+  ocrLoadingRef.current = false;
+
+Find the ocrLoading guard in handleSnap
+(the early return that prevents double-tapping):
+  if (ocrLoading) return;
+
+Change to:
+  if (ocrLoadingRef.current) return;
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — MAKE SURE SNAP BUTTON CALLS handleSnap CORRECTLY
+═══════════════════════════════════════════════════════════════
+
+Find the SNAP button in the JSX (around line 276):
+  onClick={handleSnap}
+
+Make sure it is not wrapped in any condition that
+could prevent it from firing. It should be:
+
+  <button
+    onClick={handleSnap}
+    disabled={ocrLoading}
+    ...
+  >
+
+The disabled prop uses ocrLoading state which is
+fine for the UI — only the effect dependency
+needed the ref fix.
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — ADD ERROR BOUNDARY AROUND startScanning
+═══════════════════════════════════════════════════════════════
+
+Find the startScanning call (line 168):
+  startScanning()
+
+Change to:
+  startScanning().catch(err => {
+    console.error("Scanner failed to start:", err);
+    setError(
+      "Scanner failed to start. " +
+      "Please close and try again."
+    );
+  });
+
+This catches any unhandled promise rejection from
+startScanning that would silently kill the scanner.
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- Do not change anything else in the file
+
+VALIDATION:
+1. Open scanner on phone
+2. Camera opens immediately — no black screen
+3. Green targeting box visible
+4. SNAP button at bottom center responds to tap
+5. Spinner shows while OCR processes
+6. VIN populates after successful scan
+7. Opening and closing scanner multiple times
+   works correctly — no stuck states
