@@ -221,14 +221,16 @@ export default function Sidebar() {
         {sidebarContent}
       </div>
 
-      {/* Mobile hamburger button */}
-      <button
-        className="lg:hidden fixed top-3 left-3 z-50 bg-card border border-border rounded-md p-1.5 shadow-md"
-        onClick={() => setMobileOpen(true)}
-        data-testid="button-mobile-menu"
-      >
-        <Menu className="w-4 h-4 text-foreground" />
-      </button>
+      {/* Mobile hamburger button — hidden when sidebar is open */}
+      {!mobileOpen && (
+        <button
+          className="lg:hidden fixed top-2.5 left-2.5 z-[200] bg-primary text-primary-foreground rounded-lg p-2 shadow-lg active:scale-95 transition-transform"
+          onClick={() => setMobileOpen(true)}
+          data-testid="button-mobile-menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      )}
 
       {/* Mobile overlay sidebar */}
       {mobileOpen && (

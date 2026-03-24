@@ -152,7 +152,7 @@ export default function MmrCalibration() {
 
   return (
     <div className="flex flex-col h-full" data-testid="mmr-calibration-page">
-      <div className="shrink-0 px-4 py-3 border-b flex items-center gap-3 flex-wrap">
+      <div className="shrink-0 pl-12 pr-4 lg:px-4 py-3 border-b flex items-center gap-3 flex-wrap">
         <BarChart2 className="w-5 h-5 text-primary" />
         <h1 className="text-base font-bold tracking-tight">MMR Calibration Dashboard</h1>
         <div className="ml-auto flex items-center gap-3 flex-wrap">

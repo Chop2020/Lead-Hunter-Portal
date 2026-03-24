@@ -244,7 +244,7 @@ export default function QuickScan() {
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden" data-testid="quick-scan-page">
       {/* Fixed header */}
-      <div className="shrink-0 border-b border-border bg-background/95 backdrop-blur px-3 pt-3 pb-0">
+      <div className="shrink-0 border-b border-border bg-background/95 backdrop-blur pl-12 pr-3 lg:px-3 pt-3 pb-0">
         <div className="flex items-center justify-between mb-3 max-w-lg mx-auto">
           <div>
             <h1 className="text-base font-bold flex items-center gap-1.5">
