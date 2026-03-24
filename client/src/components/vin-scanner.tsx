@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { X, Camera, Loader2, Zap } from "lucide-react";
+import { X, Camera, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 function extractVin(text: string): string | null {
@@ -30,24 +30,8 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
   const [lastDetected, setLastDetected] = useState("");
   const [method, setMethod] = useState("");
   const [ocrLoading, setOcrLoading] = useState(false);
-  const [showInstructions, setShowInstructions] = useState(true);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowInstructions(false);
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const unlockOrientation = () => {
-    try {
-      if (screen?.orientation?.unlock) {
-        screen.orientation.unlock();
-      }
-    } catch (_) {}
-  };
 
   const cleanup = useCallback(() => {
     if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
@@ -99,19 +83,6 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
     let scanCount = 0;
 
     const startScanning = async () => {
-      // Force landscape orientation for better barcode scanning
-      // VIN barcodes are horizontal — landscape fills more frame
-      const lockOrientation = async () => {
-        try {
-          if (screen?.orientation?.lock) {
-            await screen.orientation.lock("landscape");
-          }
-        } catch (err) {
-          console.log("Orientation lock not supported:", err);
-        }
-      };
-      lockOrientation();
-
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
@@ -198,8 +169,6 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
     return () => {
       mounted = false;
       cleanup();
-      // Release orientation lock when scanner closes
-      unlockOrientation();
     };
   }, [cleanup]);
 
@@ -229,23 +198,6 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
             style={{ minWidth: "100%", minHeight: "100%", objectFit: "cover" }}
             data-testid="video-scanner"
           />
-
-          {/* Instructions overlay — fades out after 2.5s */}
-          {showInstructions && (
-            <div
-              className="absolute inset-0 flex items-center justify-center bg-black/70 z-10"
-              style={{ animation: "fadeOut 0.5s ease-in 2.5s forwards" }}
-            >
-              <div className="text-center space-y-3 px-8">
-                <Camera className="w-12 h-12 text-emerald-400 mx-auto" />
-                <p className="text-white text-lg font-bold">Point at VIN Barcode</p>
-                <p className="text-white/70 text-sm">Align the barcode inside the green box</p>
-                <p className="text-white/50 text-xs">
-                  {method === "native" ? "Auto-detection active" : "Tap SNAP when aligned"}
-                </p>
-              </div>
-            </div>
-          )}
 
           {/* Status text — above targeting box */}
           <div
@@ -311,7 +263,7 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
           >
             {/* Left — close button */}
             <button
-              onClick={() => { unlockOrientation(); cleanup(); onClose(); }}
+              onClick={onClose}
               className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
               data-testid="button-close-scanner"
             >
@@ -353,28 +305,8 @@ export function VinScanner({ onScan, onClose, title = "Scan VIN" }: VinScannerPr
               </div>
             )}
 
-            {/* Right — torch button */}
-            <button
-              onClick={async () => {
-                try {
-                  const track = streamRef.current?.getVideoTracks()[0];
-                  if (track) {
-                    const capabilities = track.getCapabilities();
-                    if ((capabilities as any).torch) {
-                      const settings = track.getSettings();
-                      await track.applyConstraints({
-                        advanced: [{ torch: !(settings as any).torch } as any],
-                      });
-                    }
-                  }
-                } catch (_) {}
-              }}
-              className="w-12 h-12 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
-              title="Toggle flashlight"
-              data-testid="button-torch"
-            >
-              <Zap className="w-5 h-5" />
-            </button>
+            {/* Right — spacer to balance layout */}
+            <div className="w-12 h-12" />
           </div>
         </>
       )}

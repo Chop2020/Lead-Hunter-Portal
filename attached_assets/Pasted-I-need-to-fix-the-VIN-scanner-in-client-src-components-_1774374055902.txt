@@ -1,0 +1,128 @@
+I need to fix the VIN scanner in 
+client/src/components/vin-scanner.tsx
+The scanner is completely broken — nothing works.
+The cause is the orientation lock code crashing 
+startScanning before the camera opens.
+
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — REMOVE ORIENTATION LOCK COMPLETELY
+═══════════════════════════════════════════════════════════════
+
+Find startScanning function (around line 101).
+
+DELETE these lines entirely — all of them:
+
+  const lockOrientation = async () => {
+    try {
+      if (screen?.orientation?.lock) {
+        await screen.orientation.lock("landscape");
+      }
+    } catch (err) {
+      console.log("Orientation lock not supported:", err);
+    }
+  };
+  lockOrientation();
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — REMOVE ORIENTATION UNLOCK FROM CLEANUP
+═══════════════════════════════════════════════════════════════
+
+Find the cleanup return function (around line 151):
+
+  return () => {
+    mounted = false;
+    cleanup();
+    unlockOrientation();
+  };
+
+Remove the unlockOrientation() call:
+
+  return () => {
+    mounted = false;
+    cleanup();
+  };
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — REMOVE unlockOrientation FUNCTION
+═══════════════════════════════════════════════════════════════
+
+Find the unlockOrientation function (around line 45):
+  const unlockOrientation = () => { ... };
+
+DELETE it entirely.
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — REMOVE ORIENTATION UNLOCK FROM X BUTTON
+═══════════════════════════════════════════════════════════════
+
+Find the X close button onClick handler.
+It currently calls unlockOrientation() before onClose().
+
+Change it back to simply:
+  onClick={onClose}
+
+═══════════════════════════════════════════════════════════════
+FIX 5 — REMOVE TORCH BUTTON
+═══════════════════════════════════════════════════════════════
+
+Find the torch button in the bottom controls bar.
+It uses the Zap icon and calls track.applyConstraints.
+
+DELETE the entire torch button JSX block.
+
+Also remove Zap from the imports line:
+  import { X, Camera, Loader2, Zap } from "lucide-react";
+
+Change to:
+  import { X, Camera, Loader2 } from "lucide-react";
+
+═══════════════════════════════════════════════════════════════
+FIX 6 — REMOVE INSTRUCTIONS OVERLAY
+═══════════════════════════════════════════════════════════════
+
+Find the showInstructions state:
+  const [showInstructions, setShowInstructions] = 
+    useState(true);
+
+And the timer useEffect:
+  useEffect(() => {
+    const timer = setTimeout(() => 
+      setShowInstructions(false), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+And the instructions JSX overlay block that uses
+showInstructions.
+
+DELETE all three — the state, the effect, and the JSX.
+
+═══════════════════════════════════════════════════════════════
+FIX 7 — KEEP SNAP BUTTON AT BOTTOM CENTER
+═══════════════════════════════════════════════════════════════
+
+The bottom controls bar with SNAP at center and X at
+left is fine — keep it exactly as is.
+
+This is the only visual change from the original
+that we are keeping.
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- Do not change anything else in the file
+- The scanner must work exactly as it did before
+  the landscape changes were made — the only
+  difference is SNAP button is at bottom center
+  instead of top right
+
+After changes verify:
+1. Camera opens immediately when scanner launches
+2. Green targeting box visible
+3. SNAP button at bottom center
+4. X button closes scanner
+5. Tapping SNAP captures image and sends to OCR
+6. Successful scan populates VIN field
