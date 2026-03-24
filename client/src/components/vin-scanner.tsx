@@ -18,6 +18,7 @@ interface VinScannerProps {
 }
 
 export function VinScanner({ onScan, onClose }: VinScannerProps) {
+  // scannerRef is ALWAYS in the DOM — Quagga injects its video here
   const scannerRef = useRef<HTMLDivElement>(null);
   const hasScanned = useRef(false);
   const [status,  setStatus]  = useState("Starting camera...");
@@ -28,6 +29,23 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
+  // Style all video/canvas elements Quagga injects into the container
+  const fixQuaggaSizing = () => {
+    const container = scannerRef.current;
+    if (!container) return;
+    ["video", "canvas"].forEach((tag) => {
+      const el = container.querySelector(tag) as HTMLElement | null;
+      if (el) {
+        el.style.width     = "100%";
+        el.style.height    = "100%";
+        el.style.objectFit = "cover";
+        el.style.position  = "absolute";
+        el.style.top       = "0";
+        el.style.left      = "0";
+      }
+    });
+  };
+
   useEffect(() => {
     let active = true;
 
@@ -37,10 +55,7 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
         audio: false,
       })
       .then(stream => {
-        if (!active) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
+        if (!active) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -86,16 +101,9 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
 
       Quagga.start();
 
-      // Fix Quagga video sizing after init
-      const quaggaVideo = scannerRef.current?.querySelector("video");
-      if (quaggaVideo) {
-        quaggaVideo.style.width     = "100%";
-        quaggaVideo.style.height    = "100%";
-        quaggaVideo.style.objectFit = "cover";
-        quaggaVideo.style.position  = "absolute";
-        quaggaVideo.style.top       = "0";
-        quaggaVideo.style.left      = "0";
-      }
+      // Give Quagga a moment to inject its video/canvas elements, then fix sizing
+      setTimeout(fixQuaggaSizing, 100);
+      setTimeout(fixQuaggaSizing, 500); // second pass in case it's slow
 
       setMode("quagga");
       setStatus("Point at VIN barcode");
@@ -174,6 +182,7 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
 
   return (
     <div className="fixed inset-0 z-[9999] bg-black flex flex-col">
+      {/* Hidden canvas for SNAP capture */}
       <canvas ref={canvasRef} className="hidden" />
 
       {error ? (
@@ -188,17 +197,18 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
         </div>
       ) : (
         <>
-          {/* Quagga renders video into this div */}
-          {mode === "quagga" && (
-            <div ref={scannerRef} className="absolute inset-0 overflow-hidden" />
-          )}
+          {/*
+            This div is ALWAYS in the DOM from first render.
+            Quagga targets it on init and injects its <video> + <canvas> here.
+            We only hide it when in SNAP fallback mode.
+          */}
+          <div
+            ref={scannerRef}
+            className="absolute inset-0 overflow-hidden"
+            style={{ display: mode === "snap" ? "none" : "block" }}
+          />
 
-          {/* Hidden div always present for Quagga to target */}
-          {mode !== "quagga" && (
-            <div ref={scannerRef} className="hidden" />
-          )}
-
-          {/* SNAP mode video */}
+          {/* SNAP mode fallback video */}
           {mode === "snap" && (
             <video
               ref={videoRef}
@@ -217,7 +227,7 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           )}
 
           {/* Dark overlay */}
-          <div className="absolute inset-0 bg-black/20" />
+          <div className="absolute inset-0 bg-black/20 pointer-events-none" />
 
           {/* Status pill */}
           <div
