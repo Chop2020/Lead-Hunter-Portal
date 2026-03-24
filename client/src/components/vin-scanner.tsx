@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { X, Camera, Loader2 } from "lucide-react";
+import Quagga from "@ericblade/quagga2";
 
 function extractVin(text: string): string | null {
   const cleaned = text.replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
@@ -17,89 +18,110 @@ interface VinScannerProps {
 }
 
 export function VinScanner({ onScan, onClose }: VinScannerProps) {
-  const videoRef    = useRef<HTMLVideoElement>(null);
-  const canvasRef   = useRef<HTMLCanvasElement>(null);
-  const streamRef   = useRef<MediaStream | null>(null);
-  const intervalRef = useRef<any>(null);
-  const hasScanned  = useRef(false);
-
+  const scannerRef = useRef<HTMLDivElement>(null);
+  const hasScanned = useRef(false);
   const [status,  setStatus]  = useState("Starting camera...");
   const [error,   setError]   = useState<string | null>(null);
-  const [method,  setMethod]  = useState<"native" | "snap" | "">("");
   const [loading, setLoading] = useState(false);
-
-  const stop = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
-    }
-  }, []);
+  const [mode,    setMode]    = useState<"quagga" | "snap" | "">(""); 
+  const videoRef  = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     let active = true;
 
-    navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment" },
-      audio: false,
-    })
-    .then(stream => {
-      if (!active) {
-        stream.getTracks().forEach(t => t.stop());
+    const startSnapMode = () => {
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+        audio: false,
+      })
+      .then(stream => {
+        if (!active) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+        }
+        setMode("snap");
+        setStatus("Tap SNAP to capture VIN");
+      })
+      .catch(err => {
+        if (!active) return;
+        if (err.name === "NotAllowedError") {
+          setError("Camera permission denied. Please allow camera access and try again.");
+        } else {
+          setError("Could not start camera: " + err.message);
+        }
+      });
+    };
+
+    Quagga.init({
+      inputStream: {
+        type: "LiveStream",
+        target: scannerRef.current!,
+        constraints: {
+          facingMode: "environment",
+          width:  { min: 640, ideal: 1280 },
+          height: { min: 480, ideal: 720  },
+        },
+      },
+      decoder: {
+        readers: ["code_39_reader", "code_128_reader"],
+      },
+      locate: true,
+      numOfWorkers: 2,
+      frequency: 10,
+    }, (err) => {
+      if (!active) return;
+
+      if (err) {
+        console.warn("Quagga init failed:", err);
+        startSnapMode();
         return;
       }
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
+
+      Quagga.start();
+
+      // Fix Quagga video sizing after init
+      const quaggaVideo = scannerRef.current?.querySelector("video");
+      if (quaggaVideo) {
+        quaggaVideo.style.width     = "100%";
+        quaggaVideo.style.height    = "100%";
+        quaggaVideo.style.objectFit = "cover";
+        quaggaVideo.style.position  = "absolute";
+        quaggaVideo.style.top       = "0";
+        quaggaVideo.style.left      = "0";
       }
 
-      if (typeof (window as any).BarcodeDetector !== "undefined") {
-        setMethod("native");
-        setStatus("Point at VIN barcode");
-        const detector = new (window as any).BarcodeDetector({
-          formats: ["code_39", "code_128", "data_matrix", "qr_code"],
-        });
-        intervalRef.current = setInterval(async () => {
-          if (!active || hasScanned.current) return;
-          if (!videoRef.current || videoRef.current.readyState < 2) return;
-          try {
-            const codes = await detector.detect(videoRef.current);
-            for (const code of codes) {
-              const vin = extractVin(code.rawValue);
-              if (vin) {
-                hasScanned.current = true;
-                stop();
-                onScan(vin);
-                return;
-              }
-            }
-          } catch {}
-        }, 150);
-      } else {
-        setMethod("snap");
-        setStatus("Tap SNAP to capture VIN");
-      }
-    })
-    .catch(err => {
-      if (!active) return;
-      if (err.name === "NotAllowedError") {
-        setError("Camera permission denied. Please allow camera access and try again.");
-      } else if (err.name === "NotFoundError") {
-        setError("No camera found on this device.");
-      } else {
-        setError("Could not start camera: " + err.message);
-      }
+      setMode("quagga");
+      setStatus("Point at VIN barcode");
+
+      Quagga.onDetected((result) => {
+        if (!active || hasScanned.current) return;
+        const code = result?.codeResult?.code;
+        if (!code) return;
+        const vin = extractVin(code);
+        if (vin) {
+          hasScanned.current = true;
+          Quagga.stop();
+          onScan(vin);
+        }
+      });
     });
 
     return () => {
       active = false;
-      stop();
+      try { Quagga.stop(); } catch {}
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
     };
-  }, [stop, onScan]);
+  }, [onScan]);
 
   const handleSnap = async () => {
     if (loading || hasScanned.current) return;
@@ -115,12 +137,11 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
-
     setLoading(true);
     setStatus("Reading VIN...");
 
     try {
-      const res = await fetch("/api/vin-ocr", {
+      const res  = await fetch("/api/vin-ocr", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         body:    JSON.stringify({ image: dataUrl }),
@@ -128,10 +149,12 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
       const data = await res.json();
       if (data.vin) {
         hasScanned.current = true;
-        stop();
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach(t => t.stop());
+        }
         onScan(data.vin);
       } else {
-        setStatus("No VIN found — try again");
+        setStatus("No VIN found — reposition and try again");
         setLoading(false);
       }
     } catch {
@@ -141,17 +164,21 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
   };
 
   const handleClose = () => {
-    stop();
+    try { Quagga.stop(); } catch {}
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center">
+    <div className="fixed inset-0 z-[9999] bg-black flex flex-col">
       <canvas ref={canvasRef} className="hidden" />
 
       {error ? (
-        <div className="text-center px-8 space-y-4">
-          <div className="text-red-400 text-sm">{error}</div>
+        <div className="flex-1 flex flex-col items-center justify-center px-8 space-y-4">
+          <p className="text-red-400 text-sm text-center">{error}</p>
           <button
             onClick={handleClose}
             className="px-6 py-2 rounded-lg bg-white/10 text-white text-sm border border-white/20"
@@ -161,28 +188,50 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
         </div>
       ) : (
         <>
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="absolute inset-0 w-full h-full object-cover"
-          />
+          {/* Quagga renders video into this div */}
+          {mode === "quagga" && (
+            <div ref={scannerRef} className="absolute inset-0 overflow-hidden" />
+          )}
 
-          <div className="absolute inset-0 bg-black/30" />
+          {/* Hidden div always present for Quagga to target */}
+          {mode !== "quagga" && (
+            <div ref={scannerRef} className="hidden" />
+          )}
 
-          {/* Status text */}
-          <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-16 z-10">
+          {/* SNAP mode video */}
+          {mode === "snap" && (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          )}
+
+          {/* Loading spinner while initializing */}
+          {mode === "" && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <Loader2 className="w-8 h-8 text-white/50 animate-spin" />
+            </div>
+          )}
+
+          {/* Dark overlay */}
+          <div className="absolute inset-0 bg-black/20" />
+
+          {/* Status pill */}
+          <div
+            className="absolute left-1/2 -translate-x-1/2 z-10"
+            style={{ top: "calc(50% - 100px)" }}
+          >
             <div className="bg-black/60 backdrop-blur-sm rounded-full px-4 py-1.5">
-              <p className="text-white text-sm font-medium text-center whitespace-nowrap">
-                {status}
-              </p>
+              <p className="text-white text-sm font-medium whitespace-nowrap">{status}</p>
             </div>
           </div>
 
           {/* Targeting box */}
           <div
-            className="absolute z-10 border-2 border-emerald-400 rounded-sm"
+            className="absolute z-10 border-2 border-emerald-400"
             style={{
               width:     "80vw",
               maxWidth:  "480px",
@@ -206,16 +255,16 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           <div className="absolute bottom-0 left-0 right-0 z-10 flex items-center justify-between px-8 pb-10 pt-6 bg-gradient-to-t from-black/70 to-transparent">
             <button
               onClick={handleClose}
-              className="w-12 h-12 rounded-full bg-white/10 border border-white/30 flex items-center justify-center text-white"
+              className="w-12 h-12 rounded-full bg-white/10 border border-white/30 flex items-center justify-center text-white active:scale-95 transition-transform"
             >
               <X className="w-5 h-5" />
             </button>
 
-            {method === "snap" && (
+            {mode === "snap" && (
               <button
                 onClick={handleSnap}
                 disabled={loading}
-                className="w-20 h-20 rounded-full border-4 border-white bg-white/10 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+                className="w-20 h-20 rounded-full border-4 border-white bg-white/10 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform disabled:opacity-50"
               >
                 {loading ? (
                   <Loader2 className="w-7 h-7 text-white animate-spin" />
@@ -228,13 +277,16 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
               </button>
             )}
 
-            {method === "native" && (
-              <div className="w-20 h-20 rounded-full border-4 border-emerald-400/50 flex items-center justify-center">
-                <div className="w-4 h-4 rounded-full bg-emerald-400 animate-pulse" />
+            {mode === "quagga" && (
+              <div className="flex flex-col items-center gap-1">
+                <div className="w-16 h-16 rounded-full border-4 border-emerald-400/50 flex items-center justify-center">
+                  <div className="w-4 h-4 rounded-full bg-emerald-400 animate-pulse" />
+                </div>
+                <span className="text-white/60 text-[10px]">Auto</span>
               </div>
             )}
 
-            {method === "" && (
+            {mode === "" && (
               <div className="w-20 h-20 rounded-full border-4 border-white/20 flex items-center justify-center">
                 <Loader2 className="w-7 h-7 text-white/50 animate-spin" />
               </div>

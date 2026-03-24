@@ -27,7 +27,7 @@ Navigation uses a collapsible sidebar organized into groups: HUNT, INTELLIGENCE,
 -   **Search & Discovery**: Features saved search profiles, mobile-optimized Quick Scan for VINs, and Retail Checker for competitor values.
 -   **Public Sell Wizard (`/sell`)**: A 3-step mobile wizard for private sellers, offering plate/VIN/YMM entry, mileage/condition/competitor offer, photo upload with AI damage scan, and an instant guaranteed cash offer display.
 -   **Mapping**: An interactive Leaflet map displaying lead locations with color-coded pins.
--   **AI & Automation**: Includes Vision AI for damage detection, AI VIN Scanner (OCR), Fast-Cash Offer automation, and Pounce SMS Closer.
+-   **AI & Automation**: Includes Vision AI for damage detection, AI VIN Scanner (Quagga2 barcode auto-scan on Android/desktop + GPT-4o-mini Vision SNAP fallback on iOS), Fast-Cash Offer automation, and Pounce SMS Closer.
 -   **Recall & Safety System**: Full NHTSA recall integration stamped at scrape time. 9 recall fields on the leads table (`recallCount`, `recallOpenCount`, `recallCriticalCount`, `recallCompletedCount`, `recallSummary`, `recallCheckedAt`, `recallCheckSource`, `hasCriticalRecall`, `recallMmrImpact`). Recall deduction of 8%/critical recall and 3%/standard recall (max 25%) applied to MMR. Deal scores penalized up to -15 pts for open recalls. `RecallBadge`, `RecallCard`, `RecallInline` components surface recall data throughout the UI (leads-panel, command-center, pipeline, appraisal-tool). Routes: `POST /api/leads/:id/refresh-recalls`, `GET /api/vehicle/recalls-by-ymmt`, `POST /api/admin/backfill-recalls`. Backfill button on MMR Calibration Dashboard.
 -   **Market Intelligence & Analytics**: Reliability Scout uses NHTSA for recalls, Market Intelligence scrapes Cars.com for Days on Market and Liquidity Scores, and the Regional Velocity Engine provides market days supply and decay prediction.
 -   **Wholesale Exit**: D2D Wholesale Exit Engine facilitates direct-to-dealer wholesale offers via SMS to a configurable Dealer Network.
@@ -43,6 +43,7 @@ Navigation uses a collapsible sidebar organized into groups: HUNT, INTELLIGENCE,
 -   **Google Sheets API**: For exporting leads.
 -   **Drizzle ORM**: For database management.
 -   **`ws` library**: For WebSocket communication.
+-   **Quagga2 (`@ericblade/quagga2`)**: Barcode scanning library for VIN scanner (Code 39 / Code 128).
 -   **Radix UI**: UI primitives.
 -   **TanStack React Query**: Frontend server state management.
 -   **Zippopotam.us**: For geocoding.

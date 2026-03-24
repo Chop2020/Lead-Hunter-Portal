@@ -350,7 +350,7 @@ export default function QuickScan() {
                   </button>
                 </div>
                 <Button
-                  onClick={handleVinDecode}
+                  onClick={() => handleVinDecode()}
                   disabled={vin.length !== 17 || vinLoading}
                   className="w-full h-12 text-base font-bold"
                   data-testid="button-decode-vin"
