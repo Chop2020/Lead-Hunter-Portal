@@ -78,15 +78,15 @@ export default function QuickScan() {
         body: JSON.stringify({ vin: v }),
       });
       const data = await res.json();
-      if (data.make) {
+      if (data.success || data.make || data.year) {
         setYear(String(data.year || ""));
         setMake(data.make || "");
         setModel(data.model || "");
         setTrim(data.trim || "");
         setMode("manual");
-        toast({ title: "VIN decoded", description: `${data.year} ${data.make} ${data.model}` });
+        toast({ title: "VIN decoded", description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() });
       } else {
-        throw new Error(data.error || "VIN not found");
+        throw new Error(data.message || data.error || "VIN not found");
       }
     } catch (err: any) {
       toast({ title: "Decode failed", description: err.message, variant: "destructive" });
