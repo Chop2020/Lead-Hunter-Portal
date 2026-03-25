@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
 import { calcMmr } from "@/lib/mmr";
 import { calcFlipEstimate } from "@/lib/flip-estimator";
@@ -52,6 +52,7 @@ export default function QuickScan() {
   const [activeSessionName, setActiveSessionName] = useState("");
   const [savingToSession, setSavingToSession] = useState(false);
   const { theme, toggleTheme } = useThemeContext();
+  const decodingRef = useRef(false);
 
   useEffect(() => {
     const today = new Date().toDateString();
@@ -79,11 +80,13 @@ export default function QuickScan() {
       });
       const data = await res.json();
       if (data.success || data.make || data.year) {
+        decodingRef.current = true;
         setYear(String(data.year || ""));
         setMake(data.make || "");
         setModel(data.model || "");
         setTrim(data.trim || "");
         setMode("manual");
+        decodingRef.current = false;
         toast({ title: "VIN decoded", description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() });
       } else {
         throw new Error(data.message || data.error || "VIN not found");
@@ -96,11 +99,13 @@ export default function QuickScan() {
   };
 
   useEffect(() => {
+    if (decodingRef.current) return;
     setModel("");
     setTrim("");
   }, [make]);
 
   useEffect(() => {
+    if (decodingRef.current) return;
     setTrim("");
   }, [model]);
 
