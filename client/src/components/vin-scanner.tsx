@@ -70,12 +70,10 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
     const startSnapMode = () => {
       navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: "environment",
-          width:      { ideal: 1280 },
-          height:     { ideal: 720  },
-          focusMode:  "continuous",
-          advanced:   [{ focusMode: "continuous" }],
-        } as any,
+          facingMode: { exact: "environment" },
+          width:      { ideal: 1920 },
+          height:     { ideal: 1080 },
+        },
         audio: false,
       })
       .then(async stream => {
