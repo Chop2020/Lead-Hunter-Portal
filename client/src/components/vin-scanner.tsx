@@ -109,6 +109,8 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
       });
     };
 
+    startSnapMode(); return; // Force SNAP mode — disable Quagga path
+
     Quagga.init({
       inputStream: {
         type:   "LiveStream",
