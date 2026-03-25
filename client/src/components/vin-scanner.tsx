@@ -83,7 +83,6 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           aspectRatio: { min: 1, max: 2 },
           width:       { min: 640, ideal: 1280, max: 1920 },
           height:      { min: 480, ideal: 720,  max: 1080 },
-          advanced:    [{ focusMode: "continuous" }] as any,
         },
         area: {
           top:    "30%",
@@ -123,7 +122,7 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
       setMode("quagga");
       setStatus("Point at VIN barcode");
 
-      // Fix Quagga video sizing on mobile
+      // Fix Quagga video sizing and apply autofocus directly to the track
       setTimeout(() => {
         const video = scannerRef.current?.querySelector("video");
         if (video) {
@@ -133,6 +132,19 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           video.style.position  = "absolute";
           video.style.top       = "0";
           video.style.left      = "0";
+
+          // Apply continuous autofocus directly to the camera track —
+          // Quagga doesn't pass advanced constraints through reliably
+          const stream = video.srcObject as MediaStream | null;
+          if (stream) {
+            stream.getVideoTracks().forEach(track => {
+              track.applyConstraints({
+                advanced: [{ focusMode: "continuous" } as any],
+              } as any).catch(() => {
+                // Device doesn't support focusMode — silently ignore
+              });
+            });
+          }
         }
         const canvas = scannerRef.current?.querySelector("canvas");
         if (canvas) {
