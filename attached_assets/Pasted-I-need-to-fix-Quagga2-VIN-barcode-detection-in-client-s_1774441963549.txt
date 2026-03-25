@@ -1,0 +1,127 @@
+I need to fix Quagga2 VIN barcode detection in
+client/src/components/vin-scanner.tsx
+
+The scanner opens and shows video but does not
+detect VIN barcodes on Samsung S22 Chrome.
+
+Make surgical edits only.
+
+Find the Quagga.init call and replace the entire
+init configuration with this optimized version
+for mobile VIN barcode scanning:
+
+    Quagga.init({
+      inputStream: {
+        type:   "LiveStream",
+        target: scannerRef.current!,
+        constraints: {
+          facingMode:  "environment",
+          aspectRatio: { min: 1, max: 2 },
+          width:       { min: 640,  ideal: 1280, max: 1920 },
+          height:      { min: 480,  ideal: 720,  max: 1080 },
+        },
+        area: {
+          // Only scan the center strip where the 
+          // targeting box is — ignore top/bottom
+          top:    "30%",
+          right:  "5%",
+          left:   "5%",
+          bottom: "30%",
+        },
+        singleChannel: false,
+      },
+      locator: {
+        patchSize:   "medium",
+        halfSample:  true,
+        // halfSample dramatically improves mobile perf
+      },
+      decoder: {
+        readers: [
+          "code_39_reader",
+          // Code 39 is the primary VIN barcode format
+          // List it first for priority
+          "code_128_reader",
+          // Code 128 is secondary VIN format
+        ],
+        debug: {
+          drawBoundingBox:  false,
+          showFrequency:    false,
+          drawScanline:     false,
+          showPattern:      false,
+        },
+        multiple: false,
+        // Only looking for one barcode at a time
+      },
+      locate:      true,
+      numOfWorkers: 2,
+      frequency:    8,
+      // 8 frames/sec — enough for detection,
+      // not too heavy for mobile CPU
+    }, (err) => {
+
+Also find where Quagga.start() is called after
+successful init and add the video style fix
+immediately after:
+
+    Quagga.start();
+    setMode("quagga");
+    setStatus("Point at VIN barcode");
+
+    // Fix Quagga video sizing on mobile
+    setTimeout(() => {
+      const video = scannerRef.current
+        ?.querySelector("video");
+      if (video) {
+        video.style.width      = "100%";
+        video.style.height     = "100%";
+        video.style.objectFit  = "cover";
+        video.style.position   = "absolute";
+        video.style.top        = "0";
+        video.style.left       = "0";
+      }
+      const canvas = scannerRef.current
+        ?.querySelector("canvas");
+      if (canvas) {
+        canvas.style.display = "none";
+        // Hide Quagga debug canvas
+      }
+    }, 500);
+
+Also update the onDetected handler to be more
+aggressive about extracting VINs:
+
+    Quagga.onDetected((result) => {
+      if (!active || hasScanned.current) return;
+      
+      const code = result?.codeResult?.code;
+      if (!code) return;
+      
+      // Log what we're seeing for debugging
+      console.log("Quagga detected:", code);
+      
+      // Try direct VIN extraction
+      const vin = extractVin(code);
+      if (vin) {
+        hasScanned.current = true;
+        Quagga.stop();
+        onScan(vin);
+        return;
+      }
+      
+      // Update status to show we're seeing barcodes
+      // even if not a VIN yet
+      setStatus(`Scanning... (${code.slice(0,8)}...)`);
+    });
+
+    // Also add processedCallback to show activity
+    Quagga.onProcessed((result) => {
+      if (!result) return;
+      // Show scanning activity in status
+      // so user knows it's working
+    });
+
+FINAL CHECKS:
+- App must compile with no TypeScript errors
+- Do not change anything else in the file
+- The fallback to SNAP mode must still work
+  if Quagga fails to init

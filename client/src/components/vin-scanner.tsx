@@ -76,20 +76,39 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
 
     Quagga.init({
       inputStream: {
-        type: "LiveStream",
+        type:   "LiveStream",
         target: scannerRef.current!,
         constraints: {
-          facingMode: "environment",
-          width:  { min: 640, ideal: 1280 },
-          height: { min: 480, ideal: 720  },
+          facingMode:  "environment",
+          aspectRatio: { min: 1, max: 2 },
+          width:       { min: 640, ideal: 1280, max: 1920 },
+          height:      { min: 480, ideal: 720,  max: 1080 },
         },
+        area: {
+          top:    "30%",
+          right:  "5%",
+          left:   "5%",
+          bottom: "30%",
+        },
+        singleChannel: false,
+      },
+      locator: {
+        patchSize:  "medium",
+        halfSample: true,
       },
       decoder: {
         readers: ["code_39_reader", "code_128_reader"],
+        debug: {
+          drawBoundingBox: false,
+          showFrequency:   false,
+          drawScanline:    false,
+          showPattern:     false,
+        },
+        multiple: false,
       },
-      locate: true,
+      locate:       true,
       numOfWorkers: 2,
-      frequency: 10,
+      frequency:    8,
     }, (err) => {
       if (!active) return;
 
@@ -100,24 +119,47 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
       }
 
       Quagga.start();
-
-      // Give Quagga a moment to inject its video/canvas elements, then fix sizing
-      setTimeout(fixQuaggaSizing, 100);
-      setTimeout(fixQuaggaSizing, 500); // second pass in case it's slow
-
       setMode("quagga");
       setStatus("Point at VIN barcode");
 
+      // Fix Quagga video sizing on mobile
+      setTimeout(() => {
+        const video = scannerRef.current?.querySelector("video");
+        if (video) {
+          video.style.width     = "100%";
+          video.style.height    = "100%";
+          video.style.objectFit = "cover";
+          video.style.position  = "absolute";
+          video.style.top       = "0";
+          video.style.left      = "0";
+        }
+        const canvas = scannerRef.current?.querySelector("canvas");
+        if (canvas) {
+          canvas.style.display = "none";
+        }
+      }, 500);
+
       Quagga.onDetected((result) => {
         if (!active || hasScanned.current) return;
+
         const code = result?.codeResult?.code;
         if (!code) return;
+
+        console.log("Quagga detected:", code);
+
         const vin = extractVin(code);
         if (vin) {
           hasScanned.current = true;
           Quagga.stop();
           onScan(vin);
+          return;
         }
+
+        setStatus(`Scanning... (${code.slice(0, 8)}...)`);
+      });
+
+      Quagga.onProcessed((_result) => {
+        // keeps scanner active between detections
       });
     });
 
