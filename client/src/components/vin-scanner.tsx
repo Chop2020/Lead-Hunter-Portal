@@ -67,15 +67,12 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
   useEffect(() => {
     let active = true;
 
-    const startSnapMode = () => {
-      navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { exact: "environment" },
-          width:      { ideal: 1920 },
-          height:     { ideal: 1080 },
-        },
-        audio: false,
-      })
+    const startSnapMode = (relaxed = false) => {
+      const videoConstraints: MediaTrackConstraints = relaxed
+        ? { facingMode: "environment" }
+        : { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } };
+
+      navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false })
       .then(async stream => {
         if (!active) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
@@ -101,6 +98,11 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
       })
       .catch(err => {
         if (!active) return;
+        // Retry with minimal constraints if the high-res request was rejected
+        if (!relaxed && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+          startSnapMode(true);
+          return;
+        }
         if (err.name === "NotAllowedError") {
           setError("Camera permission denied. Please allow camera access and try again.");
         } else {
