@@ -1,0 +1,81 @@
+In client/src/components/vin-scanner.tsx
+
+After the autofocus applyConstraints block add
+a tap-to-focus handler on the video element.
+
+STEP 1 — Add tap to focus function after the 
+stream is obtained:
+
+  const handleTapFocus = async (
+    e: React.TouchEvent<HTMLVideoElement>
+  ) => {
+    try {
+      const track = streamRef.current
+        ?.getVideoTracks()[0];
+      if (!track) return;
+
+      const capabilities = track.getCapabilities() as any;
+      if (!capabilities.focusMode) return;
+
+      const rect = videoRef.current!
+        .getBoundingClientRect();
+      const touch = e.touches[0];
+      const x = (touch.clientX - rect.left) / rect.width;
+      const y = (touch.clientY - rect.top)  / rect.height;
+
+      await track.applyConstraints({
+        advanced: [{
+          focusMode:  "single-shot",
+          pointOfInterest: { x, y },
+        } as any]
+      });
+
+      // Show focus indicator
+      setStatus("Focusing...");
+      setTimeout(() => {
+        setStatus(
+          method === "native"
+            ? "Point at VIN barcode"
+            : "Tap SNAP to capture VIN"
+        );
+      }, 800);
+
+    } catch {
+      // Focus tap not supported
+    }
+  };
+
+STEP 2 — Add onTouchEnd to the video element:
+
+Find the <video> element and add:
+  onTouchEnd={handleTapFocus}
+
+STEP 3 — Update the status text to tell user
+to tap to focus.
+
+Find where status is set after camera starts:
+  setStatus("Point at VIN barcode");
+
+Change to:
+  setStatus("Tap screen to focus, then hold still");
+
+STEP 4 — Add a visual tap hint below the 
+targeting box:
+
+Add this below the targeting box div:
+
+  <div
+    className="absolute z-10 text-center"
+    style={{
+      top:       "calc(50% + 60px)",
+      left:      "50%",
+      transform: "translateX(-50%)",
+      width:     "80vw",
+    }}
+  >
+    <p className="text-white/60 text-xs">
+      Tap the barcode to focus
+    </p>
+  </div>
+
+Do not change anything else in the file.
