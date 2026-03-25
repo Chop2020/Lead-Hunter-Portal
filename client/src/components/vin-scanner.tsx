@@ -297,16 +297,15 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
             style={{ display: mode === "snap" ? "none" : "block" }}
           />
 
-          {/* SNAP mode fallback video */}
-          {mode === "snap" && (
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          )}
+          {/* SNAP mode video — always in DOM so videoRef is never null when stream arrives */}
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="absolute inset-0 w-full h-full object-cover"
+            style={{ display: mode === "snap" ? "block" : "none" }}
+          />
 
           {/* Loading spinner while initializing */}
           {mode === "" && (
