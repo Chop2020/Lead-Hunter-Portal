@@ -51,15 +51,34 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
 
     const startSnapMode = () => {
       navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
+        video: {
+          facingMode: "environment",
+          width:      { ideal: 1280 },
+          height:     { ideal: 720  },
+          focusMode:  "continuous",
+          advanced:   [{ focusMode: "continuous" }],
+        } as any,
         audio: false,
       })
-      .then(stream => {
+      .then(async stream => {
         if (!active) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          videoRef.current.play();
+          await videoRef.current.play();
+
+          // Force continuous autofocus on Samsung/Android
+          try {
+            const track = stream.getVideoTracks()[0];
+            const capabilities = track.getCapabilities();
+            if ((capabilities as any).focusMode?.includes("continuous")) {
+              await track.applyConstraints({
+                advanced: [{ focusMode: "continuous" } as any],
+              });
+            }
+          } catch {
+            // Focus control not supported — continue
+          }
         }
         setMode("snap");
         setStatus("Tap SNAP to capture VIN");
