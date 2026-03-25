@@ -83,6 +83,7 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           aspectRatio: { min: 1, max: 2 },
           width:       { min: 640, ideal: 1280, max: 1920 },
           height:      { min: 480, ideal: 720,  max: 1080 },
+          advanced:    [{ focusMode: "continuous" }] as any,
         },
         area: {
           top:    "30%",
