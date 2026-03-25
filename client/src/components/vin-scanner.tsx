@@ -12,6 +12,24 @@ function extractVin(text: string): string | null {
   return null;
 }
 
+// Apply continuous autofocus to a video track — works on Samsung/Android Chrome.
+// Checks capabilities first, then does single-shot → continuous to unstick the lens.
+async function applyAutofocus(track: MediaStreamTrack) {
+  try {
+    const cap = track.getCapabilities() as any;
+    if (!cap?.focusMode) return;
+    if (cap.focusMode.includes("single-shot")) {
+      await (track as any).applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (cap.focusMode.includes("continuous")) {
+      await (track as any).applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+    }
+  } catch {
+    // Focus control not available on this device — ignore
+  }
+}
+
 interface VinScannerProps {
   onScan:  (vin: string) => void;
   onClose: () => void;
@@ -67,18 +85,9 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
 
-          // Force continuous autofocus on Samsung/Android
-          try {
-            const track = stream.getVideoTracks()[0];
-            const capabilities = track.getCapabilities();
-            if ((capabilities as any).focusMode?.includes("continuous")) {
-              await track.applyConstraints({
-                advanced: [{ focusMode: "continuous" } as any],
-              });
-            }
-          } catch {
-            // Focus control not supported — continue
-          }
+          // Apply autofocus via shared helper
+          const track = stream.getVideoTracks()[0];
+          if (track) await applyAutofocus(track);
         }
         setMode("snap");
         setStatus("Tap SNAP to capture VIN");
@@ -152,17 +161,12 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           video.style.top       = "0";
           video.style.left      = "0";
 
-          // Apply continuous autofocus directly to the camera track —
-          // Quagga doesn't pass advanced constraints through reliably
+          // Apply autofocus via shared helper — checks capabilities,
+          // does single-shot → continuous to unstick Samsung/Android lens
           const stream = video.srcObject as MediaStream | null;
           if (stream) {
-            stream.getVideoTracks().forEach(track => {
-              track.applyConstraints({
-                advanced: [{ focusMode: "continuous" } as any],
-              } as any).catch(() => {
-                // Device doesn't support focusMode — silently ignore
-              });
-            });
+            const track = stream.getVideoTracks()[0];
+            if (track) applyAutofocus(track);
           }
         }
         const canvas = scannerRef.current?.querySelector("canvas");
