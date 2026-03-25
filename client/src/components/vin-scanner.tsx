@@ -85,9 +85,18 @@ export function VinScanner({ onScan, onClose }: VinScannerProps) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
 
-          // Apply autofocus via shared helper
-          const track = stream.getVideoTracks()[0];
-          if (track) await applyAutofocus(track);
+          // Force continuous autofocus on Samsung/Android
+          try {
+            const track = stream.getVideoTracks()[0];
+            const capabilities = track.getCapabilities();
+            if ((capabilities as any).focusMode?.includes("continuous")) {
+              await track.applyConstraints({
+                advanced: [{ focusMode: "continuous" } as any],
+              });
+            }
+          } catch {
+            // Focus control not supported — continue
+          }
         }
         setMode("snap");
         setStatus("Tap SNAP to capture VIN");
