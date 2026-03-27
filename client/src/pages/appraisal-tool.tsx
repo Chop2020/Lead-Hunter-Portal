@@ -3321,50 +3321,73 @@ export default function AppraisalTool() {
                       onClick={async () => {
                         setSaturationLoading(true);
                         setRegionalSaturation(null);
+
                         try {
-                          const make = decoded?.make || mmyMake;
+                          const make  = decoded?.make  || mmyMake;
                           const model = decoded?.model || mmyModel;
-                          const yearVal = parseInt(decoded?.year || mmyYear || "0");
+
                           if (!make || !model) {
-                            toast({ title: "Missing vehicle info", description: "Decode a VIN or enter year/make/model first", variant: "destructive" });
+                            toast({
+                              title: "Missing vehicle info",
+                              description: "Decode a VIN or enter make/model first",
+                              variant: "destructive",
+                            });
                             setSaturationLoading(false);
                             return;
                           }
-                          const FL_CITIES = [
-                            { name: "Tampa",        state: "FL" },
-                            { name: "Orlando",      state: "FL" },
-                            { name: "Miami",        state: "FL" },
-                            { name: "Jacksonville", state: "FL" },
-                            { name: "Fort Myers",   state: "FL" },
-                            { name: "Sarasota",     state: "FL" },
-                          ];
-                          const results = await Promise.allSettled(
-                            FL_CITIES.map(city =>
-                              fetch(
-                                `/api/vehicle/local-inventory` +
-                                `?make=${encodeURIComponent(make)}` +
-                                `&model=${encodeURIComponent(model)}` +
-                                (yearVal > 0 ? `&yearMin=${yearVal - 1}&yearMax=${yearVal + 1}` : "") +
-                                `&state=${city.state}` +
-                                `&radius=75`
-                              ).then(r => r.json()).then(data => ({ ...data, city: city.name }))
-                            )
-                          );
-                          const cities = results
-                            .filter(r => r.status === "fulfilled")
-                            .map((r: any) => ({
-                              city:     r.value.city,
-                              count:    r.value.count || 0,
-                              avgPrice: r.value.avgPrice || null,
-                              avgDOM:   r.value.avgDaysOnMarket || null,
-                              pressure: r.value.pressure || "unknown",
-                            }));
-                          const maxCount = Math.max(...cities.map(c => c.count), 1);
-                          const warnings: string[] = [];
-                          cities.forEach(c => { if (c.count > 20) warnings.push(`${c.city}: High supply (${c.count} listings)`); });
-                          setRegionalSaturation({ cities, totalListings: cities.reduce((s, c) => s + c.count, 0), maxCount, warnings, source: "autodev", fetchedAt: new Date().toISOString() });
+
+                          const modelString = `${make} ${model}`.trim();
+
+                          const res = await fetch("/api/regional-saturation", {
+                            method:  "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body:    JSON.stringify({ modelString }),
+                          });
+
+                          if (!res.ok) {
+                            throw new Error(`Server error: ${res.status}`);
+                          }
+
+                          const data = await res.json();
+
+                          const cities = (data.cities || []).map((c: any) => ({
+                            city:     c.city     || c.name || "",
+                            count:    c.count    || c.listings || 0,
+                            avgPrice: c.avgPrice || c.avg_price || null,
+                            avgDOM:   c.avgDOM   || c.avg_dom   || null,
+                            pressure: c.pressure || (
+                              (c.count || 0) <= 3  ? "scarce"    :
+                              (c.count || 0) <= 15 ? "normal"    :
+                              "saturated"
+                            ),
+                          }));
+
+                          const maxCount = Math.max(...cities.map((c: any) => c.count), 1);
+
+                          const warnings: string[] = data.warnings || [];
+                          if (!warnings.length) {
+                            cities.forEach((c: any) => {
+                              if (c.count > 20) {
+                                warnings.push(`${c.city}: High supply (${c.count} listings)`);
+                              }
+                            });
+                          }
+
+                          setRegionalSaturation({
+                            cities,
+                            maxCount,
+                            warnings,
+                            totalListings: cities.reduce((s: number, c: any) => s + c.count, 0),
+                            source:    "regional-saturation",
+                            fetchedAt: new Date().toISOString(),
+                          });
+
                         } catch (err: any) {
-                          toast({ title: "Saturation scan failed", description: err.message, variant: "destructive" });
+                          toast({
+                            title:       "Saturation scan failed",
+                            description: err.message,
+                            variant:     "destructive",
+                          });
                         } finally {
                           setSaturationLoading(false);
                         }

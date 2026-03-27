@@ -1,0 +1,102 @@
+I need to fix the Regional Inventory Heatmap in
+client/src/pages/appraisal-tool.tsx
+
+The frontend calls GET /api/vehicle/local-inventory
+which does not exist. The correct endpoint is
+POST /api/regional-saturation which already works.
+
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+FIX — UPDATE SCAN FL MARKETS BUTTON HANDLER
+═══════════════════════════════════════════════════════════════
+
+Find the Scan FL Markets button handler
+(around line 3341) that does Promise.allSettled
+with multiple fetch calls to /api/vehicle/local-inventory
+
+Replace the entire handler with:
+
+  setSaturationLoading(true);
+  setRegionalSaturation(null);
+
+  try {
+    const make  = decoded?.make  || mmyMake;
+    const model = decoded?.model || mmyModel;
+
+    if (!make || !model) {
+      toast({
+        title: "Missing vehicle info",
+        description: "Decode a VIN or enter make/model first",
+        variant: "destructive",
+      });
+      setSaturationLoading(false);
+      return;
+    }
+
+    const modelString = `${make} ${model}`.trim();
+
+    const res = await fetch("/api/regional-saturation", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({ modelString }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Server error: ${res.status}`);
+    }
+
+    const data = await res.json();
+
+    // Map the existing response format to what
+    // the frontend expects
+    const cities = (data.cities || []).map((c: any) => ({
+      city:     c.city     || c.name || "",
+      count:    c.count    || c.listings || 0,
+      avgPrice: c.avgPrice || c.avg_price || null,
+      avgDOM:   c.avgDOM   || c.avg_dom   || null,
+      pressure: c.pressure || (
+        (c.count || 0) <= 3  ? "scarce"    :
+        (c.count || 0) <= 15 ? "normal"    :
+        "saturated"
+      ),
+    }));
+
+    const maxCount = Math.max(
+      ...cities.map((c: any) => c.count), 1
+    );
+
+    const warnings: string[] = data.warnings || [];
+    if (!warnings.length) {
+      cities.forEach((c: any) => {
+        if (c.count > 20) {
+          warnings.push(
+            `${c.city}: High supply (${c.count} listings)`
+          );
+        }
+      });
+    }
+
+    setRegionalSaturation({
+      cities,
+      maxCount,
+      warnings,
+      totalListings: cities.reduce(
+        (s: number, c: any) => s + c.count, 0
+      ),
+      source:    "regional-saturation",
+      fetchedAt: new Date().toISOString(),
+    });
+
+  } catch (err: any) {
+    toast({
+      title:       "Saturation scan failed",
+      description: err.message,
+      variant:     "destructive",
+    });
+  } finally {
+    setSaturationLoading(false);
+  }
+
+Do not change anything else in the file.
+App must compile with no TypeScript errors.
