@@ -1,0 +1,361 @@
+I need to reorganize the sticky header in
+client/src/pages/appraisal-tool.tsx into two rows:
+
+ROW 1: Hamburger menu area + Title + Action buttons
+ROW 2: Back arrow + Target Profit + Velocity + Max Bid
+
+And adjust page top padding to clear both rows.
+
+Make surgical edits only. Do not rewrite the file.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — REBUILD THE STICKY HEADER AS TWO ROWS
+═══════════════════════════════════════════════════════════════
+
+Find the sticky header outer div (around line 4487
+area — search for data-testid="sticky-header-live-spread"):
+
+  <div className="fixed top-0 left-0 right-0 z-50 
+    border-b bg-background/95 backdrop-blur-sm 
+    print:hidden" ...>
+
+Replace the entire sticky header content with
+this two-row layout:
+
+  <div className="fixed top-0 left-0 right-0 z-50
+    border-b bg-background/95 backdrop-blur-sm
+    print:hidden"
+    data-testid="sticky-header-live-spread"
+  >
+    {/* ROW 1 — Title + Action Buttons */}
+    <div className="max-w-4xl mx-auto px-3 py-1.5
+      flex items-center justify-between
+      border-b border-border/40">
+
+      {/* Left — spacer matching hamburger width */}
+      <div className="w-10 lg:hidden" />
+
+      {/* Center — page title */}
+      <div className="flex items-center gap-1.5">
+        <TrendingUp className="w-3.5 h-3.5 
+          text-primary" />
+        <span className="text-xs font-semibold 
+          text-foreground uppercase tracking-wider">
+          Appraisal Tool
+        </span>
+      </div>
+
+      {/* Right — action buttons */}
+      <div className="flex items-center gap-1 
+        print:hidden">
+        <button
+          onClick={() => window.print()}
+          data-testid="button-print-appraisal"
+          className="w-8 h-8 flex items-center 
+            justify-center rounded-lg
+            text-muted-foreground hover:text-foreground
+            hover:bg-muted/50 transition-colors"
+          title="Print"
+        >
+          <Printer className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={handleSharePdf}
+          data-testid="button-download-pdf"
+          className="w-8 h-8 flex items-center 
+            justify-center rounded-lg
+            text-muted-foreground hover:text-foreground
+            hover:bg-muted/50 transition-colors"
+          title="Save PDF"
+        >
+          <Download className="w-3.5 h-3.5" />
+        </button>
+
+        {decoded && hasValuation && (
+          <button
+            onClick={handleSaveAppraisal}
+            disabled={saveMutation.isPending}
+            data-testid="button-save-appraisal"
+            className="w-8 h-8 flex items-center 
+              justify-center rounded-lg
+              text-muted-foreground hover:text-primary
+              hover:border-primary/40 hover:bg-primary/5
+              transition-colors"
+            title="Save Appraisal"
+          >
+            {saveMutation.isPending
+              ? <Loader2 className="w-3.5 h-3.5 
+                  animate-spin" />
+              : <Bookmark className="w-3.5 h-3.5" />
+            }
+          </button>
+        )}
+
+        {decoded && hasValuation && (
+          <button
+            onClick={() => setShowShareDialog(true)}
+            data-testid="button-share-appraisal"
+            className="w-8 h-8 flex items-center 
+              justify-center rounded-lg
+              text-muted-foreground hover:text-foreground
+              hover:bg-muted/50 transition-colors"
+            title="Share"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+
+    {/* ROW 2 — Back + Live Spread Data */}
+    <div className="max-w-4xl mx-auto px-3 py-1.5
+      flex items-center gap-3">
+
+      {/* Back arrow */}
+      <Link href="/">
+        <button className="w-8 h-8 flex items-center
+          justify-center rounded-lg
+          text-muted-foreground hover:text-foreground
+          hover:bg-muted/50 transition-colors shrink-0">
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+      </Link>
+
+      {/* Live spread stats — flex wrap on small screens */}
+      <div className="flex items-center gap-4
+        sm:gap-6 flex-1 flex-wrap">
+
+        {/* Target Profit */}
+        {decoded && (
+          <div className="flex items-center gap-1">
+            <span className="text-[10px] 
+              text-muted-foreground uppercase 
+              tracking-wider">
+              Target
+            </span>
+            <span className="text-xs
+              text-muted-foreground">$</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={bidTargetProfitStr}
+              onChange={e => {
+                const raw = e.target.value
+                  .replace(/[^0-9]/g, "");
+                setBidTargetProfitStr(e.target.value);
+                if (raw === "" || raw === "0") {
+                  setBidTargetProfit(0);
+                  return;
+                }
+                const val = parseInt(raw);
+                if (!isNaN(val)) {
+                  handleTargetProfitChange(val);
+                }
+              }}
+              onFocus={e => e.target.select()}
+              onBlur={() => {
+                if (!bidTargetProfitStr || 
+                    bidTargetProfitStr === "0") {
+                  setBidTargetProfitStr("0");
+                  setBidTargetProfit(0);
+                } else {
+                  setBidTargetProfitStr(
+                    String(bidTargetProfit)
+                  );
+                }
+              }}
+              className={`w-16 text-center font-bold 
+                font-mono text-sm bg-transparent 
+                border-b-2 outline-none 
+                transition-colors ${
+                bidTargetProfit >= 2000
+                  ? "text-emerald-400 border-emerald-500/40"
+                  : bidTargetProfit >= 1000
+                  ? "text-amber-400 border-amber-500/40"
+                  : "text-red-400 border-red-500/40"
+              }`}
+              data-testid="input-header-target-profit"
+            />
+          </div>
+        )}
+
+        {/* Velocity score */}
+        {velocityData && (
+          <div className="flex items-center gap-1.5"
+            data-testid="header-vscore">
+            <div className="relative w-7 h-7">
+              <svg viewBox="0 0 120 120"
+                className="w-full h-full -rotate-90">
+                <circle cx="60" cy="60" r="50"
+                  fill="none" stroke="currentColor"
+                  strokeWidth="12"
+                  className="text-muted/30" />
+                <circle cx="60" cy="60" r="50"
+                  fill="none"
+                  strokeWidth="12"
+                  strokeDasharray={`${
+                    (velocityData.velocityScore / 10)
+                    * 314
+                  } 314`}
+                  className={
+                    velocityData.velocityScore <= 3
+                      ? "text-emerald-400"
+                      : velocityData.velocityScore <= 7
+                      ? "text-amber-400"
+                      : "text-red-400"
+                  }
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="absolute inset-0 flex 
+                items-center justify-center 
+                text-[9px] font-bold">
+                {velocityData.velocityScore}
+              </span>
+            </div>
+            <span className="text-[10px] 
+              text-muted-foreground">V</span>
+          </div>
+        )}
+
+        {/* Max Bid */}
+        <div className="flex flex-col items-start">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] 
+              text-muted-foreground uppercase 
+              tracking-wider">
+              Max Bid
+            </span>
+            <span
+              data-testid="text-header-max-bid"
+              className="text-sm font-bold font-mono
+                text-cyan-400"
+            >
+              {_auctionBidResult.maxBid > 0
+                ? `$${_auctionBidResult.maxBid
+                    .toLocaleString()}`
+                : "—"
+              }
+            </span>
+          </div>
+          {adjustedLow > 0 &&
+           (effectiveValues.wholesale - adjustedLow)
+           > 1000 && (
+            <div className="text-[10px] text-red-400/70">
+              -{(effectiveValues.wholesale - adjustedLow)
+                .toLocaleString()} deductions
+            </div>
+          )}
+        </div>
+
+        {/* True Profit — desktop only */}
+        {_auctionDailyHolding > 0 &&
+         velocityData?.daysToBreakeven && (
+          <div className="hidden sm:flex flex-col
+            items-start">
+            <span className="text-[10px] 
+              text-muted-foreground uppercase 
+              tracking-wider">
+              True Profit
+            </span>
+            <span className={`text-sm font-bold 
+              font-mono ${
+              _auctionTrueProfitAfterHolding >= 
+                bidTargetProfit
+                ? "text-emerald-400"
+                : _auctionTrueProfitAfterHolding >= 0
+                ? "text-amber-400"
+                : "text-red-400"
+            }`}>
+              {_auctionTrueProfitAfterHolding >= 0
+                ? `+$${_auctionTrueProfitAfterHolding
+                    .toLocaleString()}`
+                : `-$${Math.abs(
+                    _auctionTrueProfitAfterHolding
+                  ).toLocaleString()}`
+              }
+            </span>
+            <span className="text-[10px] 
+              text-muted-foreground">
+              after {_auctionDaysToTurn}d
+            </span>
+          </div>
+        )}
+
+      </div>
+    </div>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ADJUST PAGE TOP PADDING
+═══════════════════════════════════════════════════════════════
+
+Find line 1936 — the main content wrapper:
+  <div className="max-w-4xl mx-auto px-3 sm:px-4 
+    py-4 sm:py-8 pb-24 space-y-6 pt-14">
+
+The two-row sticky header is approximately 88px tall
+(row 1 ~40px + row 2 ~48px).
+
+Change pt-14 (56px) to pt-24 (96px):
+
+  <div className="max-w-4xl mx-auto px-3 sm:px-4
+    py-4 sm:py-8 pb-24 space-y-6 pt-24">
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — REMOVE OLD ACTION BUTTONS FROM PAGE BODY
+═══════════════════════════════════════════════════════════════
+
+The original page header at lines 1937-1980 had
+Print/PDF/Save/Share buttons in the page body.
+After Step 1 these may still exist in the body
+since we only deleted the title in a previous prompt.
+
+Search for any remaining Print/PDF/Save/Share buttons
+in the page BODY (not in the sticky header).
+They will be near lines 1937-1980 area.
+
+If any exist DELETE them — they are now in the
+sticky header.
+
+If they were already deleted in a previous prompt
+skip this step.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+
+LAYOUT ON S21+ PHONE:
+Row 1 height: ~40px
+  [space] | Appraisal Tool | [Print][PDF][Save][Share]
+
+Row 2 height: ~48px  
+  [←] | Target $2,000 | V[ring] | Max Bid $22,075
+
+Total sticky height: ~88px
+Page content starts at pt-24 (96px) — 8px breathing room
+
+MOBILE BEHAVIOR:
+- Hamburger menu button is fixed at top-2.5 left-2.5
+  z-[200] — it sits ABOVE row 1 in z-order
+  Row 1 left spacer (w-10) prevents title from
+  overlapping the hamburger button
+- All action buttons are 32×32px minimum tap target
+- Target input selects all text on focus for easy edit
+- On screens < 640px True Profit is hidden (hidden sm:block)
+  keeping row 2 clean on small phones
+
+PRINT BEHAVIOR:
+- Both rows have print:hidden
+- Print-only title div at top of page body shows
+  "Vehicle Appraisal Report" header when printing
