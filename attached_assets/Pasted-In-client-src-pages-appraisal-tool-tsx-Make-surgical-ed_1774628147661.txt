@@ -1,0 +1,95 @@
+In client/src/pages/appraisal-tool.tsx
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — USE MMR AS FALLBACK FOR netProfit IN spreadCalcs
+═══════════════════════════════════════════════════════════════
+
+Find line 864 in spreadCalcs memo:
+  const netProfit = bestExit > 0 && landedCost > 0
+    ? bestExit - landedCost - recon
+    : null;
+
+Change to:
+  // Use best retail offer if available
+  // Fall back to MMR retail estimate so verdict
+  // always has a number to work with
+  const retailEstimate = bestExit > 0
+    ? bestExit
+    : effectiveValues?.retail || 0;
+
+  const netProfit = retailEstimate > 0 && landedCost > 0
+    ? retailEstimate - landedCost - recon
+    : retailEstimate > 0 && adjMmr > 0
+    ? retailEstimate - adjMmr - recon
+    : effectiveValues?.retail > 0
+    ? effectiveValues.retail -
+      (effectiveValues.wholesale || 0) - recon
+    : null;
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — USE MMR AS FALLBACK FOR strategyMapData
+═══════════════════════════════════════════════════════════════
+
+Find line 1320 in strategyMapData memo:
+  if (!velocityData || !spreadCalcs.adjMmr
+       || spreadCalcs.adjMmr <= 0) return null;
+
+Change to:
+  // Use adjMmr if set, fall back to MMR wholesale
+  const baseValue = spreadCalcs.adjMmr > 0
+    ? spreadCalcs.adjMmr
+    : effectiveValues?.wholesale || 0;
+
+  if (!velocityData || baseValue <= 0) return null;
+
+Then find every reference to adjMmr inside
+strategyMapData memo and replace with baseValue:
+  const { adjMmr, landedCost } = spreadCalcs;
+  
+Change to:
+  const adjMmr    = baseValue;
+  const landedCost = spreadCalcs.landedCost || 
+    effectiveValues?.wholesale || 0;
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — UPDATE VERDICT SIGNALS TO USE MMR DATA
+═══════════════════════════════════════════════════════════════
+
+Find the verdictSignals object (line 2400):
+  netProfit: spreadCalcs?.netProfit ?? null,
+
+Change to:
+  // Use spreadCalcs profit or derive from MMR
+  netProfit: spreadCalcs?.netProfit ??
+    (effectiveValues?.retail > 0 &&
+     effectiveValues?.wholesale > 0
+      ? effectiveValues.retail -
+        effectiveValues.wholesale
+      : null),
+
+This gives the verdict a number to work with
+immediately after decode using the simple
+retail minus wholesale spread as a proxy
+for profit potential.
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- effectiveValues is accessible in both
+  spreadCalcs memo scope and verdictSignals scope
+  Verify before using it
+
+VALIDATION:
+1. Decode a VIN — verdict banner shows immediately
+   showing CONSIDER or BUY without needing to
+   enter mileage or fetch Carvana/CarMax
+2. Enter mileage — verdict may update
+3. Fetch Carvana/CarMax — verdict updates with
+   real profit numbers
+4. ADJ MMR entered — verdict updates based on
+   real spread calculation

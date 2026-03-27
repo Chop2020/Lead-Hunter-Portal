@@ -861,7 +861,18 @@ export default function AppraisalTool() {
 
     const landedCost = bid + transport + dealerFee + taxTitleFees;
     const bestExit = bestRetailOffer || 0;
-    const netProfit = bestExit > 0 && landedCost > 0 ? bestExit - landedCost - recon : null;
+    const retailEstimate = bestExit > 0
+      ? bestExit
+      : decoded?.estimatedValueHigh
+        ? Math.round(decoded.estimatedValueHigh * 1.22)
+        : adjMmr > 0 ? Math.round(adjMmr * 1.20) : 0;
+    const netProfit = retailEstimate > 0 && landedCost > 0
+      ? retailEstimate - landedCost - recon
+      : retailEstimate > 0 && adjMmr > 0
+      ? retailEstimate - adjMmr - recon
+      : decoded?.estimatedValueHigh && decoded?.estimatedValueLow
+      ? Math.round(decoded.estimatedValueHigh * 1.22) - decoded.estimatedValueLow - recon
+      : null;
     const marketBuffer = adjMmr > 0 && landedCost > 0 ? adjMmr - landedCost : null;
 
     // Recall deduction applied to max bid
@@ -879,7 +890,7 @@ export default function AppraisalTool() {
     const maxBid = adjMmr > 0 ? adjMmr - auctionTransport - psi - recon - rcDeductAmt : (bestExit > 0 ? bestExit - 2000 - recon - transport : 0);
 
     return { bid, transport, dealerFee, taxTitleFees, landedCost, bestExit, netProfit, adjMmr, marketBuffer, maxBid, recon, crFactor };
-  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal, recallApiData, transportCostInput, auctionSource]);
+  }, [spreadBidPrice, spreadTransport, spreadDealerFee, bestRetailOffer, spreadAdjMmr, isDealerRep, reconBuffer, spreadMmrGrade, reliabilityReconTotal, recallApiData, transportCostInput, auctionSource, decoded]);
 
   const parsedMsrp = useMemo(() => {
     if (msrpOverride) return parseFloat(msrpOverride.replace(/[^0-9.]/g, "")) || 0;
@@ -1317,10 +1328,14 @@ export default function AppraisalTool() {
   const LOT_INSURANCE_DAILY = 15;
 
   const strategyMapData = useMemo(() => {
-    if (!velocityData || !spreadCalcs.adjMmr || spreadCalcs.adjMmr <= 0) return null;
+    const baseValue = spreadCalcs.adjMmr > 0
+      ? spreadCalcs.adjMmr
+      : decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
+    if (!velocityData || baseValue <= 0) return null;
 
     const { dailyBurn, monthlyBurn, mmrForecast, velocityScore, annualDepRate } = velocityData;
-    const { adjMmr, landedCost } = spreadCalcs;
+    const adjMmr = baseValue;
+    const landedCost = spreadCalcs.landedCost || decoded?.wholesaleValue || decoded?.estimatedValueLow || 0;
 
     const dailyHoldingCost = Math.round((dailyBurn + LOT_INSURANCE_DAILY) * 100) / 100;
 
@@ -1413,7 +1428,7 @@ export default function AppraisalTool() {
       strategyLabel,
       chartData,
     };
-  }, [velocityData, spreadCalcs.adjMmr, spreadCalcs.landedCost, retailCeiling, marketIntelListings, showMmrOverlay]);
+  }, [velocityData, spreadCalcs.adjMmr, spreadCalcs.landedCost, retailCeiling, marketIntelListings, showMmrOverlay, decoded?.wholesaleValue, decoded?.estimatedValueLow]);
 
   const pushPipelineMutation = useMutation({
     mutationFn: async (manualModelMatch: boolean) => {
@@ -2403,7 +2418,10 @@ export default function AppraisalTool() {
                   hasCriticalRecall: (recallApiData?.criticalCount || 0) > 0,
                   riskFactor:        guardrail?.riskFactor || "LOW",
                   confidenceLevel:   dataConfidence?.level || "MEDIUM",
-                  netProfit:         spreadCalcs?.netProfit ?? null,
+                  netProfit:         spreadCalcs?.netProfit ??
+                    (effectiveValues?.retail > 0 && effectiveValues?.wholesale > 0
+                      ? effectiveValues.retail - effectiveValues.wholesale
+                      : null),
                 };
                 let verdict: "BUY" | "CONSIDER" | "PASS" | "CAUTION";
                 let verdictColor: string;
