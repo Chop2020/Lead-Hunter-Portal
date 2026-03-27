@@ -82,9 +82,23 @@ export default function QuickScan() {
       if (data.success || data.make || data.year) {
         decodingRef.current = true;
         setYear(String(data.year || ""));
-        setMake(data.make || "");
-        setModel(data.model || "");
-        setTrim(data.trim || "");
+        // Normalize NHTSA casing to match VEHICLE_MAKES list
+        // NHTSA returns "TOYOTA" but list has "Toyota"
+        const normMake = VEHICLE_MAKES.find(
+          m => m.toLowerCase() === (data.make || "").toLowerCase()
+        ) || data.make || "";
+
+        const normModel = getModelsForMake(normMake).find(
+          m => m.toLowerCase() === (data.model || "").toLowerCase()
+        ) || data.model || "";
+
+        const normTrim = getTrimsForModel(normModel).find(
+          t => t.toLowerCase() === (data.trim || "").toLowerCase()
+        ) || data.trim || "";
+
+        setMake(normMake);
+        setModel(normModel);
+        setTrim(normTrim);
         setMode("manual");
         // Use setTimeout to reset flag AFTER React
         // has finished processing all state updates
