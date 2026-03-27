@@ -464,7 +464,37 @@ export default function AppraisalTool() {
   });
   const [prefillApplied, setPrefillApplied] = useState(s?.prefillApplied ?? false);
   const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
-  const [bidTargetProfit, setBidTargetProfit] = useState(s?.bidTargetProfit ?? "2000");
+
+  // Get saved target profit for this vehicle type
+  const getSavedTargetProfit = (vType: string): number => {
+    try {
+      const saved = localStorage.getItem(`targetProfit_${vType}`);
+      return saved ? parseInt(saved) : 2000;
+    } catch {
+      return 2000;
+    }
+  };
+
+  const [bidTargetProfit, setBidTargetProfit] = useState<number>(
+    parseInt(s?.bidTargetProfit || "2000") || 2000
+  );
+
+  // Update target profit when vehicle type changes
+  useEffect(() => {
+    if (!decoded) return;
+    const vType = decoded.vehicleType || decoded.bodyStyle || "default";
+    const saved = getSavedTargetProfit(vType);
+    setBidTargetProfit(saved);
+  }, [decoded?.vehicleType, decoded?.bodyStyle]);
+
+  // Save target profit when it changes (persisted per vehicle type)
+  const handleTargetProfitChange = (value: number) => {
+    setBidTargetProfit(value);
+    try {
+      const vType = decoded?.vehicleType || decoded?.bodyStyle || "default";
+      localStorage.setItem(`targetProfit_${vType}`, String(value));
+    } catch {}
+  };
   const [hammerPriceInput, setHammerPriceInput] = useState(s?.hammerPriceInput ?? "");
   const [transportCostInput, setTransportCostInput] = useState<string>(s?.transportCostInput ?? "600");
   const [holdingDaysOverride, setHoldingDaysOverride] = useState<number | null>(null);
@@ -562,7 +592,7 @@ export default function AppraisalTool() {
     setLeadTitle(null);
     setPrefillApplied(false);
     setAuctionSource("hibid");
-    setBidTargetProfit("2000");
+    setBidTargetProfit(2000);
     setHammerPriceInput("");
     setSpreadBidPrice("");
     setSpreadTransport("150");
@@ -1441,7 +1471,7 @@ export default function AppraisalTool() {
   const handleSaveAppraisal = () => {
     if (!decoded) return;
     const ws = effectiveValues.wholesale || decoded.wholesaleValue || decoded.estimatedValueLow || 0;
-    const bidCalc = calculateMaxBid(adjustedLow > 500 ? adjustedLow : ws, auctionSource, parseInt(bidTargetProfit) || 2000);
+    const bidCalc = calculateMaxBid(adjustedLow > 500 ? adjustedLow : ws, auctionSource, bidTargetProfit);
     // Compute deal verdict for save
     const saveVelocityScore = velocityData?.velocityScore || 5;
     const saveStrategyColor = strategyMapData?.strategy || "YELLOW";
@@ -1476,7 +1506,7 @@ export default function AppraisalTool() {
       buyerPremium: bidCalc.buyerPremium,
       transportCost: TRANSPORT_BUFFER,
       psiCost: PSI_FEE,
-      targetProfit: parseInt(bidTargetProfit) || 2000,
+      targetProfit: bidTargetProfit,
       historyDeductionPct: historyDeductions.totalPct,
       conditionDeductionAmt: totalRepairDeductions,
       reliabilityDeductionAmt: reliabilityReconTotal,
@@ -1871,7 +1901,7 @@ export default function AppraisalTool() {
   const _auctionWsVal = (adjustedLow !== null && adjustedLow > 0)
     ? adjustedLow
     : effectiveValues.wholesale || 0;
-  const _auctionTp = parseInt(bidTargetProfit) || 2000;
+  const _auctionTp = bidTargetProfit;
   const _auctionBidResult = _auctionWsVal > 0
     ? calculateMaxBid(_auctionWsVal, auctionSource, _auctionTp, _auctionTransportAmt, reliabilityReconTotal || 0, _auctionSourcePsiFee)
     : { maxBid: 0, buyerPremium: 0, premiumLabel: "", premiumRate: 0, transportBuffer: 0, psiFee: 0, targetProfit: 0, totalDeductions: 0 };
@@ -2447,15 +2477,15 @@ export default function AppraisalTool() {
                 } else if (verdictSignals.riskFactor === "CRITICAL" || verdictSignals.riskFactor === "HIGH") {
                   verdict = "CAUTION"; verdictColor = "border-red-500/40 bg-red-500/10";
                   verdictReason = "High risk vehicle — cash/wholesale buyers only";
-                } else if (verdictSignals.strategyColor === "RED" || verdictSignals.netProfit < 500) {
+                } else if (verdictSignals.strategyColor === "RED" || verdictSignals.netProfit < bidTargetProfit * 0.25) {
                   verdict = "PASS"; verdictColor = "border-red-500/30 bg-red-500/5";
-                  verdictReason = "Numbers don't work at current price";
-                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit >= 2000 && verdictSignals.velocityScore >= 6) {
+                  verdictReason = `Net profit below $${Math.round(bidTargetProfit * 0.25).toLocaleString()} — numbers don't work`;
+                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit >= bidTargetProfit && verdictSignals.velocityScore >= 6) {
                   verdict = "BUY"; verdictColor = "border-emerald-500/40 bg-emerald-500/10";
-                  verdictReason = "Strong deal — good margins and fast-moving";
+                  verdictReason = `Meets $${bidTargetProfit.toLocaleString()} target — good margins and fast-moving`;
                 } else {
                   verdict = "CONSIDER"; verdictColor = "border-amber-500/30 bg-amber-500/10";
-                  verdictReason = "Viable deal — negotiate if possible";
+                  verdictReason = `Below $${bidTargetProfit.toLocaleString()} target — negotiate if possible`;
                 }
                 return (
                   <div className={`rounded-lg border p-3 mb-4 ${verdictColor}`} data-testid="section-deal-verdict">
@@ -4020,11 +4050,17 @@ export default function AppraisalTool() {
                           <Input
                             data-testid="input-target-profit"
                             placeholder="2000"
-                            value={bidTargetProfit}
-                            onChange={(e) => setBidTargetProfit(e.target.value.replace(/[^0-9]/g, ""))}
+                            value={String(bidTargetProfit)}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value);
+                              if (!isNaN(val) && val >= 0) {
+                                handleTargetProfitChange(val);
+                              }
+                            }}
                             className="pl-9 text-sm"
                           />
                         </div>
+                        <p className="text-[10px] text-muted-foreground mt-1">↑ Also adjustable in the header above</p>
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Market Value (Wholesale)</label>
@@ -4439,6 +4475,40 @@ export default function AppraisalTool() {
                     : "\u2014"}
                 </span>
               </div>
+              {/* Target Profit Input */}
+              {decoded && (
+                <div className="text-center">
+                  <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">
+                    Target
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-xs text-muted-foreground">$</span>
+                    <input
+                      type="number"
+                      value={bidTargetProfit}
+                      onChange={e => {
+                        const val = parseInt(e.target.value);
+                        if (!isNaN(val) && val >= 0) {
+                          handleTargetProfitChange(val);
+                        }
+                      }}
+                      onFocus={e => e.target.select()}
+                      className={`w-20 text-center font-bold font-mono text-sm bg-transparent border-b-2 outline-none transition-colors ${
+                        bidTargetProfit >= 2000
+                          ? "text-emerald-400 border-emerald-500/40"
+                          : bidTargetProfit >= 1000
+                          ? "text-amber-400 border-amber-500/40"
+                          : "text-red-400 border-red-500/40"
+                      }`}
+                      min="0"
+                      max="50000"
+                      step="500"
+                      inputMode="numeric"
+                      data-testid="input-header-target-profit"
+                    />
+                  </div>
+                </div>
+              )}
               {velocityData && (
                 <div className="flex items-center gap-1.5" data-testid="header-vscore">
                   <div className="relative w-7 h-7">

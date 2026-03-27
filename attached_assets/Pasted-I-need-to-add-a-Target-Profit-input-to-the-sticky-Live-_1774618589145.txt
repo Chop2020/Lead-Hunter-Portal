@@ -1,0 +1,265 @@
+I need to add a Target Profit input to the sticky
+Live Spread header in the Appraisal Tool.
+
+FILE: client/src/pages/appraisal-tool.tsx
+Read the full file before making any changes.
+Make surgical edits only.
+
+CONTEXT:
+- Sticky header is around line 3933
+- bidTargetProfit state already exists
+- spreadCalcs memo already uses bidTargetProfit
+- Deal verdict IIFE already uses spreadCalcs.netProfit
+- Vehicle type is available from decoded.bodyStyle
+  or vType variable
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — PERSIST TARGET PROFIT PER VEHICLE TYPE
+═══════════════════════════════════════════════════════════════
+
+Find the bidTargetProfit state declaration.
+It currently looks something like:
+  const [bidTargetProfit, setBidTargetProfit] = 
+    useState(2000);
+
+Replace with:
+
+  // Get saved target profit for this vehicle type
+  const getSavedTargetProfit = (vType: string): number => {
+    try {
+      const saved = localStorage.getItem(
+        `targetProfit_${vType}`
+      );
+      return saved ? parseInt(saved) : 2000;
+    } catch {
+      return 2000;
+    }
+  };
+
+  const [bidTargetProfit, setBidTargetProfit] = 
+    useState<number>(2000);
+
+  // Update target profit when vehicle type changes
+  useEffect(() => {
+    if (!decoded) return;
+    const vType = decoded.vehicleType
+      || decoded.bodyStyle
+      || "default";
+    const saved = getSavedTargetProfit(vType);
+    setBidTargetProfit(saved);
+  }, [decoded?.vehicleType, decoded?.bodyStyle]);
+
+  // Save target profit when it changes
+  const handleTargetProfitChange = (value: number) => {
+    setBidTargetProfit(value);
+    try {
+      const vType = decoded?.vehicleType
+        || decoded?.bodyStyle
+        || "default";
+      localStorage.setItem(
+        `targetProfit_${vType}`,
+        String(value)
+      );
+    } catch {}
+  };
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ADD TARGET PROFIT TO STICKY HEADER
+═══════════════════════════════════════════════════════════════
+
+Find the sticky Live Spread header (around line 3933).
+It currently shows:
+  Live Spread | Net Profit | Max Bid
+
+Update to show four items:
+  Live Spread | Net Profit | Target | Max Bid
+
+Find the Net Profit display section in the sticky header.
+After it add the Target Profit input:
+
+  {/* Target Profit Input */}
+  {decoded && (
+    <div className="text-center">
+      <div className="text-[10px] text-muted-foreground 
+        uppercase tracking-wider mb-0.5">
+        Target
+      </div>
+      <div className="flex items-center gap-1">
+        <span className="text-xs text-muted-foreground">
+          $
+        </span>
+        <input
+          type="number"
+          value={bidTargetProfit}
+          onChange={e => {
+            const val = parseInt(e.target.value);
+            if (!isNaN(val) && val >= 0) {
+              handleTargetProfitChange(val);
+            }
+          }}
+          onFocus={e => e.target.select()}
+          className={`w-20 text-center font-bold font-mono
+            text-sm bg-transparent border-b-2 
+            outline-none transition-colors
+            ${bidTargetProfit >= 2000
+              ? "text-emerald-400 border-emerald-500/40"
+              : bidTargetProfit >= 1000
+              ? "text-amber-400 border-amber-500/40"
+              : "text-red-400 border-red-500/40"
+            }`}
+          min="0"
+          max="50000"
+          step="500"
+          inputMode="numeric"
+        />
+      </div>
+    </div>
+  )}
+
+Place this BETWEEN the Net Profit display and
+the Max Bid display in the sticky header.
+
+Only show when decoded is not null — no point
+showing a profit target on an empty appraisal.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — WIRE DEAL VERDICT TO TARGET PROFIT
+═══════════════════════════════════════════════════════════════
+
+Find the Deal Verdict IIFE (around line 2427).
+It currently checks:
+  signals.netProfit >= 2000
+
+Update ALL hardcoded profit thresholds to use
+bidTargetProfit instead:
+
+Find:
+  signals.netProfit >= 2000 &&
+  signals.velocityScore >= 6
+
+Change to:
+  signals.netProfit >= bidTargetProfit &&
+  signals.velocityScore >= 6
+
+Find:
+  signals.netProfit < 500
+
+Change to:
+  signals.netProfit < bidTargetProfit * 0.25
+
+Find the BUY verdict condition and update:
+  verdict      = "BUY";
+  verdictReason = "Strong deal — good margins and fast-moving";
+
+Change reason to show the target:
+  verdictReason = `Meets $${
+    bidTargetProfit.toLocaleString()
+  } target — good margins and fast-moving`;
+
+Find the PASS verdict condition reason:
+  verdictReason = "Numbers don't work at current price";
+
+Change to:
+  verdictReason = `Net profit below $${
+    Math.round(bidTargetProfit * 0.25).toLocaleString()
+  } — numbers don't work`;
+
+Find the CONSIDER verdict reason:
+  verdictReason = "Viable deal — negotiate if possible";
+
+Change to:
+  verdictReason = `Below $${
+    bidTargetProfit.toLocaleString()
+  } target — negotiate if possible`;
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — UPDATE EXISTING TARGET PROFIT INPUT
+IN AUCTION BID CALCULATOR
+═══════════════════════════════════════════════════════════════
+
+The auction bid calculator already has a Target Profit
+input. Now that we have one in the sticky header we
+need to make sure they stay in sync.
+
+Find the Target Profit input in the auction bid
+calculator section. It currently uses bidTargetProfit
+state with its own onChange.
+
+Update its onChange to use handleTargetProfitChange:
+
+  onChange={e => {
+    const val = parseInt(e.target.value);
+    if (!isNaN(val) && val >= 0) {
+      handleTargetProfitChange(val);
+    }
+  }}
+
+Add a note below it:
+  <p className="text-[10px] text-muted-foreground mt-1">
+    ↑ Also adjustable in the header above
+  </p>
+
+This keeps both inputs in sync — changing one
+updates the other automatically since they share
+the same state.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — UPDATE SPREADCALCS TO USE handleTargetProfitChange
+═══════════════════════════════════════════════════════════════
+
+Find the spreadCalcs memo deps array.
+Make sure bidTargetProfit is in the deps array
+so it recalculates every time target profit changes.
+
+The memo should already have bidTargetProfit in deps
+since it uses it — verify and add if missing.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality must be preserved
+
+BEHAVIOR VALIDATION:
+1. Decode a VIN — sticky header shows 4 items:
+   Live Spread | Net Profit | Target: $2,000 | Max Bid
+
+2. Change Target from $2,000 to $500:
+   - Max Bid increases immediately
+   - Net Profit display updates
+   - Deal Verdict banner updates
+   - All values recalculate in real time
+   - No page reload needed
+
+3. Change Target from $500 to $5,000:
+   - Max Bid decreases immediately
+   - Deal Verdict may change from BUY to CONSIDER
+   - Reason text shows the $5,000 target
+
+4. Decode a Truck (Tacoma) — set target to $3,000
+   Close appraisal, decode a Sedan (Accord)
+   Target should reset to $2,000 (sedan default)
+   Go back to Tacoma decode
+   Target should restore to $3,000
+
+5. The input in the auction bid calculator and
+   the input in the sticky header must always
+   show the same value — they share the same state
+
+6. Input should be easy to tap on S21+ phone
+   The w-20 width gives enough tap target
+   onFocus selects all text for easy replacement
+
+7. Color coding:
+   ≥ $2,000 → emerald (healthy target)
+   ≥ $1,000 → amber (tight but viable)
+   < $1,000 → red (low margin warning)
