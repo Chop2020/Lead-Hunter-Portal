@@ -4433,15 +4433,6 @@ export default function AppraisalTool() {
 
             {/* CENTER — Live spread stats */}
             <div className="flex items-center gap-3 sm:gap-5 flex-1 justify-center flex-wrap">
-              {/* Net Profit */}
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Net Profit</span>
-                <span data-testid="text-header-net-profit" className={`text-xl font-bold tabular-nums ${spreadCalcs.netProfit !== null && spreadCalcs.netProfit >= 0 ? "text-green-400" : spreadCalcs.netProfit !== null ? "text-red-400" : "text-muted-foreground"}`}>
-                  {spreadCalcs.netProfit !== null
-                    ? `${spreadCalcs.netProfit >= 0 ? "+" : "-"}$${Math.abs(spreadCalcs.netProfit).toLocaleString()}`
-                    : "\u2014"}
-                </span>
-              </div>
               {/* Target Profit Input */}
               {decoded && (
                 <div className="text-center">
