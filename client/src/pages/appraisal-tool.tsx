@@ -4588,6 +4588,17 @@ export default function AppraisalTool() {
               </div>
             )}
           </div>
+
+          {decoded && (
+            <button
+              onClick={handleClearAppraisal}
+              className="w-8 h-8 flex items-center justify-center rounded-lg shrink-0 text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
+              title="Clear appraisal"
+              data-testid="button-clear-appraisal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
