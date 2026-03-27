@@ -86,7 +86,11 @@ export default function QuickScan() {
         setModel(data.model || "");
         setTrim(data.trim || "");
         setMode("manual");
-        decodingRef.current = false;
+        // Use setTimeout to reset flag AFTER React
+        // has finished processing all state updates
+        setTimeout(() => {
+          decodingRef.current = false;
+        }, 500);
         toast({ title: "VIN decoded", description: `${data.year || ""} ${data.make || ""} ${data.model || ""}`.trim() });
       } else {
         throw new Error(data.message || data.error || "VIN not found");
