@@ -1933,79 +1933,11 @@ export default function AppraisalTool() {
       {showScanner && (
         <VinScanner onScan={handleScanResult} onClose={() => setShowScanner(false)} />
       )}
-      <div className={`max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-8 pb-24 space-y-6 ${decoded ? 'pt-16' : ''}`}>
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <Link href="/">
-              <Button size="icon" variant="ghost" data-testid="button-back-home">
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-            </Link>
-            <div className="space-y-1">
-              <h1 data-testid="text-appraisal-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
-                <Car className="w-6 h-6 text-primary" />
-                Appraisal Tool
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                Search by VIN or Make / Model / Year to estimate value
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 print:hidden">
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="button-print-appraisal"
-              onClick={() => window.print()}
-            >
-              <Printer className="w-4 h-4 mr-1.5" />
-              <span className="hidden sm:inline">Print</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="button-download-pdf"
-              onClick={() => {
-                const title = decoded
-                  ? `${decoded.year || ""} ${decoded.make || ""} ${decoded.model || ""} Appraisal`.trim()
-                  : "Vehicle Appraisal";
-                document.title = title;
-                window.print();
-                setTimeout(() => { document.title = "Appraisal Tool | Lead Hunter"; }, 1000);
-              }}
-            >
-              <Download className="w-4 h-4 mr-1.5" />
-              <span className="hidden sm:inline">Save PDF</span>
-            </Button>
-            {decoded && hasValuation && (
-              <Button
-                size="sm"
-                variant="default"
-                data-testid="button-save-appraisal"
-                onClick={handleSaveAppraisal}
-                disabled={saveMutation.isPending}
-              >
-                {saveMutation.isPending ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Bookmark className="w-4 h-4 mr-1.5" />}
-                <span className="hidden sm:inline">Save</span>
-              </Button>
-            )}
-            <Link href="/saved-appraisals">
-              <Button size="sm" variant="ghost" data-testid="button-view-saved-appraisals">
-                <Bookmark className="w-4 h-4 mr-1.5" />
-                <span className="hidden sm:inline">Saved</span>
-              </Button>
-            </Link>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="button-clear-appraisal"
-              onClick={handleClearAppraisal}
-              className="text-red-500 hover:text-red-600 hover:bg-red-500/10"
-            >
-              <Trash2 className="w-4 h-4 mr-1.5" />
-              <span className="hidden sm:inline">Clear</span>
-            </Button>
-          </div>
+      <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-8 pb-24 space-y-6 pt-14">
+        {/* Print only header — hidden on screen */}
+        <div className="hidden print:block mb-6">
+          <h1 className="text-2xl font-bold">Vehicle Appraisal Report</h1>
+          <p className="text-muted-foreground text-sm mt-1">Generated {new Date().toLocaleDateString()}</p>
         </div>
 
         {prefillApplied && (
@@ -4483,14 +4415,25 @@ export default function AppraisalTool() {
         )}
       </div>
 
-      {decoded && (
-        <div className="fixed top-0 left-0 right-0 z-50 border-b bg-background/95 backdrop-blur-sm print:hidden" data-testid="sticky-header-live-spread">
-          <div className="max-w-4xl mx-auto px-4 py-2.5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-cyan-400" />
-              <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">Live Spread</span>
+      <div className="fixed top-0 left-0 right-0 z-50 border-b bg-background/95 backdrop-blur-sm print:hidden" data-testid="sticky-header-live-spread">
+          <div className="max-w-4xl mx-auto px-3 py-2 flex items-center gap-3">
+
+            {/* LEFT — Back arrow + label */}
+            <div className="flex items-center gap-2 shrink-0">
+              <Link href="/">
+                <button className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-muted/50 transition-colors text-muted-foreground hover:text-foreground">
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              </Link>
+              <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                <TrendingUp className="w-3.5 h-3.5 text-primary" />
+                <span>Live</span>
+              </div>
             </div>
-            <div className="flex items-center gap-4 sm:gap-6 flex-wrap">
+
+            {/* CENTER — Live spread stats */}
+            <div className="flex items-center gap-3 sm:gap-5 flex-1 justify-center flex-wrap">
+              {/* Net Profit */}
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Net Profit</span>
                 <span data-testid="text-header-net-profit" className={`text-xl font-bold tabular-nums ${spreadCalcs.netProfit !== null && spreadCalcs.netProfit >= 0 ? "text-green-400" : spreadCalcs.netProfit !== null ? "text-red-400" : "text-muted-foreground"}`}>
@@ -4502,9 +4445,7 @@ export default function AppraisalTool() {
               {/* Target Profit Input */}
               {decoded && (
                 <div className="text-center">
-                  <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">
-                    Target
-                  </div>
+                  <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Target</div>
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">$</span>
                     <input
@@ -4514,10 +4455,7 @@ export default function AppraisalTool() {
                       onChange={e => {
                         const raw = e.target.value.replace(/[^0-9]/g, "");
                         setBidTargetProfitStr(e.target.value);
-                        if (raw === "" || raw === "0") {
-                          setBidTargetProfit(0);
-                          return;
-                        }
+                        if (raw === "" || raw === "0") { setBidTargetProfit(0); return; }
                         const val = parseInt(raw);
                         if (!isNaN(val)) {
                           setBidTargetProfit(val);
@@ -4530,24 +4468,22 @@ export default function AppraisalTool() {
                       onFocus={e => e.target.select()}
                       onBlur={() => {
                         if (bidTargetProfitStr === "" || bidTargetProfitStr === "0") {
-                          setBidTargetProfitStr("0");
-                          setBidTargetProfit(0);
+                          setBidTargetProfitStr("0"); setBidTargetProfit(0);
                         } else {
                           setBidTargetProfitStr(String(bidTargetProfit));
                         }
                       }}
                       className={`w-20 text-center font-bold font-mono text-sm bg-transparent border-b-2 outline-none transition-colors ${
-                        bidTargetProfit >= 2000
-                          ? "text-emerald-400 border-emerald-500/40"
-                          : bidTargetProfit >= 1000
-                          ? "text-amber-400 border-amber-500/40"
-                          : "text-red-400 border-red-500/40"
+                        bidTargetProfit >= 2000 ? "text-emerald-400 border-emerald-500/40"
+                        : bidTargetProfit >= 1000 ? "text-amber-400 border-amber-500/40"
+                        : "text-red-400 border-red-500/40"
                       }`}
                       data-testid="input-header-target-profit"
                     />
                   </div>
                 </div>
               )}
+              {/* Velocity */}
               {velocityData && (
                 <div className="flex items-center gap-1.5" data-testid="header-vscore">
                   <div className="relative w-7 h-7">
@@ -4563,14 +4499,7 @@ export default function AppraisalTool() {
                   <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">V</span>
                 </div>
               )}
-              {velocityData?.daysToBreakeven !== null && velocityData?.daysToBreakeven !== undefined && (
-                <div className="flex items-center gap-1.5" data-testid="header-breakeven">
-                  <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Breakeven</span>
-                  <span className={`text-sm font-bold tabular-nums ${velocityData.daysToBreakeven < 14 ? "text-red-500 animate-pulse" : velocityData.daysToBreakeven < 30 ? "text-red-400" : velocityData.daysToBreakeven < 60 ? "text-amber-400" : "text-green-400"}`}>
-                    {velocityData.daysToBreakeven}d
-                  </span>
-                </div>
-              )}
+              {/* Max Bid */}
               <div className="flex flex-col items-end">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Max Bid</span>
@@ -4584,8 +4513,9 @@ export default function AppraisalTool() {
                   </div>
                 )}
               </div>
+              {/* True Profit — hidden on small screens */}
               {_auctionDailyHolding > 0 && velocityData?.daysToBreakeven && (
-                <div className="text-center">
+                <div className="hidden sm:block text-center">
                   <div className="text-[10px] text-muted-foreground uppercase tracking-wider">True Profit</div>
                   <div className={`text-lg font-bold font-mono ${_auctionTrueProfitAfterHolding >= _auctionTp ? "text-emerald-400" : _auctionTrueProfitAfterHolding >= 0 ? "text-amber-400" : "text-red-400"}`}>
                     {_auctionTrueProfitAfterHolding >= 0
@@ -4596,9 +4526,52 @@ export default function AppraisalTool() {
                 </div>
               )}
             </div>
+
+            {/* RIGHT — Action buttons */}
+            <div className="flex items-center gap-1.5 shrink-0 print:hidden">
+              <button
+                onClick={() => window.print()}
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                title="Print"
+                data-testid="button-print-appraisal"
+              >
+                <Printer className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={handleSharePdf}
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                title="Save PDF"
+                data-testid="button-download-pdf"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+              {decoded && hasValuation && (
+                <button
+                  onClick={handleSaveAppraisal}
+                  disabled={saveMutation.isPending}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
+                  title="Save Appraisal"
+                  data-testid="button-save-appraisal"
+                >
+                  {saveMutation.isPending
+                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    : <Bookmark className="w-3.5 h-3.5" />}
+                </button>
+              )}
+              {decoded && hasValuation && (
+                <button
+                  onClick={() => setShowShareDialog(true)}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                  title="Share"
+                  data-testid="button-share-appraisal"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
           </div>
         </div>
-      )}
 
       <Dialog open={showVinWarning} onOpenChange={setShowVinWarning}>
         <DialogContent data-testid="dialog-vin-warning">

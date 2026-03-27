@@ -1,0 +1,237 @@
+I need to reorganize the top of the Appraisal Tool
+page on client/src/pages/appraisal-tool.tsx
+
+Make surgical edits only. Do not rewrite the file.
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — REMOVE THE PAGE TITLE HEADER ENTIRELY
+═══════════════════════════════════════════════════════════════
+
+Find lines 1937-1980 — the entire page header div:
+  <div className="flex items-center justify-between gap-4">
+    <div className="flex items-center gap-4">
+      <Link href="/"><Button … back arrow /></Link>
+      <div className="space-y-1">
+        <h1>Appraisal Tool</h1>
+        <p>Search by VIN or Make / Model / Year …</p>
+      </div>
+    </div>
+    <div className="flex items-center gap-2 print:hidden">
+      ... print/save/share buttons ...
+    </div>
+  </div>
+
+DELETE this entire block.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ADD BACK ARROW + BUTTONS TO STICKY HEADER
+═══════════════════════════════════════════════════════════════
+
+Find the sticky header inner div (around line 4488):
+  <div class="max-w-4xl mx-auto px-4 py-2.5 
+    flex items-center justify-between gap-4">
+
+It currently has:
+  LEFT:  Live Spread label + icon
+  RIGHT: Net Profit | Target | Velocity | Breakeven
+         | Max Bid | True Profit
+
+Update to THREE sections:
+
+  LEFT:   Back arrow + Live Spread label
+  CENTER: Net Profit | Target | Velocity | Max Bid
+  RIGHT:  Action buttons (Print | PDF | Save | Share)
+
+Replace the inner div with:
+
+  <div className="max-w-4xl mx-auto px-3 py-2
+    flex items-center gap-3">
+
+    {/* LEFT — Back arrow + label */}
+    <div className="flex items-center gap-2 shrink-0">
+      <Link href="/">
+        <button className="w-8 h-8 flex items-center
+          justify-center rounded-lg
+          hover:bg-muted/50 transition-colors
+          text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+      </Link>
+      <div className="flex items-center gap-1.5
+        text-xs font-semibold text-muted-foreground
+        uppercase tracking-wider hidden sm:flex">
+        <TrendingUp className="w-3.5 h-3.5 text-primary" />
+        <span>Live</span>
+      </div>
+    </div>
+
+    {/* CENTER — Live spread stats */}
+    <div className="flex items-center gap-3 sm:gap-6
+      flex-1 justify-center flex-wrap">
+
+      {/* Net Profit */}
+      ... keep existing net profit display exactly as is ...
+
+      {/* Target Profit input */}
+      ... keep existing target input exactly as is ...
+
+      {/* Velocity */}
+      ... keep existing velocity display exactly as is ...
+
+      {/* Max Bid */}
+      ... keep existing max bid display exactly as is ...
+
+      {/* True Profit — hide on small screens */}
+      <div className="hidden sm:block">
+        ... keep existing true profit display ...
+      </div>
+
+    </div>
+
+    {/* RIGHT — Action buttons */}
+    <div className="flex items-center gap-1.5 shrink-0
+      print:hidden">
+
+      {/* Print button — icon only on mobile */}
+      <button
+        onClick={() => window.print()}
+        className="w-8 h-8 flex items-center justify-center
+          rounded-lg border border-border
+          text-muted-foreground hover:text-foreground
+          hover:bg-muted/50 transition-colors"
+        title="Print"
+      >
+        <Printer className="w-3.5 h-3.5" />
+      </button>
+
+      {/* Save PDF — icon only on mobile */}
+      <button
+        onClick={handleSharePdf}
+        className="w-8 h-8 flex items-center justify-center
+          rounded-lg border border-border
+          text-muted-foreground hover:text-foreground
+          hover:bg-muted/50 transition-colors"
+        title="Save PDF"
+      >
+        <Download className="w-3.5 h-3.5" />
+      </button>
+
+      {/* Save appraisal — only when decoded */}
+      {decoded && hasValuation && (
+        <button
+          onClick={handleSaveAppraisal}
+          disabled={saveMutation.isPending}
+          className="w-8 h-8 flex items-center justify-center
+            rounded-lg border border-border
+            text-muted-foreground hover:text-primary
+            hover:border-primary/40 hover:bg-primary/5
+            transition-colors"
+          title="Save Appraisal"
+        >
+          {saveMutation.isPending
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            : <Bookmark className="w-3.5 h-3.5" />
+          }
+        </button>
+      )}
+
+      {/* Share — only when decoded */}
+      {decoded && hasValuation && (
+        <button
+          onClick={() => setShowShareDialog(true)}
+          className="w-8 h-8 flex items-center justify-center
+            rounded-lg border border-border
+            text-muted-foreground hover:text-foreground
+            hover:bg-muted/50 transition-colors"
+          title="Share"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+
+    </div>
+  </div>
+
+Make sure these are imported at top of file —
+they should already be there, verify:
+  ArrowLeft, Printer, Download, Bookmark,
+  Share2, Loader2, TrendingUp, Link
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — ADJUST CONTENT TOP PADDING
+═══════════════════════════════════════════════════════════════
+
+Find line 1936 — the main content wrapper:
+  <div className={`max-w-4xl mx-auto px-3 sm:px-4 
+    py-4 sm:py-8 pb-24 space-y-6 
+    ${decoded ? 'pt-16' : ''}`}>
+
+The sticky header is now always present (not just
+when decoded) so always add top padding:
+
+Change to:
+  <div className="max-w-4xl mx-auto px-3 sm:px-4
+    py-4 sm:py-8 pb-24 space-y-6 pt-14">
+
+pt-14 = 56px which clears the sticky header height.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — KEEP PRINT STYLES WORKING
+═══════════════════════════════════════════════════════════════
+
+The sticky header has print:hidden so it won't
+appear when printing. But we still need the page
+title to appear on the printed report.
+
+Add a print-only header that only shows when printing:
+
+Find the main content wrapper div (line 1936).
+Add this as the FIRST child inside it:
+
+  {/* Print only header — hidden on screen */}
+  <div className="hidden print:block mb-6">
+    <h1 className="text-2xl font-bold">
+      Vehicle Appraisal Report
+    </h1>
+    <p className="text-muted-foreground text-sm mt-1">
+      Generated {new Date().toLocaleDateString()}
+    </p>
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All existing functionality preserved
+
+VALIDATION ON PHONE:
+1. Open Appraisal Tool
+   First thing you see: sticky header with back arrow,
+   live spread stats, and action icons on right
+   No separate title bar below it
+
+2. Scroll down — sticky header stays fixed at top
+   Back arrow always visible to go home
+
+3. Decode a VIN — sticky header shows all live values
+   Print/PDF/Save/Share icons appear on right
+
+4. Tap Print icon — print dialog opens
+5. Tap PDF icon — PDF downloads
+6. Tap Bookmark icon — saves appraisal
+7. Tap Share icon — share dialog opens
+
+8. On mobile (375px) all icons fit in one row
+   Center stats may wrap to two rows on very
+   small screens — that is acceptable
+
+9. Print the page — "Vehicle Appraisal Report"
+   title appears at top of printed document
+   Sticky header does NOT appear in print
