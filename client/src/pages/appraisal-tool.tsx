@@ -2403,7 +2403,7 @@ export default function AppraisalTool() {
                   hasCriticalRecall: (recallApiData?.criticalCount || 0) > 0,
                   riskFactor:        guardrail?.riskFactor || "LOW",
                   confidenceLevel:   dataConfidence?.level || "MEDIUM",
-                  netProfit:         spreadCalcs?.netProfit || 0,
+                  netProfit:         spreadCalcs?.netProfit ?? null,
                 };
                 let verdict: "BUY" | "CONSIDER" | "PASS" | "CAUTION";
                 let verdictColor: string;
@@ -2414,10 +2414,10 @@ export default function AppraisalTool() {
                 } else if (verdictSignals.riskFactor === "CRITICAL" || verdictSignals.riskFactor === "HIGH") {
                   verdict = "CAUTION"; verdictColor = "border-red-500/40 bg-red-500/10";
                   verdictReason = "High risk vehicle — cash/wholesale buyers only";
-                } else if (verdictSignals.strategyColor === "RED" || verdictSignals.netProfit < bidTargetProfit * 0.25) {
+                } else if (verdictSignals.strategyColor === "RED" || (verdictSignals.netProfit !== null && verdictSignals.netProfit > 0 && verdictSignals.netProfit < bidTargetProfit * 0.25)) {
                   verdict = "PASS"; verdictColor = "border-red-500/30 bg-red-500/5";
                   verdictReason = `Net profit below $${Math.round(bidTargetProfit * 0.25).toLocaleString()} — numbers don't work`;
-                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit >= bidTargetProfit && verdictSignals.velocityScore >= 6) {
+                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit !== null && verdictSignals.netProfit >= bidTargetProfit && verdictSignals.velocityScore >= 6) {
                   verdict = "BUY"; verdictColor = "border-emerald-500/40 bg-emerald-500/10";
                   verdictReason = `Meets $${bidTargetProfit.toLocaleString()} target — good margins and fast-moving`;
                 } else {
@@ -2434,7 +2434,7 @@ export default function AppraisalTool() {
                         <div>
                           <p className="text-sm text-muted-foreground">{verdictReason}</p>
                           <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground flex-wrap">
-                            {verdictSignals.netProfit > 0 && (
+                            {verdictSignals.netProfit !== null && verdictSignals.netProfit > 0 && (
                               <span className={verdictSignals.netProfit >= 2000 ? "text-emerald-400" : verdictSignals.netProfit >= 1000 ? "text-amber-400" : "text-red-400"}>
                                 Est. profit: ${verdictSignals.netProfit.toLocaleString()}
                               </span>
