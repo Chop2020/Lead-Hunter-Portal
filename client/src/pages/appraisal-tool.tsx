@@ -463,7 +463,7 @@ export default function AppraisalTool() {
     try { return JSON.parse(sessionStorage.getItem("lead_listing_photos") || "[]"); } catch { return []; }
   });
   const [prefillApplied, setPrefillApplied] = useState(s?.prefillApplied ?? false);
-  const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "hibid");
+  const [auctionSource, setAuctionSource] = useState(s?.auctionSource ?? "wholesale");
 
   // Get saved target profit for this vehicle type
   const getSavedTargetProfit = (vType: string): number => {
@@ -478,6 +478,9 @@ export default function AppraisalTool() {
   const [bidTargetProfit, setBidTargetProfit] = useState<number>(
     parseInt(s?.bidTargetProfit || "2000") || 2000
   );
+  const [bidTargetProfitStr, setBidTargetProfitStr] = useState<string>(
+    String(parseInt(s?.bidTargetProfit || "2000") || 2000)
+  );
 
   // Update target profit when vehicle type changes
   useEffect(() => {
@@ -485,11 +488,13 @@ export default function AppraisalTool() {
     const vType = decoded.vehicleType || decoded.bodyStyle || "default";
     const saved = getSavedTargetProfit(vType);
     setBidTargetProfit(saved);
+    setBidTargetProfitStr(String(saved));
   }, [decoded?.vehicleType, decoded?.bodyStyle]);
 
   // Save target profit when it changes (persisted per vehicle type)
   const handleTargetProfitChange = (value: number) => {
     setBidTargetProfit(value);
+    setBidTargetProfitStr(String(value));
     try {
       const vType = decoded?.vehicleType || decoded?.bodyStyle || "default";
       localStorage.setItem(`targetProfit_${vType}`, String(value));
@@ -4050,11 +4055,30 @@ export default function AppraisalTool() {
                           <Input
                             data-testid="input-target-profit"
                             placeholder="2000"
-                            value={String(bidTargetProfit)}
+                            inputMode="numeric"
+                            value={bidTargetProfitStr}
                             onChange={(e) => {
-                              const val = parseInt(e.target.value);
-                              if (!isNaN(val) && val >= 0) {
-                                handleTargetProfitChange(val);
+                              const raw = e.target.value.replace(/[^0-9]/g, "");
+                              setBidTargetProfitStr(e.target.value);
+                              if (raw === "" || raw === "0") {
+                                setBidTargetProfit(0);
+                                return;
+                              }
+                              const val = parseInt(raw);
+                              if (!isNaN(val)) {
+                                setBidTargetProfit(val);
+                                try {
+                                  const vType = decoded?.vehicleType || decoded?.bodyStyle || "default";
+                                  localStorage.setItem(`targetProfit_${vType}`, String(val));
+                                } catch {}
+                              }
+                            }}
+                            onBlur={() => {
+                              if (bidTargetProfitStr === "" || bidTargetProfitStr === "0") {
+                                setBidTargetProfitStr("0");
+                                setBidTargetProfit(0);
+                              } else {
+                                setBidTargetProfitStr(String(bidTargetProfit));
                               }
                             }}
                             className="pl-9 text-sm"
@@ -4484,15 +4508,34 @@ export default function AppraisalTool() {
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">$</span>
                     <input
-                      type="number"
-                      value={bidTargetProfit}
+                      type="text"
+                      inputMode="numeric"
+                      value={bidTargetProfitStr}
                       onChange={e => {
-                        const val = parseInt(e.target.value);
-                        if (!isNaN(val) && val >= 0) {
-                          handleTargetProfitChange(val);
+                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        setBidTargetProfitStr(e.target.value);
+                        if (raw === "" || raw === "0") {
+                          setBidTargetProfit(0);
+                          return;
+                        }
+                        const val = parseInt(raw);
+                        if (!isNaN(val)) {
+                          setBidTargetProfit(val);
+                          try {
+                            const vType = decoded?.vehicleType || decoded?.bodyStyle || "default";
+                            localStorage.setItem(`targetProfit_${vType}`, String(val));
+                          } catch {}
                         }
                       }}
                       onFocus={e => e.target.select()}
+                      onBlur={() => {
+                        if (bidTargetProfitStr === "" || bidTargetProfitStr === "0") {
+                          setBidTargetProfitStr("0");
+                          setBidTargetProfit(0);
+                        } else {
+                          setBidTargetProfitStr(String(bidTargetProfit));
+                        }
+                      }}
                       className={`w-20 text-center font-bold font-mono text-sm bg-transparent border-b-2 outline-none transition-colors ${
                         bidTargetProfit >= 2000
                           ? "text-emerald-400 border-emerald-500/40"
@@ -4500,10 +4543,6 @@ export default function AppraisalTool() {
                           ? "text-amber-400 border-amber-500/40"
                           : "text-red-400 border-red-500/40"
                       }`}
-                      min="0"
-                      max="50000"
-                      step="500"
-                      inputMode="numeric"
                       data-testid="input-header-target-profit"
                     />
                   </div>
