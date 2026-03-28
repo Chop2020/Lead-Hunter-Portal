@@ -6553,10 +6553,18 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
       const allLeads = await storage.getAllLeadsForPipeline();
 
       const leads = allLeads
-        .filter((l) => l.price && l.price > 0)
+        .filter((l) => {
+          // Include leads with a price OR with any valuation anchor
+          const hasPrice = l.price != null && l.price > 0;
+          const hasValuation = l.mmrAtTimeOfLead || l.marketValue || l.retailCeiling || l.estimateHigh || l.adjMmrManual;
+          return hasPrice || !!hasValuation;
+        })
         .map((l) => {
           const yearInt = l.year ? parseInt(l.year, 10) : 0;
-          const auctionPrice = l.price || 0;
+          // Use price when available; fall back to MMR/market data as proxy bid
+          const auctionPrice = l.price && l.price > 0
+            ? l.price
+            : Math.round((l.mmrAtTimeOfLead || l.marketValue || l.estimateHigh || 0) * 0.75);
           const landedCost = auctionPrice + RECON_BUFFER + TRANSPORT;
           const retailOffer =
             l.adjMmrManual ||
