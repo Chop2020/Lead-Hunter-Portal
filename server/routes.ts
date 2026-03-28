@@ -6781,12 +6781,22 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
 
       const auctionComps = await storage.getRecentAuctionComps?.() || [];
 
+      // Combine all leads into single array
+      // Command Center expects { leads, generated_at }
+      const allLeads = [
+        ...streetLeads,
+        ...auctionLeads,
+        ...valuationLeads,
+      ];
+
       res.json({
+        leads:        allLeads,
         streetLeads,
         auctionLeads,
         valuationLeads,
         auctionComps,
-        generatedAt: new Date().toISOString(),
+        generated_at: new Date().toISOString(),
+        generatedAt:  new Date().toISOString(),
       });
     } catch (error: any) {
       log(`Dashboard data error: ${error.message}`, "dashboard");
