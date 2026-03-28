@@ -2432,15 +2432,18 @@ export default function AppraisalTool() {
                 } else if (verdictSignals.riskFactor === "CRITICAL" || verdictSignals.riskFactor === "HIGH") {
                   verdict = "CAUTION"; verdictColor = "border-red-500/40 bg-red-500/10";
                   verdictReason = "High risk vehicle — cash/wholesale buyers only";
-                } else if (verdictSignals.strategyColor === "RED" || (verdictSignals.netProfit !== null && verdictSignals.netProfit > 0 && verdictSignals.netProfit < bidTargetProfit * 0.25)) {
+                } else if (verdictSignals.strategyColor === "RED" || (verdictSignals.netProfit !== null && verdictSignals.netProfit < bidTargetProfit * 0.25)) {
                   verdict = "PASS"; verdictColor = "border-red-500/30 bg-red-500/5";
                   verdictReason = `Net profit below $${Math.round(bidTargetProfit * 0.25).toLocaleString()} — numbers don't work`;
-                } else if (verdictSignals.strategyColor === "GREEN" && verdictSignals.netProfit !== null && verdictSignals.netProfit >= bidTargetProfit && verdictSignals.velocityScore >= 6) {
+                } else if (verdictSignals.netProfit !== null && verdictSignals.netProfit >= bidTargetProfit && verdictSignals.velocityScore <= 6 && verdictSignals.riskFactor !== "CRITICAL" && verdictSignals.riskFactor !== "HIGH") {
                   verdict = "BUY"; verdictColor = "border-emerald-500/40 bg-emerald-500/10";
                   verdictReason = `Meets $${bidTargetProfit.toLocaleString()} target — good margins and fast-moving`;
                 } else {
                   verdict = "CONSIDER"; verdictColor = "border-amber-500/30 bg-amber-500/10";
-                  verdictReason = `Below $${bidTargetProfit.toLocaleString()} target — negotiate if possible`;
+                  const gap = verdictSignals.netProfit !== null ? bidTargetProfit - verdictSignals.netProfit : null;
+                  verdictReason = gap !== null && gap > 0
+                    ? `$${gap.toLocaleString()} short of target — negotiate down`
+                    : `Viable deal — verify with live retail check`;
                 }
                 return (
                   <div className={`rounded-lg border p-3 mb-4 ${verdictColor}`} data-testid="section-deal-verdict">
