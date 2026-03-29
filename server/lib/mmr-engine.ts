@@ -82,6 +82,12 @@ const MODEL_BOOSTS: Record<string, number> = {
   GR86:              0.62,
   "GR Corolla":      0.68,
   Sienna:            0.55,
+  Yaris:             0.22,
+  Matrix:            0.28,
+  Avalon:            0.38,
+  "C-HR":            0.36,
+  "86":              0.42,
+  "FJ Cruiser":      0.68,
 
   // Ford ($36k base)
   "F-150":           0.83,
@@ -100,6 +106,13 @@ const MODEL_BOOSTS: Record<string, number> = {
   "Mustang Mach-E":  0.68,
   "Shelby GT500":    1.18,
   "Shelby GT350":    1.15,
+  Fiesta:            0.16,
+  Focus:             0.22,
+  Fusion:            0.30,
+  Taurus:            0.28,
+  Flex:              0.32,
+  "C-Max":           0.22,
+  "Transit Connect": 0.38,
 
   // Chevrolet ($36k base)
   "Silverado 1500":  0.95,
@@ -108,13 +121,28 @@ const MODEL_BOOSTS: Record<string, number> = {
   Tahoe:             0.98,
   Suburban:          1.02,
   Colorado:          0.72,
-  Traverse:          0.68,
+  Traverse:          0.65,
   Equinox:           0.55,
-  Blazer:            0.62,
-  Trailblazer:       0.52,
+  Blazer:            0.58,
+  Trailblazer:       0.48,
+  Trax:              0.42,
   Camaro:            0.68,
   Corvette:          1.42,
   "Escalade IQ":     0.88,
+  // Economy models — sub-1.0 boosts to correct inflated base
+  HHR:               0.18,
+  Cruze:             0.24,
+  Sonic:             0.20,
+  Spark:             0.16,
+  Malibu:            0.28,
+  Impala:            0.26,
+  Cobalt:            0.14,
+  Aveo:              0.12,
+  Volt:              0.25,
+  "Monte Carlo":     0.20,
+  Captiva:           0.22,
+  Orlando:           0.18,
+  Express:           0.45,
 
   // GMC ($34k base)
   "Sierra 1500":     0.97,
@@ -154,6 +182,10 @@ const MODEL_BOOSTS: Record<string, number> = {
   Odyssey:           0.68,
   "HR-V":            0.55,
   "Civic Type R":    0.82,
+  Fit:               0.28,
+  Element:           0.32,
+  Crosstour:         0.28,
+  Clarity:           0.28,
 
   // Hyundai ($24k base)
   Tucson:            0.68,
@@ -192,6 +224,10 @@ const MODEL_BOOSTS: Record<string, number> = {
   Kicks:             0.48,
   "GT-R":            1.25,
   "370Z":            1.04,
+  Versa:             0.58,
+  Juke:              0.52,
+  Cube:              0.45,
+  "NV200":           0.52,
 
   // Subaru ($27k base)
   Outback:           0.72,
@@ -783,6 +819,16 @@ export function calcMmr(
         "supra","gr86","brz","wrx","stinger","911","cayman",
       ];
       if (SPORTS.some(s => m.includes(s))) return "sports";
+      // Explicit economy car models — must never get truck or SUV curves
+      const ECONOMY_MODELS = [
+        "hhr","cruze","sonic","spark","malibu",
+        "cobalt","aveo","impala","volt","cavalier",
+        "corolla","civic","sentra","versa","altima",
+        "elantra","accent","rio","forte","soul",
+        "jetta","golf","passat","focus","fiesta",
+        "fusion","taurus","200","dart","neon",
+      ];
+      if (ECONOMY_MODELS.some(e => m.includes(e))) return "economy";
       if (vType === "suv") return "suv_standard";
       return "economy";
     }

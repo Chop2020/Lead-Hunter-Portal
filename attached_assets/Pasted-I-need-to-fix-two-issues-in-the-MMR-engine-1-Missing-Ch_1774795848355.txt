@@ -1,0 +1,244 @@
+I need to fix two issues in the MMR engine:
+1. Missing Chevrolet models in vehicle-data.ts
+2. Wrong MODEL_BOOSTS for economy Chevrolet models
+   causing massively inflated MMR values
+
+A 2011 Chevy HHR is showing $23k wholesale.
+Real value is $3,000-6,000. The $36k Chevrolet
+base price is correct for Silverado but wrong
+for economy cars without a model boost.
+
+Make surgical edits to BOTH files.
+
+FILES:
+  client/src/lib/vehicle-data.ts
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts  ← same changes as mmr.ts
+
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — ADD MISSING CHEVROLET MODELS TO vehicle-data.ts
+═══════════════════════════════════════════════════════════════
+
+Find the Chevrolet array in MODELS_BY_MAKE:
+  Chevrolet: ["Blazer","Camaro","Colorado","Corvette",
+    "Equinox","Express","Malibu","Silverado 1500",
+    "Silverado 2500HD","Silverado 3500HD","Suburban",
+    "Tahoe","Trailblazer","Traverse","Trax",
+    "Bolt EV","Bolt EUV"]
+
+Replace with:
+  Chevrolet: [
+    "Blazer","Camaro","Colorado","Corvette",
+    "Cruze","Equinox","Express",
+    "HHR","Impala","Malibu","Monte Carlo",
+    "Silverado 1500","Silverado 2500HD","Silverado 3500HD",
+    "Sonic","Spark","Suburban","Tahoe",
+    "Trailblazer","Traverse","Trax",
+    "Volt","Bolt EV","Bolt EUV",
+    "Captiva","Orlando","Cobalt","Aveo",
+  ]
+
+Also add trims for the commonly appraised models:
+
+Add to TRIMS_BY_MODEL:
+  HHR: [
+    "LS", "LT", "LT Panel", "SS",
+  ],
+  Cruze: [
+    "LS", "LT", "LT RS", "LTZ", "Premier",
+    "ECO", "Limited",
+  ],
+  Sonic: [
+    "LS", "LT", "LT RS", "LTZ", "EV",
+  ],
+  Impala: [
+    "LS", "LT", "LTZ", "SS", "Limited",
+    "Premier",
+  ],
+  Malibu: [
+    "LS", "LT", "LTZ", "Premier", "Hybrid",
+    "Limited",
+  ],
+  Volt: [
+    "Base", "LT", "Premier",
+  ],
+
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — ADD CORRECT MODEL_BOOSTS FOR ECONOMY CHEVROLETS
+Apply to BOTH mmr.ts AND server/lib/mmr-engine.ts
+═══════════════════════════════════════════════════════════════
+
+PROBLEM:
+Chevrolet base = $36,000 (correct for Silverado/Tahoe)
+Missing model boost = ×1.0 = $36,000 base for HHR
+$36,000 × 1.0 × depreciation = way too high
+
+SOLUTION:
+Add model boosts BELOW 1.0 for economy models
+to bring them down to correct wholesale ranges.
+
+Target wholesale values (Florida, clean, avg mileage):
+  HHR 2011:     $4,500  → boost = 4500/(36000×dep) 
+  Cruze 2015:   $7,000
+  Sonic 2015:   $5,500
+  Spark 2018:   $5,000
+  Malibu 2018:  $9,000
+  Impala 2015:  $8,000
+  Cobalt 2009:  $4,000
+  Aveo 2011:    $3,500
+  Volt 2015:    $8,000
+
+Find the Chevrolet MODEL_BOOSTS section
+(look for the comment "// Chevrolet ($36k base)").
+
+Add these entries:
+
+  // Chevrolet economy models
+  // Base $36k — these need sub-1.0 boosts
+  // to reflect real wholesale values
+  "HHR":         0.18,  // $36k × 0.18 = $6,480 base
+  "Cruze":       0.24,  // $36k × 0.24 = $8,640 base
+  "Sonic":       0.20,  // $36k × 0.20 = $7,200 base
+  "Spark":       0.16,  // $36k × 0.16 = $5,760 base
+  "Malibu":      0.28,  // $36k × 0.28 = $10,080 base
+  "Impala":      0.26,  // $36k × 0.26 = $9,360 base
+  "Cobalt":      0.14,  // $36k × 0.14 = $5,040 base
+  "Aveo":        0.12,  // $36k × 0.12 = $4,320 base
+  "Volt":        0.25,  // $36k × 0.25 = $9,000 base
+  "Monte Carlo": 0.20,
+  "Captiva":     0.22,
+  "Orlando":     0.18,
+  "Express":     0.45,  // Van — higher value
+
+Also fix these existing Chevrolet entries that
+may be missing or wrong:
+  "Blazer":      0.58,  // Mid-size SUV
+  "Trax":        0.42,  // Small SUV
+  "Trailblazer": 0.48,  // Small SUV
+  "Equinox":     0.55,  // Mid-size SUV
+  "Traverse":    0.65,  // Large SUV
+  "Camaro":      0.68,  // Sports
+  "Corvette":    1.42,  // Sports — high value
+
+Make IDENTICAL changes to both:
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts
+
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — ADD getDepSegment CLASSIFICATION FOR ECONOMY CARS
+═══════════════════════════════════════════════════════════════
+
+Find the getDepSegment function in mmr.ts and
+server/lib/mmr-engine.ts.
+
+The PREMIUM_TRUCKS array and PREMIUM_SUVS array
+already handle trucks and premium SUVs.
+
+Add economy car detection to make sure HHR, Cruze,
+Sonic, Spark, Malibu, Cobalt, Aveo get "economy" 
+segment (not "suv_standard" or anything else):
+
+Find the section that returns "economy" at the end:
+  return "economy";
+
+Before it add explicit economy car detection:
+
+  // Explicit economy car models
+  // These must never get truck or SUV curves
+  const ECONOMY_MODELS = [
+    "hhr","cruze","sonic","spark","malibu",
+    "cobalt","aveo","impala","volt","cavalier",
+    "corolla","civic","sentra","versa","altima",
+    "elantra","accent","rio","forte","soul",
+    "jetta","golf","passat","focus","fiesta",
+    "fusion","taurus","200","dart","neon",
+  ];
+  if (ECONOMY_MODELS.some(e => m.includes(e))) {
+    return "economy";
+  }
+
+This ensures economy cars use the correct
+depreciation curve (54% at 5yr) not the truck
+curve (86% at 5yr).
+
+
+═══════════════════════════════════════════════════════════════
+FIX 4 — REVIEW AND FIX OTHER HIGH-DEPRECIATION MAKES
+Apply same pattern to other makes with inflated bases
+═══════════════════════════════════════════════════════════════
+
+Using the same logic — base price is set for the
+flagship model but economy variants need sub-1.0
+boosts. Add these missing entries:
+
+FORD ($36k base — correct for F-150):
+  "Fiesta":      0.16,
+  "Focus":       0.22,
+  "Fusion":      0.30,
+  "Taurus":      0.28,
+  "Flex":        0.32,
+  "C-Max":       0.22,
+  "Transit Connect": 0.38,
+
+HONDA ($32k base — correct for Pilot):
+  "Fit":         0.28,
+  "HR-V":        0.48,
+  "Clarity":     0.28,
+  "Element":     0.32,
+  "Crosstour":   0.28,
+
+TOYOTA ($38k base — correct for Tacoma/Tundra):
+  "Yaris":       0.22,
+  "Matrix":      0.28,
+  "Avalon":      0.38,
+  "Sienna":      0.52,
+  "C-HR":        0.36,
+  "86":          0.42,
+  "FJ Cruiser":  0.68,  // High retention classic
+
+NISSAN ($22k base):
+  "Versa":       0.58,
+  "Sentra":      0.62,
+  "Kicks":       0.68,
+  "Juke":        0.52,
+  "Cube":        0.45,
+  "NV200":       0.52,
+
+Make IDENTICAL changes to both:
+  client/src/lib/mmr.ts
+  server/lib/mmr-engine.ts
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Make identical changes to mmr.ts AND mmr-engine.ts
+- Make surgical edits to vehicle-data.ts
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+
+VALIDATION — test these in Quick Scan after fix:
+
+1. 2011 Chevrolet HHR LS, 100k miles
+   Expected: $3,500 - $5,500
+   Should NOT be above $8,000
+
+2. 2018 Chevrolet Malibu LT, 65k miles
+   Expected: $8,000 - $11,000
+   Should NOT be above $14,000
+
+3. 2021 Chevrolet Silverado 1500 LT 4WD, 50k miles
+   Expected: $28,000 - $32,000
+   Should NOT have changed from before
+
+4. 2015 Ford Fusion SE, 75k miles
+   Expected: $8,000 - $11,000
+
+5. 2018 Toyota Corolla LE, 55k miles
+   Expected: $11,000 - $14,000
+
+Test #3 verifies we didn't break the Silverado
+while fixing the HHR.
