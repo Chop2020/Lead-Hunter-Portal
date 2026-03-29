@@ -375,13 +375,21 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     }
     setUpdatingMileage(true);
     try {
-      await fetch(`/api/leads/${detailLead.id}`, {
+      const res = await fetch(`/api/leads/${detailLead.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mileage: miles, mileageEstimated: 0, estimatedMileage: null }),
       });
-      toast({ title: "Mileage updated", description: `Set to ${miles.toLocaleString()} miles — MMR recalculated` });
-      queryClient.invalidateQueries({ queryKey: ["/api/scrapes", scrapeId, "leads"] });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Update failed");
+      }
+      toast({ title: "Mileage updated", description: `Set to ${miles.toLocaleString()} miles` });
+      // Invalidate all scrape lead queries
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes"] });
+      // Also invalidate dashboard/sentinel feed
+      queryClient.invalidateQueries({ queryKey: ["/api/arbitrage-report/data"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/data"] });
       setMileageInput("");
     } catch (err: any) {
       toast({ title: "Update failed", description: err.message, variant: "destructive" });
