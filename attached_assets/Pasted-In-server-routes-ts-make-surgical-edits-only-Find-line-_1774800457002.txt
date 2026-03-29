@@ -1,0 +1,67 @@
+In server/routes.ts make surgical edits only.
+
+Find line 4850 in the PATCH /api/leads/:id route:
+  const hasMMRUpdate = updates.adjMmrManual !== undefined 
+    || updates.mmrConditionGrade !== undefined;
+  const hasVinUpdate = updates.vin !== undefined;
+
+Add a mileage update check:
+  const hasMileageUpdate = updates.mileage !== undefined 
+    && updates.mileageEstimated === 0;
+
+Find line 4883 — after the hasMMRUpdate block closes.
+Add a new block after it:
+
+  // Re-stamp MMR when real mileage is provided
+  if (hasMileageUpdate) {
+    try {
+      const lead = await storage.getLeadById(id);
+      if (lead?.make && lead?.model && 
+          lead?.year && updates.mileage) {
+        const mmrResult = calcMmrServer(
+          lead.make,
+          lead.model,
+          lead.year,
+          updates.mileage,  // use new real mileage
+          lead.price ?? null,
+          null,
+          lead.title ?? null,
+          null,
+          lead.dealerName ?? null,
+          null,
+          null,
+          null, null, null, null, null,
+          lead.recallOpenCount ?? null,
+          lead.recallCriticalCount ?? null,
+          lead.recallMmrImpact ?? null,
+          false,  // mileageEstimated = false (real mileage)
+        );
+
+        if (mmrResult) {
+          await storage.updateLead(id, {
+            mmrAtTimeOfLead:  mmrResult.mmr,
+            mmrRetailAtTime:  mmrResult.retail,
+            mmrConditionGrade: mmrResult.conditionGrade,
+          });
+          log(
+            `MMR re-stamped after mileage update: ` +
+            `${lead.year} ${lead.make} ${lead.model} ` +
+            `${updates.mileage}mi → $${mmrResult.mmr}`,
+            "mmr"
+          );
+        }
+      }
+    } catch (err) {
+      // Non-fatal — mileage still saved even if MMR fails
+      console.error("MMR re-stamp failed:", err);
+    }
+  }
+
+Make sure calcMmrServer is imported at the top
+of the file. Check if it's already imported:
+  import { calcMmr as calcMmrServer } from "./lib/mmr-engine";
+
+If not already there add it.
+
+Do not change anything else.
+App must compile with no TypeScript errors.

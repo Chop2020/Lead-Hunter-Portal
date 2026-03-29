@@ -4849,6 +4849,7 @@ Return ONLY valid JSON.`;
 
       const hasMMRUpdate = updates.adjMmrManual !== undefined || updates.mmrConditionGrade !== undefined;
       const hasVinUpdate = updates.vin !== undefined;
+      const hasMileageUpdate = updates.mileage !== undefined && updates.mileageEstimated === 0;
 
       if (hasMMRUpdate || hasVinUpdate) {
         try {
@@ -4881,6 +4882,47 @@ Return ONLY valid JSON.`;
             await client.end();
           }
         } catch {}
+      }
+
+      // Re-stamp MMR when real mileage is provided
+      if (hasMileageUpdate) {
+        try {
+          const lead = await storage.getLeadById(id);
+          if (lead?.make && lead?.model && lead?.year && updates.mileage) {
+            const mmrResult = calcMmrServer(
+              lead.make,
+              lead.model,
+              lead.year,
+              updates.mileage,
+              lead.price ?? null,
+              null,
+              lead.title ?? null,
+              null,
+              lead.dealerName ?? null,
+              null,
+              null,
+              null, null, null, null, null,
+              lead.recallOpenCount ?? null,
+              lead.recallCriticalCount ?? null,
+              lead.recallMmrImpact ?? null,
+              false,
+            );
+            if (mmrResult) {
+              await storage.updateLead(id, {
+                mmrAtTimeOfLead:   mmrResult.mmr,
+                mmrRetailAtTime:   mmrResult.retail,
+                mmrConditionGrade: mmrResult.conditionGrade,
+              });
+              log(
+                `MMR re-stamped after mileage update: ${lead.year} ${lead.make} ${lead.model} ${updates.mileage}mi → $${mmrResult.mmr}`,
+                "mmr"
+              );
+            }
+          }
+        } catch (err) {
+          // Non-fatal — mileage still saved even if MMR re-stamp fails
+          console.error("MMR re-stamp failed:", err);
+        }
       }
 
       broadcastToClients({ type: "lead_update", data: { leadId: id } });
