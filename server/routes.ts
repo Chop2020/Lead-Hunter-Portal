@@ -619,7 +619,14 @@ async function processIncomingLeads(
 
   for (const item of incomingLeads) {
     const title = item.title || item.name || "Untitled";
-    const price = parsePrice(item.price);
+    const price = parsePrice(item.price)
+             || parsePrice(item.currentBid)
+             || parsePrice(item.highestBid)
+             || parsePrice(item.estimateLow)
+             || parsePrice(item.estimate_low)
+             || parsePrice(item.startingBid)
+             || parsePrice(item.buyNowPrice)
+             || null;
     const listingUrl = item.listing_url || item.listingUrl || item.url || null;
     const isHot = classifyHotLead(title, price);
     if (isHot) hotLeadCount++;
@@ -1352,10 +1359,18 @@ async function runDirectApifyScrape(
           })
           .map((item: any) => ({
             title: item.title || item.name || item.carTitle || "Untitled",
-            // currentBid/highestBid = live auction with bids; estimateLow = pre-bid estimate (always present on C&B)
-            price: item.currentBid || item.price || item.highestBid || item.estimateLow || item.estimateHigh || null,
-            estimateLow: item.estimateLow || null,
-            estimateHigh: item.estimateHigh || null,
+            // currentBid/highestBid = live bids; estimate fields = pre-bid reserve range (always published on C&B)
+            price: item.currentBid
+                || item.price
+                || item.highestBid
+                || item.estimateLow
+                || item.estimate_low
+                || item.lowEstimate
+                || item.startingBid
+                || item.starting_bid
+                || null,
+            estimateLow:  item.estimateLow  || item.estimate_low  || null,
+            estimateHigh: item.estimateHigh || item.estimate_high || null,
             url: item.url || item.auctionUrl || item.link || null,
             listing_url: item.url || item.auctionUrl || item.link || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
@@ -6556,18 +6571,17 @@ Return ONLY valid JSON: {"year": number, "make": "string", "model": "string", "t
       const allLeads = await storage.getAllLeadsForPipeline();
 
       const leads = allLeads
-        .filter((l) => {
-          // Include leads with a price OR with any valuation anchor
-          const hasPrice = l.price != null && l.price > 0;
-          const hasValuation = l.mmrAtTimeOfLead || l.marketValue || l.retailCeiling || l.estimateHigh || l.adjMmrManual;
-          return hasPrice || !!hasValuation;
-        })
+        .filter((l) =>
+          (l.price && l.price > 0) ||
+          (l.mmrAtTimeOfLead && l.mmrAtTimeOfLead > 0) ||
+          (l.adjMmrManual && l.adjMmrManual > 0)
+        )
         .map((l) => {
           const yearInt = l.year ? parseInt(l.year, 10) : 0;
-          // Use price when available; fall back to MMR/market data as proxy bid
-          const auctionPrice = l.price && l.price > 0
-            ? l.price
-            : Math.round((l.mmrAtTimeOfLead || l.marketValue || l.estimateHigh || 0) * 0.75);
+          const auctionPrice = l.price
+                            || l.mmrAtTimeOfLead
+                            || l.adjMmrManual
+                            || 0;
           const landedCost = auctionPrice + RECON_BUFFER + TRANSPORT;
           const retailOffer =
             l.adjMmrManual ||

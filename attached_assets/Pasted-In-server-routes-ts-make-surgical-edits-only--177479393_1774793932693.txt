@@ -1,0 +1,69 @@
+In server/routes.ts make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+FIX 1 — CARS & BIDS PRICE FALLBACK (line ~1355)
+═══════════════════════════════════════════════════════════════
+
+Find the Cars & Bids items map (around line 1348-1362):
+  cabActiveLeads = cabItems
+    .filter(...)
+    .map(item => ({
+      title: ...,
+      price: item.currentBid || item.price || item.highestBid,
+      ...
+    }))
+
+Update the price field to include estimate fallbacks:
+  price: item.currentBid 
+      || item.price 
+      || item.highestBid
+      || item.estimateLow
+      || item.estimate_low
+      || item.lowEstimate
+      || item.startingBid
+      || item.starting_bid
+      || null,
+
+Also add estimateLow and estimateHigh as separate fields:
+  estimateLow:  item.estimateLow  || item.estimate_low  || null,
+  estimateHigh: item.estimateHigh || item.estimate_high || null,
+
+═══════════════════════════════════════════════════════════════
+FIX 2 — GENERAL PRICE FALLBACK IN processIncomingLeads
+═══════════════════════════════════════════════════════════════
+
+Find line 622 in processIncomingLeads:
+  price = parsePrice(item.price)
+
+Change to:
+  price = parsePrice(item.price)
+       || parsePrice(item.currentBid)
+       || parsePrice(item.highestBid)
+       || parsePrice(item.estimateLow)
+       || parsePrice(item.estimate_low)
+       || parsePrice(item.startingBid)
+       || parsePrice(item.buyNowPrice)
+       || null;
+
+═══════════════════════════════════════════════════════════════
+FIX 3 — REMOVE PRICE FILTER FROM ARBITRAGE ENDPOINT
+Leads with null price should still show in Command Center
+using MMR as the value reference instead
+═══════════════════════════════════════════════════════════════
+
+Find line 6556 in GET /api/arbitrage-report/data:
+  .filter(l → l.price > 0)
+
+Change to:
+  .filter(l => (l.price && l.price > 0) || 
+               l.mmrAtTimeOfLead > 0 ||
+               l.adjMmrManual > 0)
+
+And update line 6559 to handle null price:
+  auctionPrice = l.price 
+              || l.mmrAtTimeOfLead 
+              || l.adjMmrManual 
+              || 0
+
+Do not change anything else.
+App must compile with no TypeScript errors.
