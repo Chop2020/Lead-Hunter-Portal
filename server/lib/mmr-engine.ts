@@ -650,6 +650,8 @@ export interface MmrResult {
   recallImpactPct: number;
   recallOpenCount: number;
   recallCritical: boolean;
+  mileageEstimated: boolean;
+  mileageUsed: number;
 }
 
 export function extractConditionGrade(title: string, description: string): number {
@@ -769,6 +771,7 @@ export function calcMmr(
   recallOpenCount?: number | null,
   recallCriticalCount?: number | null,
   recallMmrImpact?: number | null,
+  mileageEstimated?: boolean,
 ): MmrResult | null {
   try {
     if (!make || !model || !year || !mileage) return null;
@@ -969,7 +972,9 @@ export function calcMmr(
     const mDiff     = mileage - avgMiles;
     const mRate     = mDiff > 0 ? mRates.high : mRates.low;
 
-    val -= (mDiff / 1000) * mRate;
+    if (!mileageEstimated) {
+      val -= (mDiff / 1000) * mRate;
+    }
     val  = Math.max(val, 1500);
 
     const mon = MONTHS[new Date().getMonth()];
@@ -991,7 +996,9 @@ export function calcMmr(
       liveRegionalConfidence >= 50
     ) {
       const conditionAdjusted = liveRegionalValue * conditionMultiplier;
-      const mileageAdjusted   = conditionAdjusted - (mDiff / 1000) * mRate;
+      const mileageAdjusted   = mileageEstimated
+        ? conditionAdjusted
+        : conditionAdjusted - (mDiff / 1000) * mRate;
       const staticVal         = val;
       const liveDiff          = Math.abs(mileageAdjusted - staticVal) / Math.max(staticVal, 1);
 
@@ -1103,6 +1110,8 @@ export function calcMmr(
       recallImpactPct,
       recallOpenCount: openRecalls,
       recallCritical: critRecalls > 0,
+      mileageEstimated: mileageEstimated || false,
+      mileageUsed: mileage,
     };
   } catch {
     return null;

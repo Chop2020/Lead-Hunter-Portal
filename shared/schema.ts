@@ -134,6 +134,9 @@ export const leads = pgTable("leads", {
   recallCheckSource: text("recall_check_source"),
   hasCriticalRecall: integer("has_critical_recall").default(0),
   recallMmrImpact: integer("recall_mmr_impact").default(0),
+  // Mileage estimation — set when no mileage found in listing
+  mileageEstimated: integer("mileage_estimated").default(0),
+  estimatedMileage: integer("estimated_mileage"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

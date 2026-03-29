@@ -36,6 +36,7 @@ export default function QuickScan() {
   const [make, setMake] = useState("");
   const [model, setModel] = useState("");
   const [mileage, setMileage] = useState("");
+  const [mileageEstimated, setMileageEstimated] = useState(false);
   const [trim, setTrim] = useState("");
   const [askingPrice, setAskingPrice] = useState("");
   const [result, setResult] = useState<any>(null);
@@ -67,6 +68,22 @@ export default function QuickScan() {
     const today = new Date().toDateString();
     localStorage.setItem(`field_log_${today}`, JSON.stringify(fieldLog));
   }, [fieldLog]);
+
+  // Auto-estimate mileage when year/make/model set but mileage is empty
+  useEffect(() => {
+    if (mileage) {
+      setMileageEstimated(false);
+      return;
+    }
+    if (!year || !make || !model) return;
+    const yearNum = parseInt(year);
+    if (isNaN(yearNum)) return;
+    const age = new Date().getFullYear() - yearNum;
+    if (age <= 0) return;
+    setMileage(String(age * 13000));
+    setMileageEstimated(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, make, model]);
 
   const handleVinDecode = async (vinOverride?: string) => {
     const v = (vinOverride ?? vin).replace(/\s/g, "").toUpperCase();
@@ -481,13 +498,16 @@ export default function QuickScan() {
                   type="number"
                   placeholder="Mileage"
                   value={mileage}
-                  onChange={e => setMileage(e.target.value)}
+                  onChange={e => { setMileage(e.target.value); setMileageEstimated(false); }}
                   inputMode="numeric"
                   className="pr-8"
                   data-testid="input-mileage"
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">mi</span>
               </div>
+              {mileageEstimated && (
+                <p className="text-[10px] text-amber-400 -mt-1">~Estimated from age · Enter actual mileage to override</p>
+              )}
 
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>

@@ -195,6 +195,37 @@ function parsePrice(val: any): number | null {
   return cleaned ? parseInt(cleaned) : null;
 }
 
+const AVG_MILES_PER_YEAR: Record<string, number> = {
+  truck:        14000,
+  suv_premium:  13000,
+  suv_standard: 13000,
+  luxury:       11000,
+  electric:     11000,
+  sports:       12000,
+  economy:      13000,
+  van:          15000,
+  default:      13000,
+};
+
+function estimateMileage(year: number | null, make: string | null, model: string | null): number {
+  if (!year) return 75000;
+  const age = new Date().getFullYear() - year;
+  if (age <= 0) return 5000;
+  const m  = (model || "").toLowerCase();
+  const mk = (make  || "").toLowerCase();
+  const TRUCKS = ["f-150","f-250","f-350","silverado","sierra","tacoma","tundra","ranger","colorado","canyon","gladiator","frontier","titan","1500","2500","3500","maverick","ridgeline","bronco"];
+  if (TRUCKS.some(t => m.includes(t))) return age * AVG_MILES_PER_YEAR.truck;
+  const PREMIUM_SUVS = ["4runner","land cruiser","sequoia","tahoe","suburban","yukon","expedition","navigator","escalade","wrangler","defender"];
+  if (PREMIUM_SUVS.some(s => m.includes(s))) return age * AVG_MILES_PER_YEAR.suv_premium;
+  const LUXURY = ["bmw","mercedes","audi","lexus","porsche","jaguar","land rover","volvo","genesis","acura","infiniti","lincoln","cadillac"];
+  if (LUXURY.includes(mk)) return age * AVG_MILES_PER_YEAR.luxury;
+  const EV_MAKES = ["tesla","rivian","lucid","polestar"];
+  if (EV_MAKES.includes(mk)) return age * AVG_MILES_PER_YEAR.electric;
+  const VANS = ["odyssey","sienna","carnival","pacifica","express","transit","promaster","nv"];
+  if (VANS.some(v => m.includes(v))) return age * AVG_MILES_PER_YEAR.van;
+  return age * AVG_MILES_PER_YEAR.default;
+}
+
 interface DealScoreInput {
   motivationScore?: number | null;
   price?:          number | null;
@@ -683,7 +714,23 @@ async function processIncomingLeads(
       if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) return v; }
       const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
       if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) return v; }
+      // No mileage found — estimate from vehicle age/segment
+      if (resolvedYear) {
+        return estimateMileage(resolvedYear, resolvedMake, resolvedModel);
+      }
       return null;
+    })();
+
+    // Track whether mileage came from title regex or item.mileage (not estimated)
+    const titleHadMileage = (() => {
+      if (item.mileage) return true;
+      const t = (title || "").toLowerCase();
+      return !!(
+        t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/) ||
+        t.match(/\b(\d{2,3})k\b/) ||
+        t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)/) ||
+        t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/)
+      );
     })();
 
     // ── Stamp MMR at time of lead (permanent snapshot for calibration) ──────
@@ -791,6 +838,8 @@ async function processIncomingLeads(
       recallCheckSource:    recallData?.source          || null,
       hasCriticalRecall:    recallData?.hasCritical ? 1 : 0,
       recallMmrImpact:      recallData?.mmrImpact       || 0,
+      mileageEstimated:     (resolvedMileage !== null && !titleHadMileage) ? 1 : 0,
+      estimatedMileage:     (resolvedMileage !== null && !titleHadMileage) ? resolvedMileage : null,
     });
   }
 
@@ -4784,6 +4833,7 @@ Return ONLY valid JSON.`;
         "exteriorColor", "interiorColor", "sellerName", "sellerPhone",
         "marketValue", "retailCeiling", "valuationTier",
         "classicConsensusValue", "classicEnthusiastValue", "classicAuctionAvg",
+        "mileageEstimated", "estimatedMileage",
       ];
       const updates: Record<string, any> = {};
       for (const key of allowedFields) {

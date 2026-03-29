@@ -22,6 +22,7 @@ import {
   ExternalLink,
   Car,
   Gauge,
+  AlertTriangle,
   Calendar,
   MapPin,
   Phone,
@@ -324,6 +325,8 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
   const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
   const [refreshingRegional, setRefreshingRegional] = useState(false);
   const [refreshingRecalls, setRefreshingRecalls] = useState(false);
+  const [updatingMileage, setUpdatingMileage] = useState(false);
+  const [mileageInput, setMileageInput] = useState<string>("");
 
   const handleRefreshRecalls = async () => {
     if (!detailLead?.id) return;
@@ -360,6 +363,30 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
       toast({ title: "Refresh failed", description: err.message, variant: "destructive" });
     } finally {
       setRefreshingRegional(false);
+    }
+  };
+
+  const handleUpdateMileage = async () => {
+    if (!detailLead?.id || !mileageInput) return;
+    const miles = parseInt(mileageInput.replace(/[^0-9]/g, ""));
+    if (isNaN(miles) || miles < 100 || miles > 500000) {
+      toast({ title: "Invalid mileage", description: "Enter a value between 100 and 500,000", variant: "destructive" });
+      return;
+    }
+    setUpdatingMileage(true);
+    try {
+      await fetch(`/api/leads/${detailLead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mileage: miles, mileageEstimated: 0, estimatedMileage: null }),
+      });
+      toast({ title: "Mileage updated", description: `Set to ${miles.toLocaleString()} miles — MMR recalculated` });
+      queryClient.invalidateQueries({ queryKey: ["/api/scrapes", scrapeId, "leads"] });
+      setMileageInput("");
+    } catch (err: any) {
+      toast({ title: "Update failed", description: err.message, variant: "destructive" });
+    } finally {
+      setUpdatingMileage(false);
     }
   };
 
@@ -583,6 +610,51 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
                     <div className="text-[10px] text-muted-foreground">Listed</div>
                   </div>
                 </div>
+
+                {(detailLead as any).mileageEstimated === 1 && (
+                  <div className="rounded border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-amber-300">Mileage Estimated</p>
+                        <p className="text-[10px] text-muted-foreground">
+                          No mileage found in listing — estimated at{" "}
+                          <span className="text-amber-400 font-mono">
+                            ~{((detailLead as any).estimatedMileage || 0).toLocaleString()}
+                          </span>{" "}
+                          based on vehicle age. MMR uses segment average (no deviation penalty).
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Input
+                          type="number"
+                          placeholder="Enter actual mileage"
+                          value={mileageInput}
+                          onChange={e => setMileageInput(e.target.value)}
+                          className="h-9 text-sm pr-12"
+                          inputMode="numeric"
+                          onKeyDown={e => { if (e.key === "Enter") handleUpdateMileage(); }}
+                          data-testid="input-actual-mileage"
+                        />
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">mi</span>
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={handleUpdateMileage}
+                        disabled={updatingMileage || !mileageInput}
+                        className="h-9 shrink-0"
+                        data-testid="button-update-mileage"
+                      >
+                        {updatingMileage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Update"}
+                      </Button>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground italic">
+                      Update with actual mileage from the listing or inspection for accurate valuation.
+                    </p>
+                  </div>
+                )}
 
                 {(detailLead as any).mmrAtTimeOfLead && (
                   <div className="border border-primary/10 rounded p-2 space-y-1.5 bg-background/40">
@@ -989,7 +1061,13 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
               {detailLead.mileage && (
                 <div>
                   <span className="text-xs text-muted-foreground block">Mileage</span>
-                  <span>{formatMileage(detailLead.mileage)}</span>
+                  <span>
+                    {(detailLead as any).mileageEstimated === 1 ? "~" : ""}
+                    {formatMileage(detailLead.mileage)}
+                    {(detailLead as any).mileageEstimated === 1 && (
+                      <span className="text-amber-400 text-[10px] ml-1">(est.)</span>
+                    )}
+                  </span>
                 </div>
               )}
               {detailLead.transmission && (
@@ -1823,7 +1901,11 @@ function LeadCard({
         {lead.mileage && (
           <span className="flex items-center gap-1">
             <Gauge className="w-3 h-3" />
+            {(lead as any).mileageEstimated === 1 ? "~" : ""}
             {formatMileage(lead.mileage)}
+            {(lead as any).mileageEstimated === 1 && (
+              <span className="text-amber-400/70 text-[10px] ml-0.5">est.</span>
+            )}
           </span>
         )}
         {lead.year && (

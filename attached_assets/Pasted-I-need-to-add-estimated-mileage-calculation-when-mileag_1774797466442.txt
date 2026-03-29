@@ -1,0 +1,535 @@
+I need to add estimated mileage calculation when
+mileage is unavailable during scraping, and a
+workflow to update it with real mileage later.
+
+FILES TO CHANGE:
+  server/routes.ts          ← scraping pipeline
+  client/src/lib/mmr.ts     ← MMR engine
+  server/lib/mmr-engine.ts  ← server MMR engine
+  client/src/components/leads-panel.tsx  ← lead detail
+  client/src/pages/quick-scan.tsx        ← quick scan
+  client/src/pages/appraisal-tool.tsx    ← appraisal
+
+Make surgical edits only. Do not rewrite any files.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — ADD SCHEMA FIELDS
+═══════════════════════════════════════════════════════════════
+
+FILE: shared/schema.ts
+
+Add to leads table:
+  mileageEstimated:  integer("mileage_estimated").default(0),
+  // 1 = mileage was estimated from age, 0 = real mileage
+  estimatedMileage:  integer("estimated_mileage"),
+  // The estimated value used when real mileage unknown
+
+Run: npx drizzle-kit push
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ADD MILEAGE ESTIMATOR UTILITY
+═══════════════════════════════════════════════════════════════
+
+Add this function to server/routes.ts near the
+other helper functions (around line 191 where
+parsePrice is defined):
+
+  // Average miles per year by vehicle segment
+  // Used when actual mileage is unavailable
+  const AVG_MILES_PER_YEAR: Record<string, number> = {
+    truck:        14000,
+    suv_premium:  13000,
+    suv_standard: 13000,
+    luxury:       11000,
+    electric:     11000,
+    sports:       12000,
+    economy:      13000,
+    van:          15000,
+    default:      13000,
+  };
+
+  function estimateMileage(
+    year:  number | null,
+    make:  string | null,
+    model: string | null,
+  ): number {
+    if (!year) return 75000; // fallback if no year
+
+    const age = new Date().getFullYear() - year;
+    if (age <= 0) return 5000; // brand new
+
+    // Determine segment from make/model
+    const m  = (model || "").toLowerCase();
+    const mk = (make  || "").toLowerCase();
+
+    // Trucks
+    const TRUCKS = [
+      "f-150","f-250","f-350","silverado","sierra",
+      "tacoma","tundra","ranger","colorado","canyon",
+      "gladiator","frontier","titan","1500","2500",
+      "3500","maverick","ridgeline","bronco",
+    ];
+    if (TRUCKS.some(t => m.includes(t))) {
+      return age * AVG_MILES_PER_YEAR.truck;
+    }
+
+    // Premium SUVs
+    const PREMIUM_SUVS = [
+      "4runner","land cruiser","sequoia","tahoe",
+      "suburban","yukon","expedition","navigator",
+      "escalade","wrangler","defender",
+    ];
+    if (PREMIUM_SUVS.some(s => m.includes(s))) {
+      return age * AVG_MILES_PER_YEAR.suv_premium;
+    }
+
+    // Luxury
+    const LUXURY = [
+      "bmw","mercedes","audi","lexus","porsche",
+      "jaguar","land rover","volvo","genesis",
+      "acura","infiniti","lincoln","cadillac",
+    ];
+    if (LUXURY.includes(mk)) {
+      return age * AVG_MILES_PER_YEAR.luxury;
+    }
+
+    // Electric
+    const EV_MAKES = ["tesla","rivian","lucid","polestar"];
+    if (EV_MAKES.includes(mk)) {
+      return age * AVG_MILES_PER_YEAR.electric;
+    }
+
+    // Vans
+    const VANS = [
+      "odyssey","sienna","carnival","pacifica",
+      "express","transit","promaster","nv",
+    ];
+    if (VANS.some(v => m.includes(v))) {
+      return age * AVG_MILES_PER_YEAR.van;
+    }
+
+    // Default
+    return age * AVG_MILES_PER_YEAR.default;
+  }
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — USE ESTIMATED MILEAGE IN SCRAPING PIPELINE
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts
+
+Find the resolvedMileage block (around line 675):
+  const resolvedMileage = (() => {
+    if (item.mileage) return parseInt(...)
+    ... regex extraction ...
+    return null; // ← currently returns null
+  })();
+
+Update the final return at the end of the IIFE
+from `return null` to:
+
+  // No mileage found — estimate from age
+  if (resolvedYear) {
+    const estimated = estimateMileage(
+      resolvedYear,
+      resolvedMake,
+      resolvedModel
+    );
+    return estimated;
+    // Note: mileageEstimated flag set below
+  }
+  return null;
+
+Then find where leadsToInsert.push({...}) is built
+(around line 738). Add these two fields:
+
+  mileageEstimated: resolvedMileage !== null &&
+    !item.mileage &&
+    !titleHadMileage  // see below
+    ? 1 : 0,
+  estimatedMileage: resolvedMileage !== null &&
+    !item.mileage &&
+    !titleHadMileage
+    ? resolvedMileage : null,
+
+Add titleHadMileage flag before the push:
+  // Track whether mileage came from title regex
+  const titleHadMileage = (() => {
+    if (item.mileage) return true;
+    const t = (title || "").toLowerCase();
+    return !!(
+      t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/) ||
+      t.match(/\b(\d{2,3})k\b/) ||
+      t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)/) ||
+      t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/)
+    );
+  })();
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — UPDATE MMR ENGINE FOR ESTIMATED MILEAGE
+Use Option C — no mileage deviation penalty
+═══════════════════════════════════════════════════════════════
+
+FILES: client/src/lib/mmr.ts AND server/lib/mmr-engine.ts
+Make IDENTICAL changes to both.
+
+STEP 4A — Update calcMmr signature to accept
+mileageEstimated flag:
+
+  export function calcMmr(
+    make:              string,
+    model:             string,
+    year:              number,
+    mileage:           number,
+    askingPrice?:      number | null,
+    conditionGrade?:   number | null,
+    listingTitle?:     string | null,
+    listingDescription?: string | null,
+    location?:         string | null,
+    daysOnMarket?:     number | null,
+    trim?:             string | null,
+    liveRegionalValue?:    number | null,
+    liveRegionalRetail?:   number | null,
+    liveRegionalSource?:   string | null,
+    liveRegionalZip?:      string | null,
+    liveRegionalConfidence?: number | null,
+    recallOpenCount?:      number | null,
+    recallCriticalCount?:  number | null,
+    recallMmrImpact?:      number | null,
+    mileageEstimated?:     boolean,  // ← NEW
+  ): MmrResult | null {
+
+STEP 4B — Find the mileage deviation calculation
+in calcMmr. It currently does:
+
+  const mileagePenalty = (mDiff / 1000) * mRate;
+  val -= mileagePenalty;
+
+Update to skip mileage deviation when estimated:
+
+  // Skip mileage deviation penalty when mileage
+  // is estimated — use segment average (zero deviation)
+  // Option C: no deviation penalty for unknown mileage
+  if (!mileageEstimated) {
+    const mileagePenalty = (mDiff / 1000) * mRate;
+    val -= mileagePenalty;
+  }
+  // When mileage is estimated we use the segment
+  // average directly so mDiff = 0, no penalty needed
+
+STEP 4C — Add to MmrResult interface:
+  mileageEstimated: boolean;
+  mileageUsed:      number;  // actual or estimated
+
+STEP 4D — Add to return statement:
+  mileageEstimated: mileageEstimated || false,
+  mileageUsed:      mileage,
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — SHOW ESTIMATED MILEAGE IN LEAD DETAIL VIEW
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+STEP 5A — Add mileage update state:
+  const [updatingMileage, setUpdatingMileage] = 
+    useState(false);
+  const [mileageInput, setMileageInput] = 
+    useState<string>("");
+
+STEP 5B — Add mileage update handler:
+
+  const handleUpdateMileage = async () => {
+    if (!detailLead?.id || !mileageInput) return;
+    const miles = parseInt(
+      mileageInput.replace(/[^0-9]/g, "")
+    );
+    if (isNaN(miles) || miles < 100 || miles > 500000) {
+      toast({
+        title: "Invalid mileage",
+        description: "Enter a value between 100 and 500,000",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setUpdatingMileage(true);
+    try {
+      await fetch(`/api/leads/${detailLead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mileage:           miles,
+          mileageEstimated:  0,
+          estimatedMileage:  null,
+        }),
+      });
+      toast({
+        title: "Mileage updated",
+        description: `Set to ${miles.toLocaleString()} miles — MMR recalculated`,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["/api/scrapes", scrapeId, "leads"]
+      });
+      setMileageInput("");
+    } catch (err: any) {
+      toast({
+        title: "Update failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setUpdatingMileage(false);
+    }
+  };
+
+STEP 5C — Add estimated mileage banner to detail view.
+
+Find the section in the detail view that shows
+vehicle specs (year/make/model/mileage area).
+Add this banner ABOVE the MMR card when
+mileageEstimated is true:
+
+  {(detailLead as any).mileageEstimated === 1 && (
+    <div className="rounded border border-amber-500/30
+      bg-amber-500/10 p-3 space-y-2">
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="w-4 h-4 
+          text-amber-400 shrink-0" />
+        <div>
+          <p className="text-xs font-bold text-amber-300">
+            Mileage Estimated
+          </p>
+          <p className="text-[10px] text-muted-foreground">
+            No mileage found in listing — estimated at{" "}
+            <span className="text-amber-400 font-mono">
+              ~{((detailLead as any).estimatedMileage || 0)
+                .toLocaleString()}
+            </span>
+            {" "}based on vehicle age.
+            MMR uses segment average (no deviation penalty).
+          </p>
+        </div>
+      </div>
+
+      {/* Update mileage input */}
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Input
+            type="number"
+            placeholder="Enter actual mileage"
+            value={mileageInput}
+            onChange={e => setMileageInput(e.target.value)}
+            className="h-9 text-sm pr-12"
+            inputMode="numeric"
+            onKeyDown={e => {
+              if (e.key === "Enter") handleUpdateMileage();
+            }}
+          />
+          <span className="absolute right-2 top-1/2
+            -translate-y-1/2 text-[10px] 
+            text-muted-foreground">
+            mi
+          </span>
+        </div>
+        <Button
+          size="sm"
+          onClick={handleUpdateMileage}
+          disabled={updatingMileage || !mileageInput}
+          className="h-9 shrink-0"
+        >
+          {updatingMileage
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            : "Update"
+          }
+        </Button>
+      </div>
+
+      <p className="text-[10px] text-muted-foreground italic">
+        Update with actual mileage from the listing
+        or vehicle inspection for accurate valuation.
+      </p>
+    </div>
+  )}
+
+STEP 5D — Show estimated indicator on mileage display.
+
+Find where mileage is displayed in the lead detail
+spec row. Add a tilde and indicator when estimated:
+
+  <span className="font-mono">
+    {(detailLead as any).mileageEstimated === 1 
+      ? `~${(detailLead.mileage || 0).toLocaleString()}`
+      : (detailLead.mileage || 0).toLocaleString()
+    } mi
+    {(detailLead as any).mileageEstimated === 1 && (
+      <span className="text-amber-400 text-[10px] ml-1">
+        (est.)
+      </span>
+    )}
+  </span>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — SHOW ESTIMATED MILEAGE IN LEAD CARDS
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+Find the mileage display in LeadCard (the list view).
+Add tilde when estimated:
+
+  {(lead as any).mileageEstimated === 1 ? "~" : ""}
+  {(lead.mileage || 0).toLocaleString()} mi
+  {(lead as any).mileageEstimated === 1 && (
+    <span className="text-amber-400/70 text-[10px] ml-0.5">
+      est.
+    </span>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 7 — SHOW ESTIMATED MILEAGE IN QUICK SCAN
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/quick-scan.tsx
+
+When mileage field is empty and year/make/model
+are set, auto-populate with estimated mileage
+and show a note:
+
+Add state:
+  const [mileageEstimated, setMileageEstimated] = 
+    useState(false);
+
+Add useEffect after the cascade reset effects:
+  useEffect(() => {
+    if (mileage) {
+      setMileageEstimated(false);
+      return;
+    }
+    if (!year || !make || !model) return;
+
+    // Auto-estimate mileage
+    const yearNum = parseInt(year);
+    if (isNaN(yearNum)) return;
+
+    const age = new Date().getFullYear() - yearNum;
+    if (age <= 0) return;
+
+    // Use 13,000/yr as universal default for Quick Scan
+    // User can override immediately
+    const estimated = age * 13000;
+    setMileage(String(estimated));
+    setMileageEstimated(true);
+  }, [year, make, model]);
+
+  // Clear estimated flag when user types mileage
+  // This already handled by onChange clearing it
+
+Find the mileage Input in Quick Scan manual form.
+Add a note below it when mileageEstimated is true:
+
+  {mileageEstimated && (
+    <p className="text-[10px] text-amber-400 -mt-1">
+      ~Estimated from age · Enter actual mileage 
+      to override
+    </p>
+  )}
+
+Also clear the estimated flag when user manually
+changes mileage:
+  onChange={e => {
+    setMileage(e.target.value);
+    setMileageEstimated(false); // User override
+  }}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 8 — PASS MILEAGE ESTIMATED FLAG THROUGH use-mmr
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/hooks/use-mmr.ts
+
+Update the calcMmr call to pass mileageEstimated:
+
+  calcMmr(
+    lead.make,
+    lead.model,
+    lead.year,
+    lead.mileage,
+    lead.price ?? null,
+    (lead as any).mmrConditionGrade ?? null,
+    ...,
+    // NEW
+    (lead as any).mileageEstimated === 1,
+  );
+
+
+═══════════════════════════════════════════════════════════════
+STEP 9 — ADD PATCH ROUTE FOR MILEAGE UPDATE
+═══════════════════════════════════════════════════════════════
+
+FILE: server/routes.ts
+
+Add or verify this route exists:
+
+  app.patch("/api/leads/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) {
+      return res.status(400).json({ error: "Invalid id" });
+    }
+    const updates = req.body;
+    const [updated] = await db
+      .update(leads)
+      .set(updates)
+      .where(eq(leads.id, id))
+      .returning();
+    if (!updated) {
+      return res.status(404).json({ error: "Lead not found" });
+    }
+    res.json(updated);
+  });
+
+If this route already exists verify it accepts
+mileage, mileageEstimated, and estimatedMileage
+in the request body.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Run npx drizzle-kit push for new schema fields
+- Make IDENTICAL MMR changes to both
+  client/src/lib/mmr.ts AND server/lib/mmr-engine.ts
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+
+VALIDATION:
+1. Scrape a new batch — leads without mileage in
+   title should now show ~mileage (est.) in cards
+   instead of 0 or blank
+
+2. Open a lead with estimated mileage — amber banner
+   appears with "Enter actual mileage" input
+
+3. Enter real mileage and tap Update — banner
+   disappears, MMR recalculates with real mileage,
+   lead updates in database
+
+4. Quick Scan — enter 2011 / Chevy / Malibu / no mileage
+   Mileage should auto-fill with ~195,000 (est.)
+   with amber note below
+
+5. 1996 Toyota Camry with estimated mileage
+   Should show ~390,000 (est.) which will trigger
+   the age reality cap — MMR should be $2,000-$4,000
+   not $57k
+
+6. Existing leads with real mileage — no change
+   mileageEstimated = 0, no amber banner, no tilde
