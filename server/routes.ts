@@ -1352,7 +1352,10 @@ async function runDirectApifyScrape(
           })
           .map((item: any) => ({
             title: item.title || item.name || item.carTitle || "Untitled",
-            price: item.currentBid || item.price || item.highestBid || null,
+            // currentBid/highestBid = live auction with bids; estimateLow = pre-bid estimate (always present on C&B)
+            price: item.currentBid || item.price || item.highestBid || item.estimateLow || item.estimateHigh || null,
+            estimateLow: item.estimateLow || null,
+            estimateHigh: item.estimateHigh || null,
             url: item.url || item.auctionUrl || item.link || null,
             listing_url: item.url || item.auctionUrl || item.link || null,
             image_url: item.image || item.imageUrl || item.thumbnailUrl || item.mainImage || null,
