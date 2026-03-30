@@ -24,15 +24,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { RadarAnimation } from "@/components/radar-animation";
 import { StatusLog, type LogEntry } from "@/components/status-log";
 import {
-  Crosshair,
   Loader2,
   MapPin,
-  Radius,
-  Settings,
-  Car,
   Flame,
   Clock,
   Eye,
@@ -44,7 +39,6 @@ import {
   Star,
   ArrowLeft,
   Gavel,
-  LayoutGrid,
   Bookmark,
   Play,
   MessageSquare,
@@ -53,6 +47,8 @@ import {
   CalendarDays,
   Check,
   ScanLine,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import type { ClassicScrape, ClassicLead, LeadNote, SavedSearch } from "@shared/schema";
@@ -505,6 +501,9 @@ export default function ClassicHunter() {
   const { toast } = useToast();
   const [saveSearchOpen, setSaveSearchOpen] = useState(false);
   const [saveSearchName, setSaveSearchName] = useState("");
+  const [showLog, setShowLog] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showSavedSearches, setShowSavedSearches] = useState(false);
 
   const { data: savedSearches = [] } = useQuery<SavedSearch[]>({
     queryKey: ["/api/saved-searches"],
@@ -570,7 +569,7 @@ export default function ClassicHunter() {
     toast({ title: "Search Loaded", description: `Loaded "${search.name}"` });
   };
 
-  const { data: scrapes = [], isLoading: scrapesLoading } = useQuery<ClassicScrape[]>({
+  const { data: scrapes = [] } = useQuery<ClassicScrape[]>({
     queryKey: ["/api/classic/scrapes"],
   });
 
@@ -702,332 +701,344 @@ export default function ClassicHunter() {
 
   return (
     <div className="h-full bg-background flex flex-col">
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-6">
-        <div className="flex items-start justify-between gap-2 sm:gap-4 flex-wrap">
-          <div className="space-y-1">
-            <h1 data-testid="text-classic-title" className="text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <Star className="w-6 h-6 text-amber-400" />
-              Classic Car Hunter
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Find classic cars, hot rods, muscle cars &amp; collector vehicles with AI-powered valuation
-            </p>
-          </div>
+      {/* Title top bar */}
+      <div className="border-b pl-12 pr-4 lg:px-4 py-3 flex items-center justify-between gap-3 bg-card/60 backdrop-blur shrink-0">
+        <div className="flex items-center gap-2.5">
+          <Star className="w-4 h-4 text-amber-400" />
+          <h1 data-testid="text-classic-title" className="text-base font-semibold tracking-tight">Classic Hunter</h1>
+          {isHunting && (
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 animate-pulse bg-amber-400/10 text-amber-400 border-amber-400/30">
+              HUNTING
+            </Badge>
+          )}
+          {selectedScrapeArea && !isHunting && (
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground">
+              {selectedScrapeArea}
+            </Badge>
+          )}
         </div>
-
-        <div className={`grid grid-cols-1 gap-6 ${showLeadsPanel ? "lg:grid-cols-3" : "lg:grid-cols-3"}`}>
-          <div className="lg:col-span-1 space-y-6">
-            <Card className="overflow-visible">
-              <div className="p-4 sm:p-6 space-y-4">
-                <div className="py-4">
-                  <RadarAnimation active={isHunting} cityName={targetArea || undefined} />
-                </div>
-
-                <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Target Area</label>
-                    <div className="relative">
-                      <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                      <Input data-testid="input-classic-area" placeholder="e.g. Nashville, TN" value={targetArea} onChange={(e) => setTargetArea(e.target.value)} className="pl-9" disabled={isHunting} />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Search Radius</label>
-                    <div className="relative">
-                      <Radius className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10 pointer-events-none" />
-                      <Select value={searchRadius} onValueChange={setSearchRadius} disabled={isHunting}>
-                        <SelectTrigger data-testid="select-classic-radius" className="pl-9"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="25">25 miles</SelectItem>
-                          <SelectItem value="50">50 miles</SelectItem>
-                          <SelectItem value="100">100 miles</SelectItem>
-                          <SelectItem value="200">200 miles</SelectItem>
-                          <SelectItem value="250">250 miles</SelectItem>
-                          <SelectItem value="500">500 miles</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Era</label>
-                    <Select value={era} onValueChange={setEra} disabled={isHunting}>
-                      <SelectTrigger data-testid="select-classic-era"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Eras</SelectItem>
-                        <SelectItem value="pre-war">Pre-War (before 1940)</SelectItem>
-                        <SelectItem value="1940s">1940s</SelectItem>
-                        <SelectItem value="1950s">1950s</SelectItem>
-                        <SelectItem value="1960s">1960s — Muscle Era</SelectItem>
-                        <SelectItem value="1970s">1970s</SelectItem>
-                        <SelectItem value="1980s">1980s</SelectItem>
-                        <SelectItem value="1990s">1990s — JDM / Modern Classic</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Search Keywords</label>
-                    <Input
-                      data-testid="input-classic-keywords"
-                      placeholder="e.g. mustang, camaro, barn find"
-                      value={searchKeywords}
-                      onChange={(e) => setSearchKeywords(e.target.value)}
-                      disabled={isHunting}
-                    />
-                    <p className="text-[10px] text-muted-foreground">Comma-separated. Leave empty for broad classic search.</p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Marketplaces</label>
-                  <div className="flex flex-col gap-2">
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-craigslist">
-                      <Checkbox checked={sources.craigslist} onCheckedChange={(checked) => setSources(s => ({ ...s, craigslist: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Craigslist</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-facebook">
-                      <Checkbox checked={sources.facebook} onCheckedChange={(checked) => setSources(s => ({ ...s, facebook: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Facebook Marketplace</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hemmings">
-                      <Checkbox checked={sources.hemmings} onCheckedChange={(checked) => setSources(s => ({ ...s, hemmings: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Hemmings</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-classiccars">
-                      <Checkbox checked={sources.classiccars} onCheckedChange={(checked) => setSources(s => ({ ...s, classiccars: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">ClassicCars.com</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Auctions</label>
-                  <div className="flex flex-col gap-2">
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-bat">
-                      <Checkbox checked={sources.bat} onCheckedChange={(checked) => setSources(s => ({ ...s, bat: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Bring a Trailer</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-carsandbids">
-                      <Checkbox checked={sources.carsandbids} onCheckedChange={(checked) => setSources(s => ({ ...s, carsandbids: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Cars & Bids</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-copart">
-                      <Checkbox checked={sources.copart} onCheckedChange={(checked) => setSources(s => ({ ...s, copart: !!checked }))} disabled={isHunting} />
-                      <span className="text-sm">Copart</span>
-                    </label>
-                    <div>
-                      <label className="flex items-center gap-2 cursor-pointer" data-testid="checkbox-classic-hibid">
-                        <Checkbox checked={sources.hibid} onCheckedChange={(checked) => setSources(s => ({ ...s, hibid: !!checked }))} disabled={isHunting} />
-                        <span className="text-sm">HiBid</span>
-                      </label>
-                      {sources.hibid && (
-                        <div className="ml-5 mt-1.5 space-y-1 border-l-2 border-amber-500/20 pl-2.5">
-                          <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Keywords</p>
-                          <Input
-                            data-testid="input-classic-hibid-keywords"
-                            value={hibidKeywords}
-                            onChange={(e) => setHibidKeywords(e.target.value)}
-                            disabled={isHunting}
-                            placeholder="classic car, muscle car..."
-                            className="h-6 text-xs px-1.5"
-                          />
-                          <p className="text-[10px] text-muted-foreground">Comma-separated</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <Button data-testid="button-classic-launch" onClick={handleLaunch} disabled={isHunting} className={`flex-1 ${isHunting ? "animate-pulse-glow" : ""}`}>
-                    {isHunting ? (
-                      <><Loader2 className="w-4 h-4 animate-spin" /><span>Searching...</span></>
-                    ) : (
-                      <><Star className="w-4 h-4" /><span>Hunt Classics</span></>
-                    )}
-                  </Button>
-                  <Button
-                    data-testid="button-save-classic-search"
-                    variant="outline"
-                    size="icon"
-                    onClick={() => {
-                      if (!targetArea.trim()) {
-                        toast({ title: "No Area", description: "Enter a target area first.", variant: "destructive" });
-                        return;
-                      }
-                      setSaveSearchOpen(true);
-                    }}
-                    disabled={isHunting}
-                    title="Save this search"
-                  >
-                    <Bookmark className="w-4 h-4" />
-                  </Button>
-                </div>
-
-                {classicSavedSearches.length > 0 && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                      Saved Searches
-                    </label>
-                    <div className="space-y-1 max-h-[140px] overflow-y-auto">
-                      {classicSavedSearches.map((s) => (
-                        <div key={s.id} className="flex items-center justify-between gap-1 p-1.5 rounded-md border bg-muted/30 text-xs" data-testid={`classic-saved-search-${s.id}`}>
-                          <div className="flex-1 min-w-0 truncate">
-                            <span className="font-medium">{s.name}</span>
-                            <span className="text-muted-foreground ml-1">({s.targetArea})</span>
-                          </div>
-                          <div className="flex items-center gap-0.5">
-                            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => loadSavedSearch(s)} data-testid={`button-load-classic-search-${s.id}`} title="Load search">
-                              <Play className="w-3 h-3" />
-                            </Button>
-                            <Button size="icon" variant="ghost" className="h-6 w-6 text-destructive" onClick={() => deleteSearchMutation.mutate(s.id)} data-testid={`button-delete-classic-search-${s.id}`} title="Delete">
-                              <Trash2 className="w-3 h-3" />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </Card>
-
-            <Dialog open={saveSearchOpen} onOpenChange={setSaveSearchOpen}>
-              <DialogContent className="sm:max-w-[400px]">
-                <DialogHeader>
-                  <DialogTitle>Save Classic Search</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-3 pt-2">
-                  <Input
-                    data-testid="input-save-classic-search-name"
-                    placeholder="e.g. Muscle Cars Nashville"
-                    value={saveSearchName}
-                    onChange={(e) => setSaveSearchName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && saveSearchName.trim()) {
-                        saveSearchMutation.mutate(saveSearchName.trim());
-                      }
-                    }}
-                  />
-                  <div className="text-xs text-muted-foreground">
-                    Saves: {targetArea || "—"}, {searchRadius}mi, {era !== "all" ? era : "All eras"}
-                  </div>
-                  <Button
-                    data-testid="button-confirm-save-classic-search"
-                    className="w-full"
-                    disabled={!saveSearchName.trim() || saveSearchMutation.isPending}
-                    onClick={() => saveSearchMutation.mutate(saveSearchName.trim())}
-                  >
-                    {saveSearchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
-                    Save
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-
-            <Card>
-              <div className="px-4 py-3 border-b flex items-center justify-between">
-                <h2 className="text-sm font-medium">Previous Searches</h2>
-                {scrapes.length > 0 && <span className="text-xs text-muted-foreground">{scrapes.length} searches</span>}
-              </div>
-              <div className="max-h-[400px] overflow-y-auto">
-                {scrapesLoading ? (
-                  <div className="space-y-3 p-4">{[1, 2, 3].map(i => <Skeleton key={i} className="h-20 w-full rounded-lg" />)}</div>
-                ) : scrapes.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-                    <BarChart3 className="w-10 h-10 mb-3 opacity-40" />
-                    <p className="text-sm">No searches yet</p>
-                    <p className="text-xs mt-1">Hunt for classics to see results here</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2 p-3" data-testid="classic-history-list">
-                    {scrapes.map((scrape) => {
-                      const isClickable = scrape.status === "completed";
-                      const isSelected = selectedScrapeId === scrape.id;
-                      return (
-                        <div
-                          key={scrape.id}
-                          className={`group/row relative rounded-lg border transition-all duration-200 ${
-                            isSelected ? "border-primary bg-primary/10 ring-1 ring-primary/30 shadow-sm"
-                              : isClickable ? "border-border hover-elevate cursor-pointer"
-                              : "border-border opacity-70"
-                          }`}
-                          onClick={() => isClickable && handleScrapeClick(scrape)}
-                          data-testid={`classic-scrape-row-${scrape.id}`}
-                        >
-                          <div className="px-3 py-2.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                  <span className="text-sm font-semibold truncate">{scrape.targetArea}</span>
-                                </div>
-                                <div className="flex items-center gap-2 mt-1 flex-wrap">
-                                  <span className="text-xs text-muted-foreground">{scrape.searchRadius} mi</span>
-                                  {scrape.era && scrape.era !== "all" && (
-                                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">{scrape.era}</Badge>
-                                  )}
-                                  {scrape.searchKeywords && (
-                                    <span className="text-[11px] text-muted-foreground italic truncate max-w-[180px]">{scrape.searchKeywords}</span>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {scrape.status !== "running" && (
-                                  <Button size="icon" variant="ghost" data-testid={`button-delete-classic-${scrape.id}`}
-                                    onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(scrape.id); }}
-                                    className="opacity-100 sm:opacity-0 sm:group-hover/row:opacity-100 transition-opacity"
-                                  ><X className="w-3.5 h-3.5" /></Button>
-                                )}
-                              </div>
-                            </div>
-                            <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/50">
-                              <div className="flex items-center gap-3">
-                                <span className="flex items-center gap-1 text-xs text-muted-foreground"><Clock className="w-3 h-3" />{formatDate(scrape.createdAt)}</span>
-                                <span className="text-xs font-medium">{scrape.totalListings} listings</span>
-                                {scrape.hotLeadsFound > 0 && (
-                                  <span className="flex items-center gap-1 text-amber-400"><Flame className="w-3 h-3" /><span className="text-xs font-bold">{scrape.hotLeadsFound}</span></span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <StatusBadge status={scrape.status} />
-                                {scrape.status === "running" && (
-                                  <Button size="sm" variant="destructive" data-testid={`button-stop-classic-${scrape.id}`}
-                                    onClick={(e) => { e.stopPropagation(); stopMutation.mutate(scrape.id); }}
-                                  ><Square className="w-3.5 h-3.5" /> Stop</Button>
-                                )}
-                                {isClickable && (
-                                  <Button size="sm" variant={isSelected ? "default" : "outline"} data-testid={`button-view-classic-${scrape.id}`}
-                                    onClick={(e) => { e.stopPropagation(); handleScrapeClick(scrape); }}
-                                  ><Eye className="w-3.5 h-3.5" /> {isSelected ? "Viewing" : "View"}</Button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-2 space-y-4">
-            <Card className="flex flex-col overflow-hidden" style={{ height: "280px" }}>
-              <StatusLog logs={logs} isActive={isHunting} />
-            </Card>
-
-            {showLeadsPanel && (
-              <div className="h-[500px] sm:h-[700px]">
-                <ClassicLeadsPanel scrapeId={selectedScrapeId} targetArea={selectedScrapeArea} onClose={() => setSelectedScrapeId(null)} />
-              </div>
-            )}
-          </div>
+        <div className="flex items-center gap-2">
+          {logs.length > 0 && (
+            <Button variant="outline" size="sm" className="h-7 text-xs gap-1.5"
+              onClick={() => setShowLog(v => !v)} data-testid="button-toggle-classic-log">
+              {showLog ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              Live Log
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Log banner */}
+      {showLog && logs.length > 0 && (
+        <div className="border-b bg-card/40 h-[140px] shrink-0 relative">
+          <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6 z-10"
+            onClick={() => setShowLog(false)}>
+            <X className="w-3 h-3" />
+          </Button>
+          <StatusLog logs={logs} isActive={isHunting} />
+        </div>
+      )}
+
+      {/* Compact controls top bar */}
+      <div className="border-b bg-background/95 backdrop-blur-sm px-3 py-2 space-y-2 shrink-0">
+
+        {/* ROW 1 — Main controls */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative flex-1 min-w-[140px] max-w-[200px]">
+            <MapPin className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
+            <Input
+              data-testid="input-classic-area"
+              placeholder="City, State"
+              value={targetArea}
+              onChange={e => setTargetArea(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && !isHunting) handleLaunch(); }}
+              className="pl-7 h-8 text-sm"
+              disabled={isHunting}
+            />
+          </div>
+          <Select value={searchRadius} onValueChange={setSearchRadius} disabled={isHunting}>
+            <SelectTrigger className="w-24 h-8 text-sm" data-testid="select-classic-radius">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {["25","50","100","150","200","500"].map(r => (
+                <SelectItem key={r} value={r}>{r} mi</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={era} onValueChange={setEra} disabled={isHunting}>
+            <SelectTrigger className="w-36 h-8 text-sm" data-testid="select-classic-era">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Eras</SelectItem>
+              <SelectItem value="pre-war">Pre-War</SelectItem>
+              <SelectItem value="1940s">1940s</SelectItem>
+              <SelectItem value="1950s">1950s</SelectItem>
+              <SelectItem value="1960s">1960s — Muscle</SelectItem>
+              <SelectItem value="1970s">1970s</SelectItem>
+              <SelectItem value="1980s">1980s</SelectItem>
+              <SelectItem value="1990s">1990s JDM</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            data-testid="button-classic-launch"
+            onClick={handleLaunch}
+            disabled={isHunting || !targetArea.trim()}
+            size="sm"
+            className="h-8 px-4 shrink-0"
+          >
+            {isHunting ? (
+              <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Hunting...</>
+            ) : (
+              <><Star className="w-3.5 h-3.5 mr-1.5" />Hunt Classics</>
+            )}
+          </Button>
+          {isHunting && activeScrapeIdRef.current && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-3 shrink-0 border-red-500/40 text-red-400 hover:bg-red-500/10"
+              onClick={() => stopMutation.mutate(activeScrapeIdRef.current!)}
+              data-testid="button-stop-classic-scraper"
+            >
+              <Square className="w-3 h-3 fill-current mr-1" />Stop
+            </Button>
+          )}
+          <div className="flex items-center gap-1.5 ml-1">
+            <div className="relative w-2.5 h-2.5">
+              <div className={`absolute inset-0 rounded-full ${isHunting ? "bg-amber-400 animate-ping opacity-75" : "bg-muted-foreground/20"}`} />
+              <div className={`relative rounded-full w-2.5 h-2.5 ${isHunting ? "bg-amber-400" : "bg-muted-foreground/20"}`} />
+            </div>
+            {isHunting && <span className="text-[10px] text-amber-400 animate-pulse">Live</span>}
+          </div>
+          <button
+            onClick={() => setShowSavedSearches(s => !s)}
+            className="ml-auto w-8 h-8 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-amber-400 hover:border-amber-400/40 transition-colors"
+            title="Saved searches"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* ROW 2 — Sources */}
+        <div className="flex items-center gap-3 flex-wrap">
+          {[
+            { key: "craigslist",  label: "Craigslist"  },
+            { key: "facebook",    label: "Facebook"    },
+            { key: "hemmings",    label: "Hemmings"    },
+            { key: "classiccars", label: "ClassicCars" },
+            { key: "bat",         label: "BaT"         },
+            { key: "carsandbids", label: "C&B"         },
+            { key: "copart",      label: "Copart"      },
+            { key: "hibid",       label: "HiBid"       },
+          ].map(src => (
+            <label key={src.key} className="flex items-center gap-1.5 cursor-pointer select-none" data-testid={`checkbox-classic-${src.key}`}>
+              <Checkbox
+                checked={sources[src.key as keyof typeof sources]}
+                onCheckedChange={checked => setSources(s => ({ ...s, [src.key]: !!checked }))}
+                disabled={isHunting}
+                className="w-3.5 h-3.5"
+              />
+              <span className={`text-xs ${sources[src.key as keyof typeof sources] ? "text-foreground" : "text-muted-foreground"}`}>
+                {src.label}
+              </span>
+            </label>
+          ))}
+          <button
+            onClick={() => setShowAdvanced(s => !s)}
+            className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 ml-auto"
+          >
+            Advanced
+            <ChevronDown className={`w-3 h-3 transition-transform ${showAdvanced ? "rotate-180" : ""}`} />
+          </button>
+        </div>
+
+        {/* Advanced panel — keywords + HiBid + Save */}
+        {showAdvanced && (
+          <div className="flex items-center gap-3 flex-wrap pt-1 border-t border-border/40">
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <label className="text-xs text-muted-foreground whitespace-nowrap shrink-0">Keywords:</label>
+              <Input
+                data-testid="input-classic-keywords"
+                value={searchKeywords}
+                onChange={e => setSearchKeywords(e.target.value)}
+                placeholder="mustang, camaro, barn find..."
+                className="h-7 text-xs flex-1"
+                disabled={isHunting}
+              />
+            </div>
+            {sources.hibid && (
+              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                <label className="text-xs text-muted-foreground whitespace-nowrap shrink-0">HiBid:</label>
+                <Input
+                  data-testid="input-classic-hibid-keywords"
+                  value={hibidKeywords}
+                  onChange={e => setHibidKeywords(e.target.value)}
+                  placeholder="classic car, muscle car..."
+                  className="h-7 text-xs flex-1"
+                  disabled={isHunting}
+                />
+              </div>
+            )}
+            {!isHunting && (
+              <Button
+                data-testid="button-save-classic-search"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => {
+                  if (!targetArea.trim()) {
+                    toast({ title: "No Area", description: "Enter a target area first.", variant: "destructive" });
+                    return;
+                  }
+                  setSaveSearchOpen(true);
+                }}
+              >
+                <Bookmark className="w-3 h-3 mr-1" />Save Search
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Saved searches panel */}
+      {showSavedSearches && classicSavedSearches.length > 0 && (
+        <div className="border-b px-3 py-2 space-y-1.5 bg-card/30 shrink-0">
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Quick Load</p>
+          <div className="flex flex-wrap gap-1.5">
+            {classicSavedSearches.map(s => (
+              <div key={s.id} className="flex items-center gap-0.5 group" data-testid={`classic-saved-search-${s.id}`}>
+                <button
+                  className="text-xs px-2 py-1 rounded border bg-muted/30 hover:bg-muted/60 transition-colors"
+                  onClick={() => { loadSavedSearch(s); setShowSavedSearches(false); }}
+                  data-testid={`button-load-classic-search-${s.id}`}
+                >
+                  <span className="font-medium">{s.name}</span>
+                  <span className="text-muted-foreground ml-1 text-[10px]">{s.targetArea}</span>
+                </button>
+                <Button
+                  size="icon" variant="ghost"
+                  className="h-5 w-5 shrink-0 opacity-0 group-hover:opacity-100 text-destructive"
+                  onClick={() => deleteSearchMutation.mutate(s.id)}
+                  data-testid={`button-delete-classic-search-${s.id}`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Hunts strip — horizontal scrollable */}
+      {scrapes.length > 0 && (
+        <div className="border-b px-3 py-1.5 flex items-center gap-2 overflow-x-auto shrink-0 bg-card/20">
+          {[...scrapes]
+            .sort((a, b) => {
+              if (a.status === "running" && b.status !== "running") return -1;
+              if (b.status === "running" && a.status !== "running") return 1;
+              return 0;
+            })
+            .map(scrape => (
+              <div
+                key={scrape.id}
+                className={`flex items-center gap-1.5 px-2 py-1 rounded border cursor-pointer shrink-0 group hover:bg-muted/40 transition-colors ${
+                  selectedScrapeId === scrape.id ? "border-amber-400/50 bg-amber-400/5" : "border-border/40"
+                }`}
+                onClick={() => scrape.status === "completed" && handleScrapeClick(scrape)}
+                data-testid={`classic-scrape-row-${scrape.id}`}
+              >
+                {scrape.status === "running" ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse block shrink-0" />
+                ) : scrape.status === "completed" ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 block shrink-0" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 block shrink-0" />
+                )}
+                <span className="text-xs truncate max-w-[80px]">{scrape.targetArea}</span>
+                {scrape.era && scrape.era !== "all" && (
+                  <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 shrink-0">{scrape.era}</Badge>
+                )}
+                {scrape.totalListings > 0 && (
+                  <Badge variant="secondary" className="text-[10px] px-1 py-0 h-4 shrink-0">{scrape.totalListings}</Badge>
+                )}
+                {scrape.hotLeadsFound > 0 && (
+                  <span className="flex items-center gap-0.5 text-amber-400 shrink-0">
+                    <Flame className="w-2.5 h-2.5" />
+                    <span className="text-[10px] font-bold">{scrape.hotLeadsFound}</span>
+                  </span>
+                )}
+                {scrape.status === "running" ? (
+                  <Button size="icon" variant="ghost" className="h-4 w-4 shrink-0 opacity-0 group-hover:opacity-100 p-0"
+                    onClick={e => { e.stopPropagation(); stopMutation.mutate(scrape.id); }}
+                    data-testid={`button-stop-classic-${scrape.id}`}
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                  </Button>
+                ) : (
+                  <Button size="icon" variant="ghost" className="h-4 w-4 shrink-0 opacity-0 group-hover:opacity-100 text-destructive p-0"
+                    onClick={e => { e.stopPropagation(); deleteMutation.mutate(scrape.id); }}
+                    data-testid={`button-delete-classic-${scrape.id}`}
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </Button>
+                )}
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* Main content — leads panel full height */}
+      <div className="flex-1 overflow-hidden">
+        {showLeadsPanel ? (
+          <ClassicLeadsPanel
+            scrapeId={selectedScrapeId!}
+            targetArea={selectedScrapeArea}
+            onClose={() => setSelectedScrapeId(null)}
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
+            <Star className="w-12 h-12 opacity-20 text-amber-400" />
+            <p className="text-sm">Configure a search above and launch a hunt</p>
+            <p className="text-xs opacity-60">Classic cars, muscle cars, barn finds &amp; collector vehicles</p>
+          </div>
+        )}
+      </div>
+
+      {/* Save search dialog */}
+      <Dialog open={saveSearchOpen} onOpenChange={setSaveSearchOpen}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>Save Classic Search</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            <Input
+              data-testid="input-save-classic-search-name"
+              placeholder="e.g. Muscle Cars Nashville"
+              value={saveSearchName}
+              onChange={e => setSaveSearchName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter" && saveSearchName.trim()) {
+                  saveSearchMutation.mutate(saveSearchName.trim());
+                }
+              }}
+            />
+            <div className="text-xs text-muted-foreground">
+              Saves: {targetArea || "—"}, {searchRadius}mi, {era !== "all" ? era : "All eras"}
+            </div>
+            <Button
+              data-testid="button-confirm-save-classic-search"
+              className="w-full"
+              disabled={!saveSearchName.trim() || saveSearchMutation.isPending}
+              onClick={() => saveSearchMutation.mutate(saveSearchName.trim())}
+            >
+              {saveSearchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
+              Save
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
