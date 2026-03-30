@@ -1853,9 +1853,8 @@ function LeadCard({
 
   return (
     <div
-      className={`rounded-md border p-3 space-y-2 hover-elevate cursor-pointer ${selected ? "border-primary/50 bg-primary/5" : ""} ${isPromoted ? "border-emerald-500/40 bg-emerald-500/5" : ""}`}
+      className={`rounded-md border p-3 space-y-2 hover-elevate ${selected ? "border-primary/50 bg-primary/5" : ""} ${isPromoted ? "border-emerald-500/40 bg-emerald-500/5" : ""}`}
       data-testid={`lead-card-${lead.id}`}
-      onClick={onClick}
     >
       <div className="flex items-start gap-2">
         <Checkbox
@@ -2139,6 +2138,32 @@ function LeadCard({
             )}
             {isPromoting ? "Importing…" : "Import to Command Central"}
           </Button>
+        )}
+      </div>
+
+      {/* View Details button — replaces card click */}
+      <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40">
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onClick();
+          }}
+          className="text-xs text-primary hover:underline flex items-center gap-1"
+          data-testid={`button-view-details-${lead.id}`}
+        >
+          View Details →
+        </button>
+        {onSendToAppraisal && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onSendToAppraisal();
+            }}
+            className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1"
+            data-testid={`button-appraisal-quick-${lead.id}`}
+          >
+            → Appraisal
+          </button>
         )}
       </div>
     </div>
