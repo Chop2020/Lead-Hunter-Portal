@@ -1,0 +1,369 @@
+I need to reorganize the Lead Hunter page layout:
+1. Move hunt controls to a compact top bar
+2. Remove RadarAnimation — replace with small 
+   animated icon
+3. Keep all functionality exactly the same
+
+FILE: client/src/pages/lead-hunter.tsx
+Read the full file before making any changes.
+Make surgical edits only.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — REMOVE RADAR ANIMATION
+═══════════════════════════════════════════════════════════════
+
+Remove the import:
+  import { RadarAnimation } from "@/components/radar-animation";
+
+Find the RadarAnimation JSX block (around line 324):
+  {/* Radar */}
+  <RadarAnimation active={isHunting} 
+    cityName={targetArea || undefined} />
+
+Replace with a small animated hunting indicator:
+
+  {/* Compact hunt status indicator */}
+  <div className="flex items-center gap-2">
+    <div className={`relative w-3 h-3`}>
+      <div className={`absolute inset-0 rounded-full ${
+        isHunting
+          ? "bg-primary animate-ping opacity-75"
+          : "bg-muted-foreground/30"
+      }`} />
+      <div className={`relative rounded-full w-3 h-3 ${
+        isHunting ? "bg-primary" : "bg-muted-foreground/30"
+      }`} />
+    </div>
+    {isHunting && (
+      <span className="text-xs text-primary 
+        animate-pulse font-medium">
+        Hunting {targetArea}...
+      </span>
+    )}
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — BUILD COMPACT TOP CONTROLS BAR
+═══════════════════════════════════════════════════════════════
+
+Find the main Lead Hunter page layout.
+It currently has the search controls in a panel
+or sidebar area alongside the leads list.
+
+Replace the hunt controls section with a compact
+horizontal bar at the TOP of the Lead Hunter
+content area — above the scrape history and
+leads panel.
+
+The top bar has TWO rows:
+
+ROW 1 — Search + Launch:
+  [📍 Area input] [📡 Radius] [🚀 Launch Hunt] 
+  [animated indicator]
+
+ROW 2 — Sources (collapsible on mobile):
+  [✓ Craigslist] [□ Facebook] [□ Reddit] 
+  [□ OfferUp] [□ HiBid] [□ Cars&Bids]
+  [⚙ Advanced ▾]  ← expands HiBid keywords 
+                     and OfferUp price range
+
+Add state for advanced panel:
+  const [showAdvanced, setShowAdvanced] = 
+    useState(false);
+
+TOP BAR JSX:
+
+  <div className="border-b border-border 
+    bg-background/95 backdrop-blur-sm
+    sticky top-0 z-10 px-3 py-2 space-y-2">
+
+    {/* ROW 1 — Main controls */}
+    <div className="flex items-center gap-2 flex-wrap">
+
+      {/* Area input */}
+      <div className="relative flex-1 min-w-[140px]
+        max-w-[220px]">
+        <MapPin className="absolute left-2 top-1/2
+          -translate-y-1/2 w-3.5 h-3.5 
+          text-muted-foreground" />
+        <Input
+          placeholder="City, State"
+          value={targetArea}
+          onChange={e => setTargetArea(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !isHunting) {
+              handleLaunchHunt();
+            }
+          }}
+          className="pl-7 h-8 text-sm"
+        />
+      </div>
+
+      {/* Radius select */}
+      <Select
+        value={searchRadius}
+        onValueChange={setSearchRadius}
+      >
+        <SelectTrigger className="w-24 h-8 text-sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {["10","25","50","75","100","150","200"]
+            .map(r => (
+            <SelectItem key={r} value={r}>
+              {r} mi
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {/* Launch button */}
+      <Button
+        onClick={handleLaunchHunt}
+        disabled={isHunting || !targetArea.trim()}
+        size="sm"
+        className="h-8 px-4 shrink-0"
+      >
+        {isHunting ? (
+          <><Loader2 className="w-3.5 h-3.5 mr-1.5 
+            animate-spin" />Hunting...</>
+        ) : (
+          <><Play className="w-3.5 h-3.5 mr-1.5" />
+            Launch Hunt</>
+        )}
+      </Button>
+
+      {/* Stop button when hunting */}
+      {isHunting && activeScrapeId && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 px-3 shrink-0 
+            border-red-500/40 text-red-400
+            hover:bg-red-500/10"
+          onClick={() => 
+            stopMutation.mutate(activeScrapeId)
+          }
+        >
+          Stop
+        </Button>
+      )}
+
+      {/* Animated indicator */}
+      <div className="flex items-center gap-1.5 ml-1">
+        <div className="relative w-2.5 h-2.5">
+          <div className={`absolute inset-0 
+            rounded-full ${
+            isHunting
+              ? "bg-primary animate-ping opacity-75"
+              : "bg-muted-foreground/20"
+          }`} />
+          <div className={`relative rounded-full 
+            w-2.5 h-2.5 ${
+            isHunting 
+              ? "bg-primary" 
+              : "bg-muted-foreground/20"
+          }`} />
+        </div>
+        {isHunting && (
+          <span className="text-[10px] text-primary 
+            animate-pulse">
+            Live
+          </span>
+        )}
+      </div>
+
+      {/* Saved searches bookmark */}
+      <button
+        onClick={() => setShowSavedSearches(
+          s => !s
+        )}
+        className="ml-auto w-8 h-8 flex items-center
+          justify-center rounded-lg border border-border
+          text-muted-foreground hover:text-primary
+          hover:border-primary/40 transition-colors"
+        title="Saved searches"
+      >
+        <Bookmark className="w-3.5 h-3.5" />
+      </button>
+    </div>
+
+    {/* ROW 2 — Sources */}
+    <div className="flex items-center gap-3 
+      flex-wrap">
+      {[
+        { key: "craigslist",  label: "Craigslist" },
+        { key: "facebook",    label: "Facebook"   },
+        { key: "reddit",      label: "Reddit"     },
+        { key: "offerup",     label: "OfferUp"    },
+        { key: "hibid",       label: "HiBid"      },
+        { key: "carsandbids", label: "C&B"        },
+      ].map(src => (
+        <label
+          key={src.key}
+          className="flex items-center gap-1.5 
+            cursor-pointer select-none"
+        >
+          <Checkbox
+            checked={
+              sources[src.key as keyof typeof sources]
+            }
+            onCheckedChange={checked =>
+              setSources(s => ({
+                ...s,
+                [src.key]: !!checked,
+              }))
+            }
+            className="w-3.5 h-3.5"
+          />
+          <span className={`text-xs ${
+            sources[src.key as keyof typeof sources]
+              ? "text-foreground"
+              : "text-muted-foreground"
+          }`}>
+            {src.label}
+          </span>
+        </label>
+      ))}
+
+      {/* Advanced toggle */}
+      <button
+        onClick={() => setShowAdvanced(s => !s)}
+        className="text-xs text-muted-foreground
+          hover:text-foreground flex items-center 
+          gap-0.5 ml-auto"
+      >
+        Advanced
+        <ChevronDown className={`w-3 h-3 
+          transition-transform ${
+          showAdvanced ? "rotate-180" : ""
+        }`} />
+      </button>
+    </div>
+
+    {/* Advanced panel — HiBid keywords + 
+        OfferUp price range */}
+    {showAdvanced && (
+      <div className="flex items-center gap-3 
+        flex-wrap pt-1 border-t border-border/40">
+
+        {/* HiBid keywords */}
+        {sources.hibid && (
+          <div className="flex items-center gap-2 
+            flex-1 min-w-[200px]">
+            <label className="text-xs text-muted-foreground 
+              whitespace-nowrap shrink-0">
+              HiBid keywords:
+            </label>
+            <Input
+              value={hibidKeywords}
+              onChange={e => 
+                setHibidKeywords(e.target.value)
+              }
+              placeholder="Lexus, Toyota, Clean Title..."
+              className="h-7 text-xs flex-1"
+            />
+          </div>
+        )}
+
+        {/* OfferUp price range */}
+        {sources.offerup && (
+          <div className="flex items-center gap-2">
+            <label className="text-xs 
+              text-muted-foreground shrink-0">
+              OfferUp $:
+            </label>
+            <Input
+              value={offerupMinPrice}
+              onChange={e => 
+                setOfferupMinPrice(e.target.value)
+              }
+              className="h-7 text-xs w-20"
+              placeholder="500"
+            />
+            <span className="text-xs 
+              text-muted-foreground">—</span>
+            <Input
+              value={offerupMaxPrice}
+              onChange={e => 
+                setOfferupMaxPrice(e.target.value)
+              }
+              className="h-7 text-xs w-24"
+              placeholder="15000"
+            />
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — REMOVE OLD CONTROLS FROM THEIR CURRENT LOCATION
+═══════════════════════════════════════════════════════════════
+
+After adding the top bar find and DELETE the old
+hunt controls panel — wherever the area input,
+radius select, source checkboxes, and launch
+button currently live in the page layout.
+
+Do NOT delete the state variables — only the JSX.
+Do NOT delete the handleLaunchHunt function.
+Do NOT delete the saved searches panel.
+
+The saved searches panel stays where it is —
+it opens when the bookmark button is tapped.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — ADJUST CONTENT AREA
+═══════════════════════════════════════════════════════════════
+
+The scrape history list and leads panel should now
+fill the full height below the top bar.
+
+Find the main content wrapper div.
+Make sure it takes up the remaining height:
+  className="flex-1 overflow-hidden flex ..."
+
+The top bar is sticky so content scrolls under it.
+Add padding-top to the content area equal to the
+top bar height if needed to prevent content from
+being hidden behind it.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making any changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- All hunt functionality must work identically:
+    Launch Hunt still fires handleLaunchHunt
+    Stop still fires stopMutation
+    Sources still build selectedSources array
+    HiBid keywords still pass to scrape payload
+    OfferUp price range still passes to payload
+    Saved searches still accessible
+- RadarAnimation import completely removed
+- No reference to RadarAnimation anywhere
+
+MOBILE VALIDATION (S21+):
+- Row 1 fits on one line at 375px width
+  Area input flex-1 shrinks to fit
+  Radius select stays at w-24
+  Launch button stays visible
+- Row 2 source checkboxes wrap to 2 lines
+  on small screens — that is acceptable
+- Advanced panel only shows when toggled
+  keeping the default view clean
+- Sticky top bar stays visible while
+  scrolling through leads list
+
+DESKTOP VALIDATION:
+- All controls visible in one compact bar
+- No wasted vertical space
+- Content area uses full remaining height
