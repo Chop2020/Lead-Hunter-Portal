@@ -483,9 +483,19 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
   const [vinDraft, setVinDraft] = useState("");
 
   const feedMmr = useMemo(() => {
-    if (!lead.year || !lead.make || !lead.model || !lead.mileage) return null;
-    return calcMmr(lead.make, lead.model, lead.year, lead.mileage, lead.price ?? null, lead.mmr_condition_grade ?? null, lead.title ?? null, null, null, null, (lead as any).trim ?? null);
-  }, [lead.year, lead.make, lead.model, lead.mileage, lead.price, lead.mmr_condition_grade, lead.title, (lead as any).trim]);
+    if (!lead.make || !lead.model) return null;
+    const mileage = lead.mileage || 0;
+    const year    = lead.year || new Date().getFullYear() - 5;
+    if (!year) return null;
+    return calcMmr(
+      lead.make, lead.model, year, mileage,
+      lead.price ?? null,
+      lead.mmr_condition_grade ?? null,
+      lead.title ?? null,
+      null, null, null,
+      (lead as any).trim ?? null,
+    );
+  }, [lead.make, lead.model, lead.year, lead.mileage, lead.price, lead.mmr_condition_grade, lead.title, (lead as any).trim]);
 
   const feedMaxBid = feedMmr ? Math.round((feedMmr.mmr - 1200 - 1500) / 25) * 25 : null;
 
@@ -528,7 +538,7 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold truncate" data-testid={`text-title-${lead.id}`}>
-              {lead.title || `${lead.year} ${lead.make} ${lead.model}`}
+              {lead.title || `${lead.year || ""} ${lead.make || ""} ${lead.model || ""}`.trim() || "Unknown Vehicle"}
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span className="uppercase font-medium">{lead.source}</span>
