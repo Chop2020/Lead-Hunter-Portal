@@ -19,7 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Crosshair, Loader2, Radius, Bookmark, Play, Trash2,
+  Loader2, Bookmark, Play, Trash2,
   ChevronDown, ChevronUp, X, Square, MapPin
 } from "lucide-react";
 import type { Scrape, SavedSearch } from "@shared/schema";
@@ -47,7 +47,7 @@ export default function LeadHunter() {
   const activeScrapeIdRef = useRef<number | null>(null);
   const { toast } = useToast();
 
-  const { data: scrapes = [], isLoading: scrapesLoading } = useQuery<Scrape[]>({
+  const { data: scrapes = [] } = useQuery<Scrape[]>({
     queryKey: ["/api/scrapes"],
   });
 
@@ -252,20 +252,6 @@ export default function LeadHunter() {
       setSelectedScrapeArea(scrape.targetArea);
     }
   };
-
-  const activeSourceCount = [
-    sources.craigslist, sources.facebook, sources.reddit,
-    sources.offerup, sources.hibid, sources.carsandbids,
-  ].filter(Boolean).length;
-
-  const SOURCE_OPTIONS = [
-    { key: "craigslist" as const, label: "Craigslist", short: "CL" },
-    { key: "facebook" as const, label: "Facebook", short: "FB" },
-    { key: "reddit" as const, label: "Reddit", short: "RD" },
-    { key: "offerup" as const, label: "OfferUp", short: "OU" },
-    { key: "hibid" as const, label: "HiBid", short: "HB" },
-    { key: "carsandbids" as const, label: "Cars & Bids", short: "C&B" },
-  ];
 
   return (
     <div className="h-full bg-background flex flex-col">
