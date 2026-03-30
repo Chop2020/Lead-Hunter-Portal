@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,7 @@ import {
   Crosshair,
   ChevronDown,
   RotateCcw,
+  CheckCircle,
 } from "lucide-react";
 import { RecallBadge, RecallCard, RecallInline } from "@/components/recall-display";
 
@@ -316,11 +317,41 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     if (lead.listingUrl) params.set("listingUrl", lead.listingUrl);
     if (lead.title) params.set("title", lead.title);
     if (lead.vin) params.set("vin", lead.vin);
+    params.set("leadId", String(lead.id));
+    if ((lead as any).mileageEstimated === 1) params.set("mileageEstimated", "1");
     setLocation(`/appraisal?${params.toString()}`);
   };
 
   const detailMmr = useMmr((detailLead ?? {}) as Lead);
   const comps = useComps(detailLead);
+
+  const dealCalc = useMemo(() => {
+    if (!detailLead) return null;
+    const asking       = detailLead.price || 0;
+    const mmrWholesale = (detailLead as any).mmrAtTimeOfLead || detailMmr?.mmr || 0;
+    const mmrRetail    = (detailLead as any).mmrRetailAtTime  || detailMmr?.retail || 0;
+    if (!mmrWholesale || !asking) return null;
+    const TRANSPORT     = 250;
+    const RECON         = 850;
+    const TARGET_PROFIT = 1500;
+    const gap     = mmrWholesale - asking;
+    const gapPct  = Math.round((gap / mmrWholesale) * 100);
+    const maxBid  = Math.max(0, Math.round((mmrWholesale - TRANSPORT - RECON - TARGET_PROFIT) / 25) * 25);
+    const totalCost = asking + TRANSPORT + RECON;
+    const netProfit = mmrWholesale - totalCost;
+    const overUnder = asking - maxBid;
+    let verdict: string; let verdictBg: string; let verdictText: string;
+    if (gapPct >= 25)      { verdict = "🎯 SNIPE IT";  verdictBg = "bg-emerald-500/20 border-emerald-500/40"; verdictText = "text-emerald-300"; }
+    else if (gapPct >= 15) { verdict = "⚡ GOOD DEAL"; verdictBg = "bg-blue-500/20 border-blue-500/40";    verdictText = "text-blue-300"; }
+    else if (gapPct >= 5)  { verdict = "👀 FAIR";       verdictBg = "bg-amber-500/20 border-amber-500/40";  verdictText = "text-amber-300"; }
+    else if (gapPct >= 0)  { verdict = "💬 NEGOTIATE"; verdictBg = "bg-orange-500/20 border-orange-500/40"; verdictText = "text-orange-300"; }
+    else                   { verdict = "❌ PASS";       verdictBg = "bg-red-500/20 border-red-500/40";      verdictText = "text-red-300"; }
+    return { asking, mmrWholesale, mmrRetail, gap, gapPct, maxBid, totalCost, netProfit, overUnder, verdict, verdictBg, verdictText, TRANSPORT, RECON, TARGET_PROFIT };
+  }, [
+    detailLead?.id, detailLead?.price,
+    (detailLead as any)?.mmrAtTimeOfLead, (detailLead as any)?.mmrRetailAtTime,
+    detailMmr?.mmr, detailMmr?.retail,
+  ]);
   const [outcomeDialogOpen, setOutcomeDialogOpen] = useState(false);
   const [outcomeData, setOutcomeData] = useState({ actualPurchasePrice: "", actualSalePrice: "", actualReconCost: "" });
   const [refreshingRegional, setRefreshingRegional] = useState(false);
@@ -987,65 +1018,96 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
               </div>
             )}
 
-            {(() => {
-              const flipEstimate = detailMmr && detailLead.price
-                ? calcFlipEstimate(
-                    detailLead.price,
-                    detailMmr.mmr,
-                    detailMmr.retail,
-                    undefined,
-                    detailLead.mileage ?? undefined,
-                    detailLead.year ?? undefined,
-                    detailLead.source ?? null,
-                    null, // distanceMiles — not yet available
-                  )
-                : null;
-              if (!flipEstimate) return null;
-              return (
-                <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 space-y-3">
+            {dealCalc && (
+              <div className="space-y-3">
+                {/* Verdict banner */}
+                <div className={`rounded-lg border p-3 ${dealCalc.verdictBg}`}>
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-amber-400" />
-                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Flip P&L Estimate</span>
-                    </div>
-                    <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${
-                      flipEstimate.verdict === "strong" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" :
-                      flipEstimate.verdict === "viable" ? "bg-blue-500/20 text-blue-300 border-blue-500/30" :
-                      flipEstimate.verdict === "tight"  ? "bg-amber-500/20 text-amber-300 border-amber-500/30" :
-                      "bg-red-500/20 text-red-400 border-red-500/30"
-                    }`}>
-                      {flipEstimate.verdictLabel}
+                    <span className={`text-lg font-black ${dealCalc.verdictText}`}>{dealCalc.verdict}</span>
+                    <span className={`text-sm font-bold font-mono ${dealCalc.verdictText}`}>
+                      {dealCalc.gapPct >= 0 ? `+${dealCalc.gapPct}% below MMR` : `${dealCalc.gapPct}% above MMR`}
                     </span>
                   </div>
-                  <div className="text-center py-2 border border-amber-500/10 rounded bg-background/40">
-                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Estimated Net Profit</div>
-                    <div className={`text-2xl font-bold font-mono ${flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                      {flipEstimate.netProfit >= 0 ? "+" : ""}${flipEstimate.netProfit.toLocaleString()}
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-0.5">
-                      {flipEstimate.roi >= 0 ? "+" : ""}{flipEstimate.roi}% ROI · All-in: ${flipEstimate.totalInvestment.toLocaleString()}
-                    </div>
+                </div>
+
+                {/* 4-number decision grid */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded border border-border bg-muted/10 p-2.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Asking Price</div>
+                    <div className="text-lg font-bold font-mono text-foreground">${dealCalc.asking.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">Seller asking</div>
                   </div>
-                  <div className="space-y-1.5">
-                    {flipEstimate.breakdown.map((row) => (
-                      <div key={row.label} className="flex items-center justify-between text-xs">
-                        <span className="text-muted-foreground">{row.label}</span>
-                        <span className={`font-mono font-semibold ${
-                          row.type === "revenue" ? "text-emerald-400" :
-                          row.type === "profit"  ? (flipEstimate.netProfit >= 0 ? "text-emerald-400" : "text-red-400") :
-                          "text-foreground"
-                        }`}>
-                          {row.type === "cost" ? "-" : row.type === "revenue" ? "+" : ""}${row.amount.toLocaleString()}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="rounded border border-primary/30 bg-primary/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">MMR Wholesale</div>
+                    <div className="text-lg font-bold font-mono text-primary">${dealCalc.mmrWholesale.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">Auction value</div>
                   </div>
-                  <div className="text-[10px] text-muted-foreground italic border-t border-amber-500/10 pt-2">
-                    ⚠ Estimates only. Actual recon, fees, and market conditions vary. Always verify before purchasing.
+                  <div className="rounded border border-amber-500/30 bg-amber-500/5 p-2.5">
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Your Max Bid</div>
+                    <div className="text-lg font-bold font-mono text-amber-400">${dealCalc.maxBid.toLocaleString()}</div>
+                    <div className="text-[10px] text-muted-foreground">After costs + $1,500 profit</div>
+                  </div>
+                  <div className={`rounded border p-2.5 ${dealCalc.gap >= 0 ? "border-emerald-500/30 bg-emerald-500/5" : "border-red-500/30 bg-red-500/5"}`}>
+                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Deal Gap</div>
+                    <div className={`text-lg font-bold font-mono ${dealCalc.gap >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      {dealCalc.gap >= 0 ? "+" : ""}${Math.abs(dealCalc.gap).toLocaleString()}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {dealCalc.gap >= 0 ? "Below wholesale" : "Above wholesale"}
+                    </div>
                   </div>
                 </div>
-              );
-            })()}
+
+                {/* Cost breakdown */}
+                <div className="rounded border border-border bg-muted/5 p-2.5 space-y-1.5">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Your Numbers (Private Seller)</p>
+                  {[
+                    { label: "Transport",     val: dealCalc.TRANSPORT },
+                    { label: "Recon Est.",    val: dealCalc.RECON },
+                    { label: "Target Profit", val: dealCalc.TARGET_PROFIT },
+                  ].map(item => (
+                    <div key={item.label} className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">{item.label}</span>
+                      <span className="font-mono">${item.val.toLocaleString()}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between text-xs border-t border-border pt-1.5">
+                    <span className="text-muted-foreground">Net Profit at Asking</span>
+                    <span className={`font-mono font-bold ${
+                      dealCalc.netProfit >= dealCalc.TARGET_PROFIT ? "text-emerald-400" :
+                      dealCalc.netProfit >= 0 ? "text-amber-400" : "text-red-400"
+                    }`}>
+                      {dealCalc.netProfit >= 0 ? "+" : ""}${dealCalc.netProfit.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Negotiate guidance */}
+                {dealCalc.overUnder > 0 && (
+                  <div className="rounded border border-amber-500/20 bg-amber-500/5 p-2.5 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <div className="text-xs">
+                      <span className="text-amber-300 font-medium">${dealCalc.overUnder.toLocaleString()} over your max bid. </span>
+                      <span className="text-muted-foreground">Negotiate to ${dealCalc.maxBid.toLocaleString()} or below to hit your $1,500 target.</span>
+                    </div>
+                  </div>
+                )}
+                {dealCalc.overUnder <= 0 && dealCalc.asking > 0 && (
+                  <div className="rounded border border-emerald-500/20 bg-emerald-500/5 p-2.5 flex items-center gap-2">
+                    <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div className="text-xs text-emerald-300">
+                      Asking price is within your max bid. You have ${Math.abs(dealCalc.overUnder).toLocaleString()} of negotiation room.
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!dealCalc && detailLead?.price && (
+              <div className="rounded border border-border bg-muted/10 p-3 text-xs text-muted-foreground text-center">
+                MMR data not available for this vehicle.
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 text-sm">
               {detailLead.year && (

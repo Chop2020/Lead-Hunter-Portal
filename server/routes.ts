@@ -226,6 +226,46 @@ function estimateMileage(year: number | null, make: string | null, model: string
   return age * AVG_MILES_PER_YEAR.default;
 }
 
+const PRIVATE_SELLER_COSTS = {
+  transport:    250,
+  recon:        850,
+  targetProfit: 1500,
+  buyerPremium: 0,
+};
+
+function calcPrivateSellerDeal(
+  askingPrice:  number,
+  mmrWholesale: number,
+  mmrRetail:    number,
+): {
+  gap:          number;
+  gapPct:       number;
+  maxBid:       number;
+  verdict:      string;
+  verdictColor: string;
+  netProfit:    number | null;
+  shouldPursue: boolean;
+} {
+  const { transport, recon, targetProfit } = PRIVATE_SELLER_COSTS;
+  const gap    = mmrWholesale - askingPrice;
+  const gapPct = mmrWholesale > 0 ? Math.round((gap / mmrWholesale) * 100) : 0;
+  const maxBid = Math.max(0, Math.round((mmrWholesale - transport - recon - targetProfit) / 25) * 25);
+  const totalCost = askingPrice + transport + recon;
+  const netProfit = mmrWholesale > 0 ? mmrWholesale - totalCost : null;
+
+  let verdict: string;
+  let verdictColor: string;
+  let shouldPursue: boolean;
+
+  if (gapPct >= 25)      { verdict = "SNIPE IT";   verdictColor = "emerald"; shouldPursue = true; }
+  else if (gapPct >= 15) { verdict = "GOOD DEAL";  verdictColor = "blue";    shouldPursue = true; }
+  else if (gapPct >= 5)  { verdict = "FAIR";        verdictColor = "amber";   shouldPursue = askingPrice <= maxBid; }
+  else if (gapPct >= 0)  { verdict = "NEGOTIATE";  verdictColor = "orange";  shouldPursue = false; }
+  else                   { verdict = "PASS";        verdictColor = "red";     shouldPursue = false; }
+
+  return { gap, gapPct, maxBid, verdict, verdictColor, netProfit, shouldPursue };
+}
+
 interface DealScoreInput {
   motivationScore?: number | null;
   price?:          number | null;
@@ -703,34 +743,62 @@ async function processIncomingLeads(
     const resolvedYear    = item.year ? parseInt(item.year) : parsed.year;
     const resolvedMake    = item.make || parsed.make;
     const resolvedModel   = item.model || parsed.model;
+    let resolvedMileageFromTitle: number | null = null;
     const resolvedMileage = (() => {
       if (item.mileage) return parseInt(String(item.mileage).replace(/[^0-9]/g, ""));
       const t = (title || "").toLowerCase();
       const kMi = t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/);
-      if (kMi) { const v = parseInt(kMi[1]) * 1000; if (v >= 1000 && v <= 400000) return v; }
-      const kOnly = t.match(/\b(\d{2,3})k\b/);
-      if (kOnly) { const v = parseInt(kOnly[1]) * 1000; if (v >= 10000 && v <= 400000) return v; }
-      const commaMi = t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)?/);
-      if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) return v; }
-      const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
-      if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) return v; }
+      if (kMi) { const v = parseInt(kMi[1]) * 1000; if (v >= 1000 && v <= 400000) { resolvedMileageFromTitle = v; } }
+      if (!resolvedMileageFromTitle) {
+        const kOnly = t.match(/\b(\d{2,3})k\b/);
+        if (kOnly) { const v = parseInt(kOnly[1]) * 1000; if (v >= 10000 && v <= 400000) { resolvedMileageFromTitle = v; } }
+      }
+      if (!resolvedMileageFromTitle) {
+        const commaMi = t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)?/);
+        if (commaMi) { const v = parseInt(commaMi[1]) * 1000 + parseInt(commaMi[2]); if (v >= 1000 && v <= 400000) { resolvedMileageFromTitle = v; } }
+      }
+      if (!resolvedMileageFromTitle) {
+        const plainMi = t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/);
+        if (plainMi) { const v = parseInt(plainMi[1]); if (v >= 1000 && v <= 400000) { resolvedMileageFromTitle = v; } }
+      }
       // No mileage found — estimate from vehicle age/segment
       if (resolvedYear) {
-        return estimateMileage(resolvedYear, resolvedMake, resolvedModel);
+        const age = new Date().getFullYear() - resolvedYear;
+        const estimatedVal = estimateMileage(resolvedYear, resolvedMake, resolvedModel);
+        // Sanity check — if mileage from title is suspiciously low for vehicle age
+        // (asking price was likely picked up as mileage by the regex)
+        if (resolvedMileageFromTitle) {
+          const minReasonable = age * 2000;
+          if (resolvedMileageFromTitle < minReasonable && age > 3) {
+            log(
+              `Mileage sanity fail: ${resolvedMileageFromTitle}mi on ${age}yr old vehicle — using estimate`,
+              "scraper"
+            );
+            return estimatedVal;
+          }
+          return resolvedMileageFromTitle;
+        }
+        return estimatedVal;
       }
-      return null;
+      return resolvedMileageFromTitle;
     })();
 
     // Track whether mileage came from title regex or item.mileage (not estimated)
+    // Also returns false if a title-extracted value was overridden by the sanity check
     const titleHadMileage = (() => {
       if (item.mileage) return true;
       const t = (title || "").toLowerCase();
-      return !!(
+      const matched = !!(
         t.match(/\b(\d{1,3})\s*k\s*(?:miles?|mi\b)/) ||
         t.match(/\b(\d{2,3})k\b/) ||
         t.match(/\b(\d{1,3}),(\d{3})\s*(?:miles?|mi\b)/) ||
         t.match(/\b(\d{4,6})\s*(?:miles?|mi\b)/)
       );
+      // If regex matched but sanity check overrode the value, treat as estimated
+      if (matched && resolvedMileageFromTitle !== null && resolvedMileage !== resolvedMileageFromTitle) {
+        return false;
+      }
+      return matched;
     })();
 
     // ── Stamp MMR at time of lead (permanent snapshot for calibration) ──────

@@ -636,6 +636,38 @@ export default function AppraisalTool() {
     const title = params.get("title");
     const vin = params.get("vin");
 
+    // Clear all previous appraisal state when new vehicle data arrives via URL params
+    const hasNewVehicle = year || vin || make;
+    if (hasNewVehicle) {
+      setDecoded(null);
+      setCheckedItems(new Set());
+      setComparables([]);
+      setRetailCeiling(null);
+      setMarketIntelListings(null);
+      setRegionalSaturation(null);
+      setRecallApiData(null);
+      setReliabilityData(null);
+      setMsrpOverride("");
+      setMsrpSource("");
+      setSpreadAdjMmr("");
+      setSpreadMmrGrade("3.0");
+      setNumOwners("1");
+      setNumAccidents("0");
+      setTitleStatus("clean");
+      setHasFrameDamage(false);
+      setHasAirbagDeploy(false);
+      setHasFloodDamage(false);
+      setDepIsOneOwner(false);
+      setDepHasAccident(false);
+      setHammerPriceInput("");
+      setLeadAskingPrice(null);
+      setLeadTitle(null);
+      setLeadListingUrl(null);
+      setLeadPhotos([]);
+      setPrefillApplied(false);
+      try { sessionStorage.removeItem("appraisal_state"); } catch {}
+    }
+
     if (vin) {
       setSearchTab("vin");
       setVinInput(vin);
