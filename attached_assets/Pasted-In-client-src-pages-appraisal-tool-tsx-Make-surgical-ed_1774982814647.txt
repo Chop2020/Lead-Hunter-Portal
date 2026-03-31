@@ -1,0 +1,96 @@
+In client/src/pages/appraisal-tool.tsx
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — FIND AND CUT THE NHTSA VEHICLE HISTORY SECTION
+═══════════════════════════════════════════════════════════════
+
+Find the NHTSA Vehicle History section starting
+around line 3547 with the label 
+"NHTSA Vehicle History" and ending after the
+injuries stat tile and expandable recall list
+(around line 3641+).
+
+Note the exact opening and closing tags of this
+entire section — it will be a Card or div that
+wraps everything from the "NHTSA Vehicle History"
+header through the "View Recalls (n)" button.
+
+CUT (delete) this entire block from its current
+location at the bottom of the page.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — REMOVE RecallCard AND REPLACE WITH
+NHTSA VEHICLE HISTORY SECTION
+═══════════════════════════════════════════════════════════════
+
+Find the RecallCard block at line 2165:
+  {decoded?.make && decoded?.model && 
+   decoded?.year && (
+    <div className={`rounded-lg border ${
+      criticalCount > 0
+        ? "border-red-500/40 bg-red-500/5"
+        : openCount > 0
+        ? "border-amber-500/30 bg-amber-500/5"
+        : totalCount > 0
+        ? "border-emerald-500/20 bg-emerald-500/5"
+        : "border-border"
+    }`}>
+      <RecallCard ... />
+    </div>
+  )}
+
+REPLACE this entire block with the NHTSA Vehicle
+History section you cut from Step 1.
+
+Wrap it in the same color coding as the old
+RecallCard so it inherits the red/amber/green
+border based on recall severity:
+
+  {decoded?.nhtsaHistory && (
+    <div className={`rounded-lg border ${
+      (recallApiData?.criticalCount || 0) > 0
+        ? "border-red-500/40 bg-red-500/5"
+        : (recallApiData?.openCount || 0) > 0
+        ? "border-amber-500/30 bg-amber-500/5"
+        : (recallApiData?.totalCount || 0) > 0
+        ? "border-emerald-500/20 bg-emerald-500/5"
+        : "border-border"
+    }`}>
+      {/* PASTE NHTSA VEHICLE HISTORY SECTION HERE */}
+    </div>
+  )}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — REMOVE RecallCard IMPORT IF UNUSED
+═══════════════════════════════════════════════════════════════
+
+After removing RecallCard from JSX check if it
+is used anywhere else in the file.
+
+Run:
+  grep -n "RecallCard" appraisal-tool.tsx
+
+If it only appears in the import and nowhere else
+remove the import:
+  import { RecallCard } from "@/components/recall-display";
+
+If it appears elsewhere keep the import.
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Read the full file before making changes
+- Make surgical edits only
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+- NHTSA Vehicle History section must show in the
+  same position as the old RecallCard
+- Color coding must match recall severity:
+  Red    → critical open recalls
+  Amber  → standard open recalls
+  Green  → all recalls completed
+  Default → no recalls / loading
