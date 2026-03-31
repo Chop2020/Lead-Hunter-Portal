@@ -2265,8 +2265,38 @@ export default function AppraisalTool() {
                       {decoded.nhtsaHistory.recalls.map((r, i) => (
                         <div key={i} className="rounded-md border p-3 space-y-1 text-xs">
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="font-medium">{r.component}</span>
-                            {r.nhtsaCampaignNumber && <span className="text-muted-foreground">#{r.nhtsaCampaignNumber}</span>}
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-sm">
+                                {r.component || "Unknown Component"}
+                              </span>
+                              {r.severity && (
+                                <span className={`text-[10px] px-1.5 rounded border font-bold uppercase ${
+                                  r.severity === "critical"
+                                    ? "text-red-300 border-red-500/40 bg-red-500/10"
+                                    : r.severity === "moderate"
+                                    ? "text-orange-300 border-orange-500/40 bg-orange-500/10"
+                                    : "text-sky-300 border-sky-500/40 bg-sky-500/10"
+                                }`}>
+                                  {r.severity === "critical" ? "Critical"
+                                   : r.severity === "moderate" ? "Moderate"
+                                   : "Minor"}
+                                </span>
+                              )}
+                              {r.completed !== undefined && (
+                                <span className={`text-[10px] px-1.5 rounded border font-medium ${
+                                  r.completed
+                                    ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
+                                    : "text-red-300 border-red-500/30 bg-red-500/10"
+                                }`}>
+                                  {r.completed ? "✓ Done" : "OPEN"}
+                                </span>
+                              )}
+                            </div>
+                            {r.campaignNumber && (
+                              <span className="text-[10px] text-muted-foreground/50 shrink-0">
+                                Campaign: {r.campaignNumber}
+                              </span>
+                            )}
                           </div>
                           {r.summary && <p className="text-muted-foreground leading-relaxed">{r.summary}</p>}
                           {r.remedy && <p className="text-green-600 dark:text-green-400">Remedy: {r.remedy}</p>}

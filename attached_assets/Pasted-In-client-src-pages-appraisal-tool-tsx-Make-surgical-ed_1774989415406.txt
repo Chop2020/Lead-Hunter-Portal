@@ -1,0 +1,67 @@
+In client/src/pages/appraisal-tool.tsx
+Make surgical edits only.
+
+Find the recall row renderer around line 2265:
+  {decoded.nhtsaHistory.recalls.map((r, i) => (
+    <div ... border p-3>
+      • component name + campaign #
+      • summary paragraph
+      • remedy paragraph
+    </div>
+  ))}
+
+Update each recall row to add severity badge
+next to the component name:
+
+Find the component name line inside the map.
+It looks like:
+  <span className="font-medium">
+    {r.component}
+  </span>
+
+Replace the component name + campaign # header
+with:
+
+  <div className="flex items-center 
+    justify-between gap-2 flex-wrap">
+    <div className="flex items-center gap-2">
+      <span className="font-medium text-sm">
+        {r.component || "Unknown Component"}
+      </span>
+      {/* Severity badge */}
+      {r.severity && (
+        <span className={`text-[10px] px-1.5 
+          rounded border font-bold uppercase ${
+          r.severity === "critical"
+            ? "text-red-300 border-red-500/40 bg-red-500/10"
+            : r.severity === "moderate"
+            ? "text-orange-300 border-orange-500/40 bg-orange-500/10"
+            : "text-sky-300 border-sky-500/40 bg-sky-500/10"
+        }`}>
+          {r.severity === "critical" ? "Critical"
+           : r.severity === "moderate" ? "Moderate"
+           : "Minor"}
+        </span>
+      )}
+      {/* Status badge */}
+      {r.completed !== undefined && (
+        <span className={`text-[10px] px-1.5 
+          rounded border font-medium ${
+          r.completed
+            ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
+            : "text-red-300 border-red-500/30 bg-red-500/10"
+        }`}>
+          {r.completed ? "✓ Done" : "OPEN"}
+        </span>
+      )}
+    </div>
+    {r.campaignNumber && (
+      <span className="text-[10px] 
+        text-muted-foreground/50 shrink-0">
+        Campaign: {r.campaignNumber}
+      </span>
+    )}
+  </div>
+
+Do not change anything else.
+App must compile with no TypeScript errors.
