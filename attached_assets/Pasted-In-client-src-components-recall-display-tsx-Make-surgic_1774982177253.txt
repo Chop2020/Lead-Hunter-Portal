@@ -1,0 +1,106 @@
+In client/src/components/recall-display.tsx
+Make surgical edits only.
+
+Find the expanded detail section (line 224):
+  {expandedRecall === i && (
+    <div className="mt-2 pt-2 border-t 
+      border-border/40 space-y-2">
+
+      {/* Full description */}
+      {recall.description && ...}
+
+      {/* Consequence */}
+      {recall.consequence && ...}
+
+      {/* Remedy */}
+      {recall.remedy && (
+        <div>
+          <p className="text-[10px] font-semibold 
+            text-emerald-400/70 uppercase ...">
+            Remedy
+          </p>
+          <p className="text-[10px] 
+            text-muted-foreground leading-relaxed">
+            {recall.remedy}
+          </p>
+        </div>
+      )}
+
+      {/* NHTSA link */}
+      ...
+
+Move the Remedy block to be FIRST inside the
+expanded section and make it more prominent:
+
+  {expandedRecall === i && (
+    <div className="mt-2 pt-2 border-t 
+      border-border/40 space-y-2">
+
+      {/* REMEDY — shown first and prominent */}
+      {recall.remedy && (
+        <div className="rounded border 
+          border-emerald-500/30 bg-emerald-500/10 
+          p-2">
+          <p className="text-[10px] font-bold 
+            text-emerald-400 uppercase 
+            tracking-wider mb-1 flex items-center 
+            gap-1">
+            ✓ Fix / Remedy
+          </p>
+          <p className="text-[10px] 
+            text-emerald-300/80 leading-relaxed">
+            {recall.remedy}
+          </p>
+        </div>
+      )}
+
+      {/* Consequence */}
+      {recall.consequence && (
+        <div>
+          <p className="text-[10px] font-semibold 
+            text-red-400/70 uppercase 
+            tracking-wider mb-0.5">
+            Consequence
+          </p>
+          <p className="text-[10px] 
+            text-muted-foreground leading-relaxed">
+            {recall.consequence}
+          </p>
+        </div>
+      )}
+
+      {/* Full description */}
+      {recall.description && 
+       recall.description !== recall.summary && (
+        <div>
+          <p className="text-[10px] font-semibold 
+            text-muted-foreground uppercase 
+            tracking-wider mb-0.5">
+            Description
+          </p>
+          <p className="text-[10px] 
+            text-muted-foreground leading-relaxed">
+            {recall.description}
+          </p>
+        </div>
+      )}
+
+      {/* NHTSA link */}
+      {recall.campaignNumber && (
+        
+          href={`https://www.nhtsa.gov/vehicle/
+            recalls#${recall.campaignNumber}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={e => e.stopPropagation()}
+          className="text-[10px] text-primary 
+            hover:underline flex items-center gap-1"
+        >
+          View on NHTSA.gov →
+        </a>
+      )}
+    </div>
+  )}
+
+Do not change anything else.
+App must compile with no TypeScript errors.

@@ -224,14 +224,14 @@ export function RecallCard({
                 {expandedRecall === i && (
                   <div className="mt-2 pt-2 border-t border-border/40 space-y-2">
 
-                    {/* Full description */}
-                    {recall.description && recall.description !== recall.summary && (
-                      <div>
-                        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
-                          Description
+                    {/* REMEDY — shown first and prominent */}
+                    {recall.remedy && (
+                      <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2">
+                        <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider mb-1 flex items-center gap-1">
+                          ✓ Fix / Remedy
                         </p>
-                        <p className="text-[10px] text-muted-foreground leading-relaxed">
-                          {recall.description}
+                        <p className="text-[10px] text-emerald-300/80 leading-relaxed">
+                          {recall.remedy}
                         </p>
                       </div>
                     )}
@@ -248,14 +248,14 @@ export function RecallCard({
                       </div>
                     )}
 
-                    {/* Remedy */}
-                    {recall.remedy && (
+                    {/* Full description */}
+                    {recall.description && recall.description !== recall.summary && (
                       <div>
-                        <p className="text-[10px] font-semibold text-emerald-400/70 uppercase tracking-wider mb-0.5">
-                          Remedy
+                        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                          Description
                         </p>
                         <p className="text-[10px] text-muted-foreground leading-relaxed">
-                          {recall.remedy}
+                          {recall.description}
                         </p>
                       </div>
                     )}
