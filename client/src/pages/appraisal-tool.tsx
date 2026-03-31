@@ -692,6 +692,28 @@ export default function AppraisalTool() {
     if (year || make || model || vin) {
       window.history.replaceState({}, "", "/appraisal");
     }
+
+    const autoTrigger = params.get("autoTrigger");
+    if (autoTrigger === "1") {
+      setTimeout(() => {
+        if (vin && vin.length === 17) {
+          decodeMutation.mutate({
+            vin,
+            mileage: mileage ? parseInt(mileage) : undefined,
+            conditionGrade: 3.0,
+          });
+        } else if (year && make && model) {
+          mmyMutation.mutate({
+            year,
+            make,
+            model,
+            trim: trim || undefined,
+            mileage: mileage ? parseInt(mileage) : undefined,
+            conditionGrade: 3.0,
+          });
+        }
+      }, 300);
+    }
   }, []);
 
   const handleScanResult = useCallback((scannedVin: string) => {

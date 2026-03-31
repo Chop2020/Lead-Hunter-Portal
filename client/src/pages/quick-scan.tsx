@@ -19,9 +19,10 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Zap, Search, ClipboardList, RotateCcw,
   ChevronDown, Check, TrendingUp,
-  Gavel, BarChart2, Plus, Loader2, Calendar, Sun, Moon,
+  Gavel, BarChart2, Plus, Loader2, Calendar, Sun, Moon, FileText,
 } from "lucide-react";
 import { useThemeContext } from "@/contexts/theme-context";
+import { sendToAppraisal } from "@/lib/send-to-appraisal";
 import { SessionSelector } from "@/components/session-selector";
 import { queryClient } from "@/lib/queryClient";
 
@@ -811,6 +812,23 @@ export default function QuickScan() {
                       New Vehicle
                     </Button>
                   </div>
+                  <button
+                    data-testid="button-full-appraisal"
+                    onClick={() => sendToAppraisal({
+                      year:             year || null,
+                      make:             make || null,
+                      model:            model || null,
+                      trim:             trim || null,
+                      mileage:          parseInt(mileage) || null,
+                      vin:              vin || null,
+                      askingPrice:      askingPrice ? parseInt(askingPrice) : null,
+                      mileageEstimated: mileageEstimated || false,
+                    })}
+                    className="w-full h-10 rounded-lg border border-primary/40 bg-primary/5 text-primary text-sm font-medium hover:bg-primary/10 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <FileText className="w-4 h-4" />
+                    Full Appraisal →
+                  </button>
                 </div>
               )}
             </div>

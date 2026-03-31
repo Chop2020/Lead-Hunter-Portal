@@ -1,0 +1,319 @@
+I need to add a "Send to Appraisal" button on 
+three pages: Quick Scan, Command Center/Sentinel,
+and Dashboard. When clicked it navigates to the
+appraisal tool with all vehicle data pre-filled
+and auto-triggers the decode/calculate so the
+user arrives at a fully valued vehicle.
+
+Make surgical edits only.
+
+CONTEXT:
+- Appraisal tool URL params: year, make, model,
+  trim, mileage, askingPrice, listingUrl, title,
+  vin, mileageEstimated
+- Appraisal tool sessionStorage key: "appraisal_state"
+- Auto-trigger: appraisal tool should fire decode
+  automatically when URL params are present
+
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — AUTO-TRIGGER DECODE IN APPRAISAL TOOL
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/appraisal-tool.tsx
+
+Find the URL param prefill useEffect (around line 592).
+
+After all params are set and state is populated
+add an auto-trigger at the END of the useEffect:
+
+  // Auto-trigger decode/calculate when data
+  // arrives via URL params
+  const autoTrigger = searchParams.get("autoTrigger");
+  if (autoTrigger === "1") {
+    // Small delay to let state settle
+    setTimeout(() => {
+      if (vinParam && vinParam.length === 17) {
+        // VIN available — trigger VIN decode
+        decodeMutation.mutate({
+          vin:            vinParam,
+          mileage:        mileageParam
+            ? parseInt(mileageParam) : undefined,
+          conditionGrade: 3.0,
+        });
+      } else if (yearParam && makeParam && modelParam) {
+        // No VIN — trigger MMY lookup
+        mmyMutation.mutate({
+          year:           parseInt(yearParam),
+          make:           makeParam,
+          model:          modelParam,
+          trim:           trimParam || undefined,
+          mileage:        mileageParam
+            ? parseInt(mileageParam) : undefined,
+          conditionGrade: 3.0,
+        });
+      }
+    }, 300);
+  }
+
+Make sure decodeMutation and mmyMutation are
+accessible in this useEffect scope. They should
+already be defined above this effect.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — CREATE SHARED sendToAppraisal UTILITY
+═══════════════════════════════════════════════════════════════
+
+Create client/src/lib/send-to-appraisal.ts:
+
+export function sendToAppraisal(vehicle: {
+  vin?:              string | null;
+  year?:             number | string | null;
+  make?:             string | null;
+  model?:            string | null;
+  trim?:             string | null;
+  mileage?:          number | null;
+  askingPrice?:      number | null;
+  title?:            string | null;
+  listingUrl?:       string | null;
+  mileageEstimated?: boolean | number | null;
+}) {
+  // Clear previous appraisal state
+  try {
+    sessionStorage.removeItem("appraisal_state");
+  } catch {}
+
+  // Build URL params
+  const params = new URLSearchParams();
+
+  if (vehicle.vin)
+    params.set("vin", vehicle.vin);
+  if (vehicle.year)
+    params.set("year", String(vehicle.year));
+  if (vehicle.make)
+    params.set("make", vehicle.make);
+  if (vehicle.model)
+    params.set("model", vehicle.model);
+  if (vehicle.trim)
+    params.set("trim", vehicle.trim);
+  if (vehicle.mileage)
+    params.set("mileage", String(vehicle.mileage));
+  if (vehicle.askingPrice)
+    params.set("askingPrice", String(vehicle.askingPrice));
+  if (vehicle.title)
+    params.set("title", vehicle.title);
+  if (vehicle.listingUrl)
+    params.set("listingUrl", vehicle.listingUrl);
+  if (vehicle.mileageEstimated)
+    params.set("mileageEstimated", "1");
+
+  // Always auto-trigger decode on arrival
+  params.set("autoTrigger", "1");
+
+  // Navigate
+  window.location.href = `/appraisal?${params.toString()}`;
+}
+
+
+═══════════════════════════════════════════════════════════════
+STEP 3 — ADD BUTTON TO QUICK SCAN
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/quick-scan.tsx
+
+Add import:
+  import { sendToAppraisal } from "@/lib/send-to-appraisal";
+
+Find the results section in Quick Scan — the area
+that shows MMR/Max Bid/Retail/Gap after calculation.
+
+Add a "Full Appraisal" button below the results:
+
+  {result && (
+    <button
+      onClick={() => sendToAppraisal({
+        year:        year,
+        make:        make,
+        model:       model,
+        trim:        trim || null,
+        mileage:     parseInt(mileage) || null,
+        vin:         vin || null,
+        askingPrice: askingPrice
+          ? parseInt(askingPrice) : null,
+        mileageEstimated: mileageEstimated || false,
+      })}
+      className="w-full h-11 rounded-lg border
+        border-primary/40 bg-primary/5
+        text-primary text-sm font-medium
+        hover:bg-primary/10 transition-colors
+        flex items-center justify-center gap-2"
+    >
+      <FileText className="w-4 h-4" />
+      Full Appraisal →
+    </button>
+  )}
+
+Make sure FileText is imported from lucide-react.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 4 — ADD BUTTON TO COMMAND CENTER / SENTINEL
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/command-center.tsx
+
+Add import:
+  import { sendToAppraisal } from "@/lib/send-to-appraisal";
+
+Find the IntelPanel component action buttons section.
+It currently has CarMax quote link and Send to Pipeline.
+
+Add "Full Appraisal" button:
+
+  <button
+    onClick={() => sendToAppraisal({
+      vin:         lead.vin,
+      year:        lead.year,
+      make:        lead.make,
+      model:       lead.model,
+      trim:        (lead as any).trim || null,
+      mileage:     lead.mileage,
+      askingPrice: lead.price,
+      title:       lead.title,
+    })}
+    className="flex items-center gap-2 px-3 py-2
+      rounded-lg border border-primary/40
+      bg-primary/5 text-primary text-xs
+      font-medium hover:bg-primary/10
+      transition-colors w-full justify-center"
+  >
+    <FileText className="w-3.5 h-3.5" />
+    Full Appraisal →
+  </button>
+
+Make sure FileText is imported from lucide-react
+in command-center.tsx.
+
+Also add to FeedCard action buttons row so you
+can send directly from the feed without opening
+IntelPanel:
+
+Find the FeedCard bottom action row.
+Add after existing action buttons:
+
+  <button
+    onClick={(e) => {
+      e.stopPropagation();
+      sendToAppraisal({
+        vin:         lead.vin,
+        year:        lead.year,
+        make:        lead.make,
+        model:       lead.model,
+        mileage:     lead.mileage,
+        askingPrice: lead.auction_price || lead.price,
+        title:       lead.title,
+      });
+    }}
+    className="text-[10px] text-primary
+      hover:underline flex items-center gap-0.5"
+    title="Send to Appraisal Tool"
+  >
+    <FileText className="w-3 h-3" />
+    Appraise
+  </button>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 5 — ADD BUTTON TO DASHBOARD
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/pages/dashboard.tsx
+
+Add import:
+  import { sendToAppraisal } from "@/lib/send-to-appraisal";
+  import { FileText } from "lucide-react";
+
+Find wherever vehicle/lead cards are rendered
+on the dashboard. For each card add:
+
+  <button
+    onClick={() => sendToAppraisal({
+      vin:         item.vin,
+      year:        item.year,
+      make:        item.make,
+      model:       item.model,
+      mileage:     item.mileage,
+      askingPrice: item.price || item.auction_price,
+      title:       item.title,
+    })}
+    className="text-xs text-primary hover:underline
+      flex items-center gap-1"
+  >
+    <FileText className="w-3 h-3" />
+    Appraise
+  </button>
+
+
+═══════════════════════════════════════════════════════════════
+STEP 6 — ADD BUTTON TO LEADS PANEL (LEAD HUNTER)
+═══════════════════════════════════════════════════════════════
+
+FILE: client/src/components/leads-panel.tsx
+
+The existing sendToAppraisal function at line 1226
+already works but doesn't pass autoTrigger.
+
+Update it to use the shared utility:
+
+Add import:
+  import { sendToAppraisal as navigateToAppraisal }
+    from "@/lib/send-to-appraisal";
+
+Find the existing sendToAppraisal function
+(around line 1220) and replace the navigation
+call with:
+
+  navigateToAppraisal({
+    vin:             lead.vin,
+    year:            lead.year,
+    make:            lead.make,
+    model:           lead.model,
+    trim:            (lead as any).trim || null,
+    mileage:         lead.mileage,
+    askingPrice:     lead.price,
+    title:           lead.title,
+    listingUrl:      (lead as any).listingUrl || null,
+    mileageEstimated: (lead as any).mileageEstimated === 1,
+  });
+
+
+═══════════════════════════════════════════════════════════════
+FINAL CHECKS
+═══════════════════════════════════════════════════════════════
+- Create client/src/lib/send-to-appraisal.ts first
+- Make surgical edits to all other files
+- App must compile with no TypeScript errors
+- Dev server must start successfully
+
+VALIDATION:
+1. Quick Scan — calculate MMR on any vehicle
+   "Full Appraisal →" button appears below results
+   Click it → appraisal tool loads with all data
+   pre-filled AND auto-calculates immediately
+   No manual decode button press needed
+
+2. Sentinel — click any lead → IntelPanel opens
+   "Full Appraisal →" button in action area
+   Click → appraisal loads pre-filled + auto-calc
+
+3. Lead Hunter — click View Details on any lead
+   "Send to Appraisal" button in detail view
+   Click → appraisal loads pre-filled + auto-calc
+
+4. All three clear previous appraisal state first
+   Old vehicle data never bleeds through
+
+5. Auto-trigger fires decode if VIN available
+   Auto-trigger fires MMY lookup if no VIN
+   300ms delay prevents state race condition

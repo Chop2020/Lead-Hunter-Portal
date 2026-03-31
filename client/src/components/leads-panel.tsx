@@ -319,7 +319,8 @@ export function LeadsPanel({ scrapeId, targetArea, onClose }: LeadsPanelProps) {
     if (lead.vin) params.set("vin", lead.vin);
     params.set("leadId", String(lead.id));
     if ((lead as any).mileageEstimated === 1) params.set("mileageEstimated", "1");
-    setLocation(`/appraisal?${params.toString()}`);
+    params.set("autoTrigger", "1");
+    window.location.href = `/appraisal?${params.toString()}`;
   };
 
   const detailMmr = useMmr((detailLead ?? {}) as Lead);

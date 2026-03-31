@@ -48,9 +48,11 @@ import {
   Phone,
   RotateCcw,
   Calendar,
+  FileText,
 } from "lucide-react";
 import { Link } from "wouter";
 import { RecallBadge, RecallCard } from "@/components/recall-display";
+import { sendToAppraisal } from "@/lib/send-to-appraisal";
 import { calcMmr } from "@/lib/mmr";
 
 interface VinScanResult {
@@ -731,6 +733,27 @@ function FeedCard({ lead, isSelected, onClick, isDealerRep, glowId, onQuickAddVi
           <span className="text-[10px] text-muted-foreground">{lead.buy_score}</span>
         </div>
       )}
+      <div className="mt-2 pt-2 border-t border-border/30" onClick={(e) => e.stopPropagation()}>
+        <button
+          data-testid={`button-appraise-feed-${lead.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            sendToAppraisal({
+              vin:         lead.vin,
+              year:        lead.year,
+              make:        lead.make,
+              model:       lead.model,
+              mileage:     lead.mileage,
+              askingPrice: lead.auction_price || lead.price,
+              title:       lead.title,
+            });
+          }}
+          className="text-[10px] text-primary hover:underline flex items-center gap-0.5 w-full justify-center py-0.5"
+        >
+          <FileText className="w-3 h-3" />
+          Full Appraisal →
+        </button>
+      </div>
       </div>
     </div>
   );
@@ -1269,19 +1292,22 @@ function IntelPanel({ lead, isDealerRep, dealerFee, onToggleDealer, onFeeChange,
           </a>
         )}
 
-        <Link href={(() => {
-          const p = new URLSearchParams();
-          if (lead.vin) p.set("vin", lead.vin);
-          if (lead.year) p.set("year", lead.year);
-          if (lead.make) p.set("make", lead.make);
-          if (lead.model) p.set("model", lead.model);
-          if (lead.auction_price) p.set("askingPrice", String(lead.auction_price));
-          return `/appraisal?${p.toString()}`;
-        })()} className="col-span-2">
-          <Button variant="outline" className="w-full text-sm" data-testid={`button-send-appraisal-${lead.id}`}>
-            <ClipboardCheck className="w-4 h-4 mr-1" /> Send to Appraisal
-          </Button>
-        </Link>
+        <button
+          data-testid={`button-send-appraisal-${lead.id}`}
+          className="col-span-2 flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg border border-primary/40 bg-primary/5 text-primary text-sm font-medium hover:bg-primary/10 transition-colors"
+          onClick={() => sendToAppraisal({
+            vin:         lead.vin,
+            year:        lead.year,
+            make:        lead.make,
+            model:       lead.model,
+            trim:        (lead as any).trim || null,
+            mileage:     lead.mileage,
+            askingPrice: lead.auction_price || lead.price,
+            title:       lead.title,
+          })}
+        >
+          <FileText className="w-4 h-4" /> Full Appraisal →
+        </button>
       </div>
     </div>
   );
