@@ -182,10 +182,12 @@ export function RecallCard({
                         recall.severity === "critical"
                           ? "text-red-300 border-red-500/40 bg-red-500/10"
                           : recall.severity === "moderate"
-                          ? "text-amber-300 border-amber-500/40 bg-amber-500/10"
-                          : "text-blue-300 border-blue-500/40 bg-blue-500/10"
+                          ? "text-orange-300 border-orange-500/40 bg-orange-500/10"
+                          : "text-sky-300 border-sky-500/40 bg-sky-500/10"
                       }`}>
-                        {recall.severity}
+                        {recall.severity === "critical" ? "Critical"
+                         : recall.severity === "moderate" ? "Moderate"
+                         : "Minor"}
                       </span>
                     )}
                     <span className={`text-[10px] px-1.5 rounded border font-medium ${
