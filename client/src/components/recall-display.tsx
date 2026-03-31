@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { AlertTriangle, CheckCircle, Shield, RotateCcw, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
@@ -61,6 +62,8 @@ export function RecallCard({
   recallSummary, recallCheckedAt, recallMmrImpact = 0, hasCriticalRecall,
   vin, make, model, year, onRefresh, refreshing, loading,
 }: RecallCardProps) {
+  const [expandedRecall, setExpandedRecall] = useState<number | null>(null);
+
   let parsedRecalls: any[] = [];
   try {
     parsedRecalls = typeof recallSummary === "string" ? JSON.parse(recallSummary) : recallSummary || [];
@@ -158,13 +161,17 @@ export function RecallCard({
             })
             .slice(0, 5)
             .map((recall, i) => (
-              <div key={i} className={`rounded border p-2 space-y-1 ${
-                !recall.completed && recall.severity === "critical"
-                  ? "border-red-500/30 bg-red-500/5"
-                  : !recall.completed
-                  ? "border-amber-500/20 bg-amber-500/5"
-                  : "border-emerald-500/20 bg-emerald-500/5"
-              }`}>
+              <div
+                key={i}
+                className={`rounded border p-2 space-y-1 cursor-pointer transition-all ${
+                  !recall.completed && recall.severity === "critical"
+                    ? "border-red-500/30 bg-red-500/5"
+                    : !recall.completed
+                    ? "border-amber-500/20 bg-amber-500/5"
+                    : "border-emerald-500/20 bg-emerald-500/5"
+                }`}
+                onClick={() => setExpandedRecall(expandedRecall === i ? null : i)}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className={`text-xs font-bold ${recall.severity === "critical" ? "text-red-300" : "text-amber-300"}`}>
                     {recall.component || "Unknown Component"}
@@ -192,11 +199,80 @@ export function RecallCard({
                 </div>
                 {recall.summary && (
                   <p className="text-[10px] text-muted-foreground leading-relaxed">
-                    {recall.summary.length > 150 ? recall.summary.slice(0, 150) + "…" : recall.summary}
+                    {expandedRecall === i
+                      ? recall.summary
+                      : recall.summary.length > 150
+                      ? recall.summary.slice(0, 150) + "…"
+                      : recall.summary
+                    }
                   </p>
                 )}
-                {recall.campaignNumber && (
-                  <p className="text-[10px] text-muted-foreground/50">Campaign: {recall.campaignNumber}</p>
+
+                {/* Campaign number + expand indicator */}
+                <div className="flex items-center justify-between">
+                  {recall.campaignNumber && (
+                    <p className="text-[10px] text-muted-foreground/50">
+                      Campaign: {recall.campaignNumber}
+                    </p>
+                  )}
+                  <span className="text-[10px] text-muted-foreground/50 ml-auto">
+                    {expandedRecall === i ? "▲ less" : "▼ more"}
+                  </span>
+                </div>
+
+                {/* Expanded detail section */}
+                {expandedRecall === i && (
+                  <div className="mt-2 pt-2 border-t border-border/40 space-y-2">
+
+                    {/* Full description */}
+                    {recall.description && recall.description !== recall.summary && (
+                      <div>
+                        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                          Description
+                        </p>
+                        <p className="text-[10px] text-muted-foreground leading-relaxed">
+                          {recall.description}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Consequence */}
+                    {recall.consequence && (
+                      <div>
+                        <p className="text-[10px] font-semibold text-red-400/70 uppercase tracking-wider mb-0.5">
+                          Consequence
+                        </p>
+                        <p className="text-[10px] text-muted-foreground leading-relaxed">
+                          {recall.consequence}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Remedy */}
+                    {recall.remedy && (
+                      <div>
+                        <p className="text-[10px] font-semibold text-emerald-400/70 uppercase tracking-wider mb-0.5">
+                          Remedy
+                        </p>
+                        <p className="text-[10px] text-muted-foreground leading-relaxed">
+                          {recall.remedy}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* NHTSA link */}
+                    {recall.campaignNumber && (
+                      <a
+                        href={`https://www.nhtsa.gov/vehicle/recalls#${recall.campaignNumber}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={e => e.stopPropagation()}
+                        className="text-[10px] text-primary hover:underline flex items-center gap-1"
+                      >
+                        View on NHTSA.gov →
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
             ))}
