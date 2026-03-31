@@ -2152,6 +2152,30 @@ export default function AppraisalTool() {
           </div>
         )}
 
+        {decoded?.make && decoded?.model && decoded?.year && (
+          <div className={`rounded-lg border ${
+            (recallApiData?.criticalCount || 0) > 0
+              ? "border-red-500/40 bg-red-500/5"
+              : (recallApiData?.openCount || 0) > 0
+              ? "border-amber-500/30 bg-amber-500/5"
+              : (recallApiData?.totalCount || 0) > 0
+              ? "border-emerald-500/20 bg-emerald-500/5"
+              : "border-border"
+          }`}>
+            <RecallCard
+              recallCount={recallApiData?.totalCount || 0}
+              recallOpenCount={recallApiData?.openCount || 0}
+              recallCriticalCount={recallApiData?.criticalCount || 0}
+              recallCompletedCount={recallApiData?.completedCount || 0}
+              recallSummary={recallApiData?.recalls ? JSON.stringify(recallApiData.recalls.slice(0, 10)) : null}
+              recallCheckedAt={recallApiData?.checkedAt || null}
+              recallMmrImpact={recallDeduction}
+              hasCriticalRecall={recallApiData?.hasCritical === true}
+              loading={recallApiLoading}
+            />
+          </div>
+        )}
+
         <Card className="overflow-visible">
           <div className="p-4 sm:p-6 space-y-6">
             <Tabs value={searchTab} onValueChange={setSearchTab}>
@@ -2815,20 +2839,6 @@ export default function AppraisalTool() {
           <AuctionCompsSection make={decoded.make} model={decoded.model} year={decoded.year || undefined} />
         )}
 
-        {/* Recall & Safety Card — fetches live from NHTSA via our API */}
-        {decoded?.make && decoded?.model && decoded?.year && (
-          <RecallCard
-            recallCount={recallApiData?.totalCount || 0}
-            recallOpenCount={recallApiData?.openCount || 0}
-            recallCriticalCount={recallApiData?.criticalCount || 0}
-            recallCompletedCount={recallApiData?.completedCount || 0}
-            recallSummary={recallApiData?.recalls ? JSON.stringify(recallApiData.recalls.slice(0, 10)) : null}
-            recallCheckedAt={recallApiData?.checkedAt || null}
-            recallMmrImpact={recallDeduction}
-            hasCriticalRecall={recallApiData?.hasCritical === true}
-            loading={recallApiLoading}
-          />
-        )}
 
         {decoded && (
           <>

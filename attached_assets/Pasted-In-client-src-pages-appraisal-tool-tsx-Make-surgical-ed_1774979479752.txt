@@ -1,0 +1,83 @@
+In client/src/pages/appraisal-tool.tsx
+Make surgical edits only.
+
+═══════════════════════════════════════════════════════════════
+STEP 1 — REMOVE RecallCard FROM BOTTOM
+═══════════════════════════════════════════════════════════════
+
+Find the RecallCard block near the bottom:
+  {decoded?.make && decoded?.model && decoded?.year && (
+    <RecallCard
+      recallCount={...}
+      recallOpenCount={...}
+      recallCriticalCount={...}
+      recallCompletedCount={...}
+      recallSummary={...}
+      recallCheckedAt={...}
+      recallMmrImpact={recallDeduction}
+      hasCriticalRecall={...}
+      loading={recallApiLoading}
+    />
+  )}
+
+DELETE this entire block.
+
+
+═══════════════════════════════════════════════════════════════
+STEP 2 — ADD RecallCard BELOW GUARDRAIL BANNER
+═══════════════════════════════════════════════════════════════
+
+Find the guardrail banner block (around line 2070):
+  {guardrail && guardrail.riskFactor !== "LOW" && (
+    <div ... guardrail-banner>
+      ...
+    </div>
+  )}
+
+AFTER the closing )} of the guardrail banner
+add the RecallCard with color coding:
+
+  {decoded?.make && decoded?.model && decoded?.year && (
+    <div className={`rounded-lg border ${
+      (recallApiData?.criticalCount || 0) > 0
+        ? "border-red-500/40 bg-red-500/5"
+        : (recallApiData?.openCount || 0) > 0
+        ? "border-amber-500/30 bg-amber-500/5"
+        : (recallApiData?.totalCount || 0) > 0
+        ? "border-emerald-500/20 bg-emerald-500/5"
+        : "border-border"
+    }`}>
+      <RecallCard
+        recallCount={recallApiData?.totalCount || 0}
+        recallOpenCount={recallApiData?.openCount || 0}
+        recallCriticalCount={
+          recallApiData?.criticalCount || 0
+        }
+        recallCompletedCount={
+          recallApiData?.completedCount || 0
+        }
+        recallSummary={recallApiData?.recalls
+          ? JSON.stringify(
+              recallApiData.recalls.slice(0, 10)
+            )
+          : null}
+        recallCheckedAt={
+          recallApiData?.checkedAt || null
+        }
+        recallMmrImpact={recallDeduction}
+        hasCriticalRecall={
+          recallApiData?.hasCritical === true
+        }
+        loading={recallApiLoading}
+      />
+    </div>
+  )}
+
+The color coding matches the existing badge colors:
+- Red border/bg   → critical open recalls
+- Amber border/bg → standard open recalls  
+- Green border/bg → all recalls completed
+- Default border  → no recalls or loading
+
+Do not change anything else.
+App must compile with no TypeScript errors.
