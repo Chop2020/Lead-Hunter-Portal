@@ -55,15 +55,29 @@ async function fetchNhtsaHistory(year: string, make: string, model: string) {
       .then(r => r.ok ? r.json() : null)
       .then(d => {
         if (d?.results) {
-          recalls = d.results.map((r: any) => ({
-            nhtsaCampaignNumber: r.NHTSACampaignNumber || null,
-            component: r.Component || null,
-            summary: r.Summary || null,
-            consequence: r.Consequence || null,
-            remedy: r.Remedy || null,
-            reportDate: r.ReportReceivedDate || null,
-            manufacturer: r.Manufacturer || null,
-          }));
+          recalls = d.results.map((r: any) => {
+            const componentText = (r.Component || "").toLowerCase();
+            const summaryText   = (r.Summary   || "").toLowerCase();
+            const fullText      = componentText + " " + summaryText;
+            const severity =
+              /airbag|fuel.*leak|fire|steer|rollover|loss.*control|brake.*fail|crash|seatbelt|seat belt/.test(fullText)
+                ? "critical"
+                : /engine|transmission|electrical|power|brake|accelerat|suspension|driveshaft|axle/.test(fullText)
+                ? "moderate"
+                : "minor";
+            return {
+              nhtsaCampaignNumber: r.NHTSACampaignNumber || null,
+              campaignNumber:      r.NHTSACampaignNumber || null,
+              component:           r.Component   || null,
+              summary:             r.Summary     || null,
+              consequence:         r.Consequence || null,
+              remedy:              r.Remedy      || null,
+              reportDate:          r.ReportReceivedDate || null,
+              manufacturer:        r.Manufacturer || null,
+              severity,
+              completed: false,
+            };
+          });
         }
       })
       .catch(() => {})
